@@ -23,6 +23,18 @@ pub(super) struct TableState {
     pub(super) vmerge_col_content: Vec<String>,
     /// Whether the current cell is a vMerge continuation (no "restart").
     pub(super) cur_cell_is_vmerge_continuation: bool,
+    // ── rich capture for the JSON document (see rich.rs) ──
+    /// Rows as a real grid: one cell per `<w:tc>` with its colspan and merge
+    /// state, instead of the markdown rows' repeated-into-every-column text.
+    pub(super) rich_rows: Vec<super::rich::RichRow>,
+    pub(super) rich_row: Vec<super::rich::RichCell>,
+    /// Current cell's text, verbatim; paragraphs inside a cell join with "\n".
+    pub(super) cell_raw: String,
+    /// Next grid column in the current row (advanced by gridBefore and spans).
+    pub(super) col: u32,
+    pub(super) vmerge: super::rich::VMerge,
+    /// Tables finished inside the current cell.
+    pub(super) nested: Vec<super::rich::RichTable>,
 }
 
 fn escape_md_cell(s: &str) -> String {

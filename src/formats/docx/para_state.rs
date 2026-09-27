@@ -40,4 +40,17 @@ pub(super) struct ParaState {
     pub bold: bool,
     pub italic: bool,
     pub run_text: String,
+    // ── rich capture for the JSON document (see rich.rs) ──
+    /// The current run's text VERBATIM — not trimmed, not space-joined.
+    pub run_raw: String,
+    pub underline: bool,
+    pub strike: bool,
+    pub superscript: bool,
+    pub subscript: bool,
+    /// `w:anchor` of the enclosing hyperlink (an internal bookmark target).
+    pub link_anchor: Option<String>,
+    pub spans: Vec<super::rich::RichSpan>,
+    pub bookmarks: Vec<String>,
+    pub comments: Vec<String>,
+    pub control: Option<super::rich::RichControl>,
 }

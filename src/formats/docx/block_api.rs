@@ -246,6 +246,16 @@ pub(super) fn parse_docx_indexed_items_with_images(
 /// level, page/section breaks). No filtering or whitespace normalisation is
 /// applied — callers decide what to do.
 pub(super) fn parse_docx_blocks(bytes: &[u8]) -> Result<Vec<DocxBlock>, String> {
+    parse_docx_blocks_with(bytes, false)
+}
+
+/// The same walk, also capturing the structure the JSON document needs.
+/// Separate so chunking never pays for it.
+pub(super) fn parse_docx_blocks_rich(bytes: &[u8]) -> Result<Vec<DocxBlock>, String> {
+    parse_docx_blocks_with(bytes, true)
+}
+
+fn parse_docx_blocks_with(bytes: &[u8], rich: bool) -> Result<Vec<DocxBlock>, String> {
     let cursor = Cursor::new(bytes);
     let mut archive =
         ZipArchive::new(cursor).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
@@ -260,7 +270,11 @@ pub(super) fn parse_docx_blocks(bytes: &[u8]) -> Result<Vec<DocxBlock>, String> 
         .by_name(&main_part)
         .map_err(|_| format!("main document part '{main_part}' not found in DOCX"))?;
 
-    let blocks = parse_document_xml_blocks_streaming(&mut document_xml_file)?;
+    let blocks = if rich {
+        parse_document_xml_blocks_streaming::<_, true>(&mut document_xml_file)?
+    } else {
+        parse_document_xml_blocks_streaming::<_, false>(&mut document_xml_file)?
+    };
     drop(document_xml_file);
     let blocks = resolve_alt_chunks(&mut archive, &main_part, blocks);
     let styles = super::styles::read(&mut archive);

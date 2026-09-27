@@ -161,4 +161,8 @@ pub(super) struct DocxBlock {
     /// body is only an altChunk produced no blocks at all and every mode
     /// returned 0 chunks, with no error.
     pub alt_chunk_rid: Option<String>,
+    /// Structure for the JSON document only; the chunking modes never read it.
+    /// Boxed and `None` unless requested: inline, it grew every block by ~200
+    /// bytes, and every move and clone of a block paid for it.
+    pub rich: Option<Box<super::rich::Rich>>,
 }

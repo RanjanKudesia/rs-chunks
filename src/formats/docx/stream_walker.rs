@@ -9,6 +9,7 @@ use crate::entities::read_event_folding_entities;
 
 use super::block_model::{DocxBlock, DocxBlockKind};
 use super::para_state::ParaState;
+use super::rich::{coalesce, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
 use super::sym_table::sym_lookup;
 use super::table_render::{render_table_inline, render_table_markdown, TableState};
@@ -52,10 +53,19 @@ fn alt_chunk_placeholder(rid: String) -> DocxBlock {
         num_id: None,
         hyperlinks: Vec::new(),
         alt_chunk_rid: Some(rid),
+        rich: None,
     }
 }
 
-pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
+/// `RICH`: capture the structure the JSON document needs (spans, the cell
+/// grid, comment/bookmark anchors, content controls). Chunking passes false —
+/// measured, capturing it unconditionally cost 11% on every DOCX chunk
+/// (414 -> 459 ms over the 64-file Word corpus) for data chunking never reads.
+///
+/// `RICH` is a const generic, so the chunking instantiation contains no rich
+/// code at all. A runtime flag still left a larger function and a residual
+/// 2.8% (433 -> 445 ms, interleaved A/B); this compiles it away.
+pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     reader_src: R,
 ) -> Result<Vec<DocxBlock>, String> {
     let mut reader = Reader::from_reader(BufReader::new(reader_src));
@@ -74,6 +84,16 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
     // Outer paragraphs suspended while a nested one (a text box's `<w:p>`)
     // is open. See para_state.rs for why this exists.
     let mut para_stack: Vec<ParaState> = Vec::new();
+    // Rich-capture state for the JSON document (never read by chunking).
+    let mut open_comments: Vec<String> = Vec::new();
+    let mut sdt_stack: Vec<RichControl> = Vec::new();
+    let mut sdt_pr_depth: usize = 0;
+    // Open fields, innermost last: (instruction text, displaying result yet).
+    let mut fields: Vec<(String, bool)> = Vec::new();
+    let mut in_instr = false;
+    // Inside `<w:txbxContent>`: a text box can hold a table directly, with no
+    // paragraph of its own, so this cannot be inferred from `para_stack`.
+    let mut txbx_depth: usize = 0;
     // Depth counter for `<w:drawing>` so we only harvest alt attributes
     // from `<wp:docPr>` / `<pic:cNvPr>` while we are actually inside a
     // drawing (those local names also appear in shape XML elsewhere).
@@ -151,6 +171,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         top.current_row.clear();
                         top.in_header_row = false;
                         top.in_tr_pr = false;
+                        top.rich_row.clear();
+                        top.col = 0;
                     }
                 } else if qname_eq(name, b"trPr") {
                     if let Some(top) = table_stack.last_mut() {
@@ -168,6 +190,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         top.current_cell.clear();
                         top.cell_span = 1;
                         top.cur_cell_is_vmerge_continuation = false;
+                        top.cell_raw.clear();
+                        top.vmerge = VMerge::None;
+                        top.nested.clear();
                     }
                 } else if qname_eq(name, b"gridSpan") {
                     if let Some(top) = table_stack.last_mut() {
@@ -199,6 +224,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 }
                             }
                             top.cur_cell_is_vmerge_continuation = !is_restart;
+                            top.vmerge = if is_restart { VMerge::Restart } else { VMerge::Continue };
                         }
                     }
                 } else if qname_eq(name, b"p") {
@@ -207,6 +233,25 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                             para_stack.push(std::mem::take(&mut ps));
                         }
                         in_paragraph = true;
+                        // Clear in place, never `ps = ParaState::default()`:
+                        // replacing the struct frees every buffer, so each
+                        // paragraph re-grew `text` / `run_text` from empty —
+                        // measured at +11% on DOCX chunking. `.clear()` keeps
+                        // the capacity, as the original per-field reset did.
+                        ps.run_raw.clear();
+                        ps.underline = false;
+                        ps.strike = false;
+                        ps.superscript = false;
+                        ps.subscript = false;
+                        ps.link_anchor = None;
+                        ps.spans.clear();
+                        ps.bookmarks.clear();
+                        ps.comments.clear();
+                        ps.control = None;
+                        if RICH {
+                            ps.comments = open_comments.clone();
+                            ps.control = sdt_stack.last().cloned();
+                        }
                         ps.text.clear();
                         ps.sub_texts.clear();
                         ps.is_list = false;
@@ -250,6 +295,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                             }
                             break;
                         }
+                    }
+                    if RICH && !is_page && ps.in_run {
+                        ps.run_raw.push('\n');
                     }
                     if !is_page {
                         // Soft line break — flush accumulated text as a sub-segment.
@@ -342,6 +390,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                 } else if qname_eq(name, b"hyperlink") && in_paragraph {
                     ps.in_hyperlink = true;
                     ps.hyperlink_text.clear();
+                    ps.link_anchor = e.attributes().flatten().find_map(|a| {
+                        qname_eq(a.key, b"anchor")
+                            .then(|| String::from_utf8_lossy(a.value.as_ref()).to_string())
+                    });
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"id") {
                             ps.hyperlink_rid = String::from_utf8_lossy(attr.value.as_ref())
@@ -355,8 +407,29 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     ps.bold = false;
                     ps.italic = false;
                     ps.run_text.clear();
+                    ps.run_raw.clear();
+                    ps.underline = false;
+                    ps.strike = false;
+                    ps.superscript = false;
+                    ps.subscript = false;
                 } else if qname_eq(name, b"rPr") && ps.in_run {
                     ps.in_rpr = true;
+                } else if RICH && qname_eq(name, b"txbxContent") {
+                    txbx_depth += 1;
+                } else if RICH && qname_eq(name, b"sdt") {
+                    sdt_stack.push(RichControl::default());
+                } else if RICH && qname_eq(name, b"sdtPr") {
+                    sdt_pr_depth += 1;
+                } else if sdt_pr_depth > 0 && sdt_attr(&e, &mut sdt_stack) {
+                    // alias / tag / kind / placeholder recorded
+                } else if RICH && qname_eq(name, b"fldSimple") {
+                    let instr = e.attributes().flatten().find_map(|a| {
+                        qname_eq(a.key, b"instr")
+                            .then(|| String::from_utf8_lossy(a.value.as_ref()).to_string())
+                    });
+                    fields.push((instr.unwrap_or_default(), true));
+                } else if RICH && qname_eq(name, b"instrText") {
+                    in_instr = true;
                 } else if qname_eq(name, b"outlineLvl") && in_paragraph {
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
@@ -438,6 +511,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if let Some(t) = target {
                             t.push('\t');
                         }
+                        if !RICH {
+                        } else if let Some(top) = table_stack.last_mut() {
+                            if top.in_cell {
+                                top.cell_raw.push('\t');
+                            }
+                        } else if in_paragraph && ps.in_run {
+                            ps.run_raw.push('\t');
+                        }
                     }
                 } else if qname_eq(name, b"sym") && ruby_rt_depth == 0 {
                     // `<w:sym w:font="Wingdings" w:char="F04A"/>` — a glyph
@@ -468,10 +549,16 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 if let Some(top) = table_stack.last_mut() {
                                     if top.in_cell {
                                         push_text(&mut top.current_cell, &text);
+                                        if RICH {
+                                            top.cell_raw.push_str(&text);
+                                        }
                                     }
                                 } else if in_paragraph {
                                     if ps.in_run {
                                         push_text(&mut ps.run_text, &text);
+                                        if RICH {
+                                            ps.run_raw.push_str(&text);
+                                        }
                                     } else {
                                         push_text(&mut ps.text, &text);
                                     }
@@ -518,6 +605,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 }
                             }
                             top.cur_cell_is_vmerge_continuation = !is_restart;
+                            top.vmerge = if is_restart { VMerge::Restart } else { VMerge::Continue };
                         }
                     }
                 } else if qname_eq(name, b"br") && in_paragraph {
@@ -533,6 +621,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                             }
                             break;
                         }
+                    }
+                    if RICH && !is_page && ps.in_run {
+                        ps.run_raw.push('\n');
                     }
                     if !is_page {
                         let flushed = std::mem::take(&mut ps.text).trim().to_string();
@@ -652,6 +743,59 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         }
                     }
                     ps.italic = val != "false" && val != "0";
+                } else if RICH && ps.in_rpr && qname_eq(name, b"u") {
+                    ps.underline = !matches!(attr_val(&e).as_deref(), Some("none" | "0" | "false"));
+                } else if RICH && ps.in_rpr && (qname_eq(name, b"strike") || qname_eq(name, b"dstrike")) {
+                    ps.strike = !matches!(attr_val(&e).as_deref(), Some("0" | "false" | "off"));
+                } else if RICH && ps.in_rpr && qname_eq(name, b"vertAlign") {
+                    let v = attr_val(&e);
+                    ps.superscript = v.as_deref() == Some("superscript");
+                    ps.subscript = v.as_deref() == Some("subscript");
+                } else if RICH && in_paragraph && qname_eq(name, b"bookmarkStart") {
+                    // `_GoBack` is Word's own "last edit position" marker, not
+                    // something an author created.
+                    if let Some(n) = attr_named(&e, b"name").filter(|n| n != "_GoBack") {
+                        ps.bookmarks.push(n);
+                    }
+                } else if RICH && qname_eq(name, b"commentRangeStart") {
+                    if let Some(id) = attr_named(&e, b"id") {
+                        if in_paragraph && !ps.comments.contains(&id) {
+                            ps.comments.push(id.clone());
+                        }
+                        open_comments.push(id);
+                    }
+                } else if RICH && qname_eq(name, b"commentRangeEnd") {
+                    if let Some(id) = attr_named(&e, b"id") {
+                        open_comments.retain(|c| *c != id);
+                    }
+                } else if RICH && in_paragraph && qname_eq(name, b"commentReference") {
+                    // A comment on a point rather than a range has only this.
+                    if let Some(id) = attr_named(&e, b"id") {
+                        if !ps.comments.contains(&id) {
+                            ps.comments.push(id);
+                        }
+                    }
+                } else if RICH && qname_eq(name, b"fldChar") {
+                    match attr_named(&e, b"fldCharType").as_deref() {
+                        Some("begin") => fields.push((String::new(), false)),
+                        Some("separate") => {
+                            if let Some(f) = fields.last_mut() {
+                                f.1 = true;
+                            }
+                        }
+                        Some("end") => {
+                            fields.pop();
+                        }
+                        _ => {}
+                    }
+                } else if RICH && qname_eq(name, b"gridBefore") {
+                    if let Some(top) = table_stack.last_mut() {
+                        if top.in_tr_pr {
+                            top.col = attr_val(&e).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                        }
+                    }
+                } else if sdt_pr_depth > 0 {
+                    sdt_attr(&e, &mut sdt_stack);
                 }
             }
             Ok(Event::End(e)) => {
@@ -675,9 +819,15 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     if let Some(top) = table_stack.last_mut() {
                         if top.in_cell {
                             push_text(&mut top.current_cell, &txt);
+                            if RICH {
+                                top.cell_raw.push_str(&txt);
+                            }
                         }
                     } else if in_paragraph {
                         if ps.in_run {
+                            if RICH {
+                                ps.run_raw.push_str(&txt);
+                            }
                             push_text(&mut ps.run_text, &txt);
                             if ps.in_hyperlink {
                                 push_text(&mut ps.hyperlink_text, &txt);
@@ -707,9 +857,27 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     ps.in_hyperlink = false;
                     ps.hyperlink_rid.clear();
                     ps.hyperlink_text.clear();
+                    ps.link_anchor = None;
                 } else if qname_eq(name, b"rPr") {
                     ps.in_rpr = false;
                 } else if qname_eq(name, b"r") && in_paragraph {
+                    if RICH && !ps.run_raw.is_empty() {
+                        let link_rid = (ps.in_hyperlink && !ps.hyperlink_rid.is_empty())
+                            .then(|| ps.hyperlink_rid.clone());
+                        let link_anchor = if ps.in_hyperlink { ps.link_anchor.clone() } else { None };
+                        ps.spans.push(RichSpan {
+                            text: std::mem::take(&mut ps.run_raw),
+                            bold: ps.bold,
+                            italic: ps.italic,
+                            underline: ps.underline,
+                            strike: ps.strike,
+                            superscript: ps.superscript,
+                            subscript: ps.subscript,
+                            link_rid,
+                            link_anchor,
+                            field: field_type(&fields),
+                        });
+                    }
                     if !ps.run_text.is_empty() {
                         // A whitespace-only run (a lone tab) must not be
                         // emphasis-wrapped: `**\t**` is literal asterisks.
@@ -730,11 +898,38 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     ps.bold = false;
                     ps.italic = false;
                     ps.run_text.clear();
+                } else if RICH && qname_eq(name, b"txbxContent") {
+                    txbx_depth = txbx_depth.saturating_sub(1);
+                } else if RICH && qname_eq(name, b"instrText") {
+                    in_instr = false;
+                } else if RICH && qname_eq(name, b"fldSimple") {
+                    fields.pop();
+                } else if RICH && qname_eq(name, b"sdtPr") {
+                    sdt_pr_depth = sdt_pr_depth.saturating_sub(1);
+                    // A run-level control sits INSIDE a paragraph that has
+                    // already started; attach it to that paragraph.
+                    if sdt_pr_depth == 0 && in_paragraph && ps.control.is_none() {
+                        ps.control = sdt_stack.last().cloned();
+                    }
+                } else if RICH && qname_eq(name, b"sdt") {
+                    sdt_stack.pop();
                 } else if qname_eq(name, b"trPr") {
                     if let Some(top) = table_stack.last_mut() {
                         top.in_tr_pr = false;
                     }
                 } else if qname_eq(name, b"tc") {
+                    if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
+                        let span = top.cell_span.max(1) as u32;
+                        let cell = RichCell {
+                            text: std::mem::take(&mut top.cell_raw).trim().to_string(),
+                            colspan: span,
+                            vmerge: top.vmerge,
+                            col: top.col,
+                            nested: std::mem::take(&mut top.nested),
+                        };
+                        top.rich_row.push(cell);
+                        top.col += span;
+                    }
                     if let Some(top) = table_stack.last_mut() {
                         let col_index = top.current_row.len();
                         let raw_cell = std::mem::take(&mut top.current_cell).trim().to_string();
@@ -768,6 +963,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     }
                 } else if qname_eq(name, b"tr") {
                     if let Some(top) = table_stack.last_mut() {
+                        if !top.rich_row.is_empty() {
+                            let cells = std::mem::take(&mut top.rich_row);
+                            top.rich_rows.push(RichRow { cells, header: top.in_header_row });
+                        }
                         if !top.current_row.is_empty() {
                             let row = std::mem::take(&mut top.current_row);
                             top.header_row_flags.push(top.in_header_row);
@@ -777,8 +976,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         top.in_tr_pr = false;
                     }
                 } else if qname_eq(name, b"tbl") {
-                    if let Some(state) = table_stack.pop() {
+                    if let Some(mut state) = table_stack.pop() {
+                        let rich_table = RichTable { rows: std::mem::take(&mut state.rich_rows) };
                         if let Some(parent) = table_stack.last_mut() {
+                            parent.nested.push(rich_table.clone());
                             // Nested table: inline-flatten into the cell
                             // currently being built in the parent.
                             let inline = render_table_inline(&state);
@@ -815,6 +1016,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                     num_id: None,
                                     hyperlinks: Vec::new(),
                                     alt_chunk_rid: None,
+                                    rich: RICH.then(|| {
+                                        Box::new(Rich {
+                                            table: Some(rich_table),
+                                            control: sdt_stack.last().cloned(),
+                                            in_text_box: txbx_depth > 0,
+                                            ..Rich::default()
+                                        })
+                                    }),
                                 });
                             }
                         }
@@ -825,6 +1034,16 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         // "ListBullet") as list items even when <w:numPr> is absent.
                         let style_ref = ps.style.as_deref().unwrap_or("");
                         let is_list = ps.is_list || is_list_style(style_ref);
+                        let mut first_rich = RICH.then(|| {
+                            Box::new(Rich {
+                                spans: coalesce(std::mem::take(&mut ps.spans)),
+                                bookmarks: std::mem::take(&mut ps.bookmarks),
+                                comments: std::mem::take(&mut ps.comments),
+                                control: ps.control.take(),
+                                in_text_box: txbx_depth > 0,
+                                ..Rich::default()
+                            })
+                        });
 
                         if ps.sub_texts.is_empty() {
                             // Normal case — no soft breaks, emit one block.
@@ -847,6 +1066,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 num_id: ps.num_id,
                                 hyperlinks: std::mem::take(&mut ps.hyperlinks),
                                 alt_chunk_rid: None,
+                                rich: first_rich.take(),
                             });
                         } else {
                             // Paragraph had soft line breaks — emit one block per segment.
@@ -893,6 +1113,17 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                         Vec::new()
                                     },
                                     alt_chunk_rid: None,
+                                    rich: if i == 0 {
+                                        first_rich.take()
+                                    } else {
+                                        RICH.then(|| {
+                                            Box::new(Rich {
+                                                continuation: true,
+                                                in_text_box: txbx_depth > 0,
+                                                ..Rich::default()
+                                            })
+                                        })
+                                    },
                                 });
                             }
                             // Clear shared fields after all sub-blocks are emitted.
@@ -935,7 +1166,15 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         {
                             top.current_cell.push(' ');
                         }
+                        if RICH && top.in_cell && !top.cell_raw.is_empty() && !top.cell_raw.ends_with('\n') {
+                            top.cell_raw.push('\n');
+                        }
                     }
+                }
+            }
+            Ok(Event::Text(t)) if in_instr => {
+                if let (Some(f), Ok(v)) = (fields.last_mut(), t.decode()) {
+                    f.0.push_str(&v);
                 }
             }
             Ok(Event::Text(t)) if in_text => {
@@ -957,4 +1196,50 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
     }
 
     Ok(blocks)
+}
+
+fn attr_named(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {
+    e.attributes()
+        .flatten()
+        .find(|a| qname_eq(a.key, local))
+        .map(|a| String::from_utf8_lossy(a.value.as_ref()).trim().to_string())
+}
+
+fn attr_val(e: &quick_xml::events::BytesStart<'_>) -> Option<String> {
+    attr_named(e, b"val")
+}
+
+/// Type of the innermost field currently displaying its result: the first
+/// token of its instruction, upper-cased (producers write `ddeauto` too).
+/// Instructions are split across several `w:instrText` runs in real files
+/// (poi_02_45690.docm), so they are accumulated before this reads them.
+fn field_type(fields: &[(String, bool)]) -> Option<String> {
+    fields
+        .iter()
+        .rev()
+        .find(|(_, shown)| *shown)
+        .and_then(|(instr, _)| instr.split_whitespace().next())
+        .map(|t| t.to_ascii_uppercase())
+}
+
+/// Record one `w:sdtPr` child on the innermost content control. Returns true
+/// when the element was one of ours.
+fn sdt_attr(e: &quick_xml::events::BytesStart<'_>, stack: &mut [RichControl]) -> bool {
+    let Some(top) = stack.last_mut() else { return false };
+    match e.local_name().as_ref() {
+        b"alias" => top.alias = attr_val(e).filter(|s| !s.is_empty()),
+        b"tag" => top.tag = attr_val(e).filter(|s| !s.is_empty()),
+        // The reliable placeholder signal. Bracketed text like "[Your Name]"
+        // is NOT one: without this element it is real user data.
+        b"showingPlcHdr" => top.placeholder = true,
+        k @ (b"text" | b"richText" | b"date" | b"comboBox" | b"dropDownList" | b"checkbox"
+        | b"docPartObj" | b"docPartList" | b"picture" | b"citation" | b"group"
+        | b"bibliography" | b"equation") => {
+            if top.kind.is_none() {
+                top.kind = Some(String::from_utf8_lossy(k).to_string());
+            }
+        }
+        _ => return false,
+    }
+    true
 }
