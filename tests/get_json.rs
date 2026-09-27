@@ -122,3 +122,37 @@ fn ids_increase_in_reading_order() {
     }
     assert!(checked >= 60, "only {checked} fixtures checked");
 }
+
+#[test]
+fn pages_follow_word_layout_when_word_saved_it() {
+    // poi_02_45690.docm: Word's own count (docProps/app.xml) is 2; the old
+    // per-paragraph rule said 1.
+    let d = doc("docm", "poi_02_45690.docm");
+    assert_eq!(d["pagination"], serde_json::json!({ "basis": "layout", "pages": 2, "estimated": true }));
+}
+
+#[test]
+fn pages_fall_back_to_forced_breaks_and_are_absent_without_any_signal() {
+    // large_document.docx: 21 explicit page breaks, no saved layout.
+    let d = doc("docx", "large_document.docx");
+    assert_eq!(d["pagination"]["basis"], "breaks");
+    assert_eq!(d["pagination"]["pages"], 22);
+    // corpus_comments.docx: no page information at all — say nothing.
+    let d = doc("docx", "corpus_comments.docx");
+    assert!(d.get("pagination").is_none());
+    assert!(d["blocks"][0].get("location").is_none());
+}
+
+#[test]
+fn every_block_knows_its_heading_path() {
+    let d = doc("docx", "all_round.docx");
+    let block = |id: u64| d["blocks"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap().clone();
+    // #29 "Simple tables have…" sits under Sample Document > Tables > Simple Tables.
+    assert_eq!(block(29)["heading_path"], serde_json::json!([0, 27, 28]));
+    // A heading's path is its ancestors, not itself.
+    assert_eq!(block(28)["heading_path"], serde_json::json!([0, 27]));
+    assert!(block(0).get("heading_path").is_none());
+    // The explicit page break after #23 starts page 2.
+    assert_eq!(block(23)["location"]["page"], 1);
+    assert_eq!(block(25)["location"]["page"], 2);
+}

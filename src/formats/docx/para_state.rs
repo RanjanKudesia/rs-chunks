@@ -53,4 +53,6 @@ pub(super) struct ParaState {
     pub bookmarks: Vec<String>,
     pub comments: Vec<String>,
     pub control: Option<super::rich::RichControl>,
+    /// Page of the paragraph's first content (text or drawing), when seen.
+    pub page: Option<u32>,
 }

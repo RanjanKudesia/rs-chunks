@@ -24,6 +24,8 @@ pub(super) struct Ctx<'a> {
     pub image_names: &'a HashMap<String, String>,
     /// Report `location.section` only when the document has several sections.
     pub multi_section: bool,
+    /// Report `location.page` only when the document has page information.
+    pub paged: bool,
 }
 
 /// Which JSON id each walker block (by index) became.
@@ -83,17 +85,32 @@ fn control_of(rich: Option<&Rich>) -> Option<Control> {
     })
 }
 
-fn common(b: &DocxBlock, id: usize, section: u32, ctx: &Ctx) -> Common {
-    let rich = b.rich.as_deref();
+/// Where a block sits: its section (multi-section documents), its estimated
+/// page (when the document has any page information), and its heading path.
+/// Every block gets it through here, so no kind of block is left without.
+fn place(id: usize, section: u32, page: Option<u32>, path: &[usize], ctx: &Ctx) -> Common {
     Common {
         id,
+        heading_path: path.to_vec(),
+        location: Location {
+            section: ctx.multi_section.then_some(section),
+            page: page.filter(|_| ctx.paged),
+            ..Location::default()
+        },
+        ..Common::default()
+    }
+}
+
+fn common(b: &DocxBlock, id: usize, section: u32, path: &[usize], ctx: &Ctx) -> Common {
+    let rich = b.rich.as_deref();
+    Common {
         style: b.heading_style.as_deref().map(|s| ctx.styles.name(s).unwrap_or(s).to_string()),
-        location: Location { section: ctx.multi_section.then_some(section), ..Location::default() },
         bookmarks: rich.map(|r| r.bookmarks.clone()).unwrap_or_default(),
         footnotes: b.footnote_refs.clone(),
         endnotes: b.endnote_refs.clone(),
         comments: rich.map(|r| r.comments.clone()).unwrap_or_default(),
         control: control_of(rich),
+        ..place(id, section, rich.and_then(|r| r.page), path, ctx)
     }
 }
 
@@ -114,7 +131,12 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
     // Text-box content collects here and is flushed as one text_box block.
     // Its id is reserved when the box opens, so ids follow reading order.
     let mut boxed: Vec<Block> = Vec::new();
-    let mut box_id: Option<usize> = None;
+    let mut box_id: Option<(usize, Vec<usize>, Option<u32>)> = None;
+    // Open headings, outermost first: (level, id). A heading closes every
+    // open heading at its level or deeper. Headings inside text boxes are
+    // not part of the outline (Word's navigation pane leaves them out too).
+    let mut outline: Vec<(u32, usize)> = Vec::new();
+    let path_of = |outline: &[(u32, usize)]| outline.iter().map(|&(_, id)| id).collect::<Vec<_>>();
 
     for (idx, b) in blocks.iter().enumerate() {
         let rich = b.rich.as_deref();
@@ -123,13 +145,14 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
         }
         let in_box = rich.is_some_and(|r| r.in_text_box);
         if !in_box && !boxed.is_empty() {
-            let id = box_id.take().expect("reserved when the box opened");
-            out.push(Block::TextBox { common: Common { id, ..Common::default() }, blocks: std::mem::take(&mut boxed) });
+            let (id, path, page) = box_id.take().expect("reserved when the box opened");
+            out.push(Block::TextBox { common: place(id, section, page, &path, ctx), blocks: std::mem::take(&mut boxed) });
         }
         if in_box && box_id.is_none() {
-            box_id = Some(next_id);
+            box_id = Some((next_id, path_of(&outline), rich.and_then(|r| r.page)));
             next_id += 1;
         }
+        let page = rich.and_then(|r| r.page);
         let target = if in_box { &mut boxed } else { &mut out };
 
         match b.kind {
@@ -138,8 +161,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                     anchors.insert(idx, next_id);
                     let mut tb = table::build(t, &mut next_id, ctx.image_names);
                     if let Block::Table { common, .. } = &mut tb {
-                        common.control = control_of(rich);
-                        common.location.section = ctx.multi_section.then_some(section);
+                        *common = Common { control: control_of(rich), ..place(common.id, section, page, &path_of(&outline), ctx) };
                     }
                     target.push(tb);
                 }
@@ -150,12 +172,21 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                 if !text.is_empty() {
                     let id = next_id;
                     anchors.insert(idx, id);
-                    let c = common(b, id, section, ctx);
                     if let Some(level) = level {
+                        if !in_box {
+                            while outline.last().is_some_and(|&(l, _)| l >= level) {
+                                outline.pop();
+                            }
+                        }
+                        let c = common(b, id, section, &path_of(&outline), ctx);
+                        if !in_box {
+                            outline.push((level, id));
+                        }
                         next_id += 1;
                         let numbering = numbering_of(b, ctx).and_then(|(n, l)| counters.next(ctx.numbering, n, l));
                         target.push(Block::Heading { common: c, level, text, spans, numbering });
                     } else if b.is_list {
+                        let c = common(b, id, section, &path_of(&outline), ctx);
                         let (num, lvl) = numbering_of(b, ctx).unwrap_or((0, b.list_level));
                         let marker = (num != 0).then(|| counters.next(ctx.numbering, num, lvl)).flatten();
                         let ordered = ctx.numbering.ordered(num).unwrap_or_else(|| {
@@ -174,7 +205,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                                 anchors.insert(idx, id + 1);
                                 next_id += 2;
                                 target.push(Block::List {
-                                    common: Common { id, ..Common::default() },
+                                    common: place(id, section, page, &path_of(&outline), ctx),
                                     ordered,
                                     items: vec![item],
                                 });
@@ -182,11 +213,13 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                         }
                     } else {
                         next_id += 1;
+                        let c = common(b, id, section, &path_of(&outline), ctx);
                         target.push(Block::Paragraph { common: c, text, spans });
                     }
                 }
             }
         }
+        let path = path_of(&outline);
         // A table's images already sit in their cells (table::build).
         let loose = if matches!(b.kind, DocxBlockKind::Table) && rich.is_some_and(|r| r.table.is_some()) {
             &[][..]
@@ -198,25 +231,26 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             next_id += 1;
             anchors.entry(idx).or_insert(id);
             target.push(Block::Image {
-                common: Common { id, ..Common::default() },
+                common: place(id, section, page, &path, ctx),
                 alt: alt.clone().or_else(|| b.image_alt.clone()).filter(|a| !a.trim().is_empty()),
                 name: ctx.image_names.get(rid).cloned(),
             });
         }
+        // Breaks sit between pages, so they carry no page of their own.
         if b.page_break {
             let id = next_id;
             next_id += 1;
-            target.push(Block::PageBreak { common: Common { id, ..Common::default() } });
+            target.push(Block::PageBreak { common: place(id, section, None, &path, ctx) });
         }
         if b.section_break {
             let id = next_id;
             next_id += 1;
-            target.push(Block::SectionBreak { common: Common { id, ..Common::default() } });
+            target.push(Block::SectionBreak { common: place(id, section, None, &path, ctx) });
             section += 1;
         }
     }
-    if let Some(id) = box_id.filter(|_| !boxed.is_empty()) {
-        out.push(Block::TextBox { common: Common { id, ..Common::default() }, blocks: boxed });
+    if let Some((id, path, page)) = box_id.filter(|_| !boxed.is_empty()) {
+        out.push(Block::TextBox { common: place(id, section, page, &path, ctx), blocks: boxed });
     }
     (out, anchors)
 }

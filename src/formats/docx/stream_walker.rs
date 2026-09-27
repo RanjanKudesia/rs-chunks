@@ -9,7 +9,7 @@ use crate::entities::read_event_folding_entities;
 
 use super::block_model::{DocxBlock, DocxBlockKind};
 use super::para_state::ParaState;
-use super::rich::{coalesce, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge};
+use super::rich::{coalesce, Pager, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
 use super::sym_table::sym_lookup;
 use super::table_render::{render_table_inline, render_table_markdown, TableState};
@@ -67,8 +67,12 @@ fn alt_chunk_placeholder(rid: String) -> DocxBlock {
 /// 2.8% (433 -> 445 ms, interleaved A/B); this compiles it away.
 pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     reader_src: R,
-) -> Result<Vec<DocxBlock>, String> {
+) -> Result<(Vec<DocxBlock>, Pager), String> {
     let mut reader = Reader::from_reader(BufReader::new(reader_src));
+    // Page estimate for the JSON document (rich mode only; see rich::Pager).
+    let mut pager = Pager::default();
+    // Page of the first content in the outermost open table.
+    let mut table_page: Option<u32> = None;
 
     let mut buf = Vec::new();
     let mut blocks: Vec<DocxBlock> = Vec::new();
@@ -165,6 +169,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             Ok(Event::Start(e)) => {
                 let name = e.name();
                 if qname_eq(name, b"tbl") {
+                    if RICH && table_stack.is_empty() {
+                        table_page = None;
+                    }
                     table_stack.push(TableState::default());
                 } else if qname_eq(name, b"tr") {
                     if let Some(top) = table_stack.last_mut() {
@@ -239,6 +246,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         // measured at +11% on DOCX chunking. `.clear()` keeps
                         // the capacity, as the original per-field reset did.
                         ps.run_raw.clear();
+                        ps.page = None;
                         ps.underline = false;
                         ps.strike = false;
                         ps.superscript = false;
@@ -292,6 +300,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             if value == "page" {
                                 ps.page_break = true;
                                 is_page = true;
+                                if RICH {
+                                    pager.explicit();
+                                }
                             }
                             break;
                         }
@@ -310,7 +321,26 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     ps.section_break = true;
                 } else if qname_eq(name, b"lastRenderedPageBreak") && in_paragraph {
                     ps.rendered_break = true;
+                    if RICH {
+                        pager.rendered();
+                    }
+                } else if RICH && qname_eq(name, b"lastRenderedPageBreak") {
+                    // Inside a table cell (cell paragraphs never set
+                    // `in_paragraph`): chunking ignores it, the page count
+                    // must not — long tables span pages.
+                    pager.rendered();
+                } else if RICH && qname_eq(name, b"br") && !table_stack.is_empty() {
+                    if attr_named(&e, b"type").is_some_and(|t| t.eq_ignore_ascii_case("page")) {
+                        pager.explicit();
+                    }
+                } else if RICH && qname_eq(name, b"pageBreakBefore") {
+                    if attr_val(&e).is_none_or(|v| !matches!(v.as_str(), "0" | "false" | "off")) {
+                        pager.break_before();
+                    }
                 } else if qname_eq(name, b"drawing") && !table_stack.is_empty() {
+                    if RICH {
+                        table_page.get_or_insert(pager.content());
+                    }
                     table_drawing_depth = table_drawing_depth.saturating_add(1);
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && table_drawing_depth > 0
@@ -331,6 +361,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"drawing") && in_paragraph {
                     ps.has_drawing = true;
+                    if RICH {
+                        ps.page.get_or_insert(pager.content());
+                    }
                     ps.drawing_depth = ps.drawing_depth.saturating_add(1);
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && in_paragraph
@@ -622,6 +655,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             if value == "page" {
                                 ps.page_break = true;
                                 is_page = true;
+                                if RICH {
+                                    pager.explicit();
+                                }
                             }
                             break;
                         }
@@ -639,8 +675,27 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     ps.section_break = true;
                 } else if qname_eq(name, b"lastRenderedPageBreak") && in_paragraph {
                     ps.rendered_break = true;
+                    if RICH {
+                        pager.rendered();
+                    }
+                } else if RICH && qname_eq(name, b"lastRenderedPageBreak") {
+                    // Inside a table cell (cell paragraphs never set
+                    // `in_paragraph`): chunking ignores it, the page count
+                    // must not — long tables span pages.
+                    pager.rendered();
+                } else if RICH && qname_eq(name, b"br") && !table_stack.is_empty() {
+                    if attr_named(&e, b"type").is_some_and(|t| t.eq_ignore_ascii_case("page")) {
+                        pager.explicit();
+                    }
+                } else if RICH && qname_eq(name, b"pageBreakBefore") {
+                    if attr_val(&e).is_none_or(|v| !matches!(v.as_str(), "0" | "false" | "off")) {
+                        pager.break_before();
+                    }
                 } else if qname_eq(name, b"drawing") && in_paragraph {
                     ps.has_drawing = true;
+                    if RICH {
+                        ps.page.get_or_insert(pager.content());
+                    }
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && in_paragraph
                     && ps.drawing_depth > 0
@@ -825,6 +880,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     } else {
                         txt
                     };
+                    if RICH && !txt.trim().is_empty() {
+                        let page = pager.content();
+                        if !table_stack.is_empty() {
+                            table_page.get_or_insert(page);
+                        } else if in_paragraph {
+                            ps.page.get_or_insert(page);
+                        }
+                    }
                     if let Some(top) = table_stack.last_mut() {
                         if top.in_cell {
                             push_text(&mut top.current_cell, &txt);
@@ -1030,6 +1093,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     rich: RICH.then(|| {
                                         Box::new(Rich {
                                             table: Some(rich_table),
+                                            page: table_page,
                                             control: sdt_stack.last().cloned(),
                                             in_text_box: txbx_depth > 0,
                                             ..Rich::default()
@@ -1052,6 +1116,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 comments: std::mem::take(&mut ps.comments),
                                 control: ps.control.take(),
                                 in_text_box: txbx_depth > 0,
+                                page: ps.page,
                                 ..Rich::default()
                             })
                         });
@@ -1206,7 +1271,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
         buf.clear();
     }
 
-    Ok(blocks)
+    Ok((blocks, pager))
 }
 
 fn attr_named(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {

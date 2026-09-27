@@ -28,6 +28,10 @@ pub struct Document {
     pub schema: &'static str,
     pub format: String,
     pub metadata: Metadata,
+    /// How `location.page` was obtained. Absent when the format has no page
+    /// information at all — then no block carries a page either.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pagination: Option<Pagination>,
     pub blocks: Vec<Block>,
     #[serde(skip_serializing_if = "Annotations::is_empty")]
     pub annotations: Annotations,
@@ -72,6 +76,20 @@ pub struct Metadata {
     /// Format-specific or user-defined properties, typed where the source is.
     #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
     pub custom: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Where the page numbers come from, and whether they can be trusted as-is.
+#[derive(Debug, Clone, Serialize)]
+pub struct Pagination {
+    /// `layout`: the producing application's saved layout (Word's
+    /// `lastRenderedPageBreak`). `breaks`: only page breaks the author forced.
+    /// `physical`: the format has real pages (PDF).
+    pub basis: &'static str,
+    /// Page count under that basis.
+    pub pages: u32,
+    /// True when pages are inferred rather than read (a word-processing file
+    /// has no pages until it is laid out).
+    pub estimated: bool,
 }
 
 /// Where a block sits in formats with a physical or logical container.
@@ -147,6 +165,11 @@ pub struct Control {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Common {
     pub id: usize,
+    /// Ids of the headings this block sits under, outermost first — its
+    /// section in the document outline. Empty before the first heading. A
+    /// heading's path holds its ancestors, not itself.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub heading_path: Vec<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
     #[serde(skip_serializing_if = "Location::is_empty")]

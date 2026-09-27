@@ -104,6 +104,8 @@ pub(super) struct Rich {
     pub control: Option<RichControl>,
     /// The block came from inside a text box.
     pub in_text_box: bool,
+    /// Estimated page of the block's first content (1-based); see [`Pager`].
+    pub page: Option<u32>,
     /// A soft-line-break continuation of the previous block. The walker splits
     /// such a paragraph into one block per line for chunking; its full content
     /// (with "\n" for each break) is already in the FIRST block's spans, so the
@@ -128,8 +130,97 @@ pub(super) fn coalesce(spans: Vec<RichSpan>) -> Vec<RichSpan> {
     out
 }
 
+/// Running page estimate for the JSON document.
+///
+/// A Word file stores no pages: layout happens when it is opened. What it
+/// does store is where pages were forced (`<w:br w:type="page"/>`,
+/// `<w:pageBreakBefore/>`) and, if Word saved it, where Word's last layout
+/// broke pages (`<w:lastRenderedPageBreak/>`, which Word writes at the first
+/// run of each new page). Counting those in document order is the best
+/// available estimate, and it is reported as an estimate.
+///
+/// A rendered marker is counted only if content has appeared since the last
+/// flip: Word writes one right after an explicit break too, and that is the
+/// same page, not a second one. The same guard stops `pageBreakBefore`
+/// double-counting after a break. Measured against Word's own saved page
+/// count (docProps/app.xml) this matches or comes closer than counting
+/// signals per top-level paragraph did (poi_bug59058: Word 52, per-paragraph
+/// 25, this 49 — markers inside table cells were being ignored).
+///
+/// Known overcount: in a multi-column section Word writes the same marker at
+/// column breaks, and a streaming walk cannot know a section's column count
+/// until its `<w:sectPr>` closes it (all_round.docx: Word 2 pages, this 4).
+///
+/// ponytail: section breaks and style-level pageBreakBefore are not counted;
+/// Word-saved files carry rendered markers for those pages anyway. Count them
+/// if a fixture without markers needs it.
+#[derive(Debug, Default)]
+pub(super) struct Pager {
+    flips: u32,
+    content_since_flip: bool,
+    pub saw_explicit: bool,
+    pub saw_rendered: bool,
+}
+
+impl Pager {
+    pub fn explicit(&mut self) {
+        self.flips += 1;
+        self.content_since_flip = false;
+        self.saw_explicit = true;
+    }
+
+    pub fn break_before(&mut self) {
+        self.saw_explicit = true;
+        if self.content_since_flip {
+            self.flips += 1;
+            self.content_since_flip = false;
+        }
+    }
+
+    pub fn rendered(&mut self) {
+        self.saw_rendered = true;
+        if self.content_since_flip {
+            self.flips += 1;
+            self.content_since_flip = false;
+        }
+    }
+
+    /// Content seen: returns the 1-based page it sits on.
+    pub fn content(&mut self) -> u32 {
+        self.content_since_flip = true;
+        self.flips + 1
+    }
+
+    pub fn pages(&self) -> u32 {
+        self.flips + 1
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rendered_marker_after_an_explicit_break_is_the_same_page() {
+        let mut p = Pager::default();
+        assert_eq!(p.content(), 1);
+        p.explicit(); // <w:br w:type="page"/>
+        p.rendered(); // Word's marker at the start of the next page
+        assert_eq!(p.content(), 2);
+        p.rendered(); // a real layout break later on
+        assert_eq!(p.content(), 3);
+        p.explicit();
+        p.explicit(); // a blank page between two forced breaks
+        assert_eq!(p.content(), 5);
+        assert_eq!(p.pages(), 5);
+    }
+
+    #[test]
+    fn nothing_flips_before_any_content() {
+        let mut p = Pager::default();
+        p.rendered();
+        p.break_before();
+        assert_eq!(p.content(), 1);
+    }
+
     use super::*;
 
     fn span(t: &str, bold: bool) -> RichSpan {
