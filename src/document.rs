@@ -295,6 +295,12 @@ pub struct HeaderFooter {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub section: Option<u32>,
     pub text: String,
+    /// Present in the file, but the document's own settings mean it is never
+    /// displayed — e.g. an `even` header in a document that never enables
+    /// odd/even pages. Reported rather than dropped (the text is real), but
+    /// flagged so it is not mistaken for something a reader sees.
+    #[serde(skip_serializing_if = "is_false")]
+    pub unused: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

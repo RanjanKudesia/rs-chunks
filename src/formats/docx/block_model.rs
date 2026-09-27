@@ -77,7 +77,8 @@ pub(super) fn docx_heading_level(style: Option<&str>, outline: Option<u32>) -> O
             }
         }
     }
-    outline.map(|n| n + 1)
+    // outlineLvl 9 is the spec's "body text", not a tenth heading level.
+    outline.filter(|n| *n < 9).map(|n| n + 1)
 }
 
 /// Kind of block emitted by [`parse_docx_blocks`].

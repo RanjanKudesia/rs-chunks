@@ -262,7 +262,43 @@ pub(super) fn parse_docx_blocks(bytes: &[u8]) -> Result<Vec<DocxBlock>, String> 
 
     let blocks = parse_document_xml_blocks_streaming(&mut document_xml_file)?;
     drop(document_xml_file);
-    Ok(resolve_alt_chunks(&mut archive, &main_part, blocks))
+    let blocks = resolve_alt_chunks(&mut archive, &main_part, blocks);
+    let styles = super::styles::read(&mut archive);
+    Ok(apply_styles(blocks, &styles))
+}
+
+/// Resolve what each paragraph's style means, at the one point every mode's
+/// input passes through — so the fix reaches all of them, not just the one a
+/// bug report happened to name.
+///
+/// Only fills gaps: a direct `<w:outlineLvl>` or `<w:numPr>` on the paragraph
+/// wins over its style, as the spec requires, and a style ID the existing
+/// prefix match already resolves is left alone.
+fn apply_styles(mut blocks: Vec<DocxBlock>, styles: &super::styles::Styles) -> Vec<DocxBlock> {
+    for b in blocks.iter_mut() {
+        if !matches!(b.kind, DocxBlockKind::Paragraph) {
+            continue;
+        }
+        let Some(id) = b.heading_style.clone() else { continue };
+        let mut is_heading = docx_heading_level(Some(&id), b.outline_level).is_some();
+        if !is_heading && b.outline_level.is_none() {
+            if let Some(level) = styles.heading_level(&id) {
+                b.outline_level = Some(level - 1);
+                is_heading = true;
+            }
+        }
+        // A numbered heading ("1.2 Scope") is a heading whose label happens to
+        // be generated. Turning it into a list item would trade one bug for
+        // another, so style numbering only ever makes a NON-heading a list.
+        if !is_heading && !b.is_list {
+            if let Some((num_id, ilvl)) = styles.numbering(&id) {
+                b.is_list = true;
+                b.num_id = Some(num_id);
+                b.list_level = ilvl;
+            }
+        }
+    }
+    blocks
 }
 
 /// Cap on one imported altChunk part, matching `MAX_DOCX_AUX_XML_BYTES`.

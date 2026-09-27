@@ -16,6 +16,7 @@ mod sentence;
 mod sliding_window;
 mod stream_walker;
 mod structural;
+mod styles;
 mod structural_build;
 mod structural_build_images;
 mod structural_model;

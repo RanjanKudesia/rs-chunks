@@ -71,6 +71,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
     let mut wt_buf = String::new();
     let mut in_paragraph = false;
     let mut ps = ParaState::default();
+    // Outer paragraphs suspended while a nested one (a text box's `<w:p>`)
+    // is open. See para_state.rs for why this exists.
+    let mut para_stack: Vec<ParaState> = Vec::new();
     // Depth counter for `<w:drawing>` so we only harvest alt attributes
     // from `<wp:docPr>` / `<pic:cNvPr>` while we are actually inside a
     // drawing (those local names also appear in shape XML elsewhere).
@@ -93,11 +96,52 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
     let mut table_drawing_depth: i32 = 0;
     let mut table_pending_alt: Option<String> = None;
 
+    // Markup Compatibility (ECMA-376 Part 3): an `mc:AlternateContent` holds
+    // several `mc:Choice` branches and an `mc:Fallback` that all describe the
+    // SAME object in different vocabularies. A consumer takes exactly one. This
+    // walker reads text by local name, so it can read any Choice — it takes the
+    // first and skips the rest; walking every branch would emit a text box
+    // (or any shape text) once per branch.
+    let mut alt_taken: Vec<bool> = Vec::new();
+    let mut skip_depth: usize = 0;
+
     loop {
         // Entity references arrive as their own event; fold them back into text.
         let mut spill = String::new();
         let mut is_entity = false;
-        match read_event_folding_entities!(reader, &mut buf, &mut spill, &mut is_entity) {
+        let ev = read_event_folding_entities!(reader, &mut buf, &mut spill, &mut is_entity);
+        if skip_depth > 0 {
+            match &ev {
+                Ok(Event::Start(_)) => skip_depth += 1,
+                Ok(Event::End(_)) => skip_depth -= 1,
+                _ => {}
+            }
+            if !matches!(ev, Ok(Event::Eof) | Err(_)) {
+                buf.clear();
+                continue;
+            }
+        }
+        match &ev {
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"AlternateContent" => alt_taken.push(false),
+                b"Choice" | b"Fallback" => {
+                    if alt_taken.last() == Some(&true) {
+                        skip_depth = 1;
+                        buf.clear();
+                        continue;
+                    }
+                    if let Some(taken) = alt_taken.last_mut() {
+                        *taken = true;
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) if e.local_name().as_ref() == b"AlternateContent" => {
+                alt_taken.pop();
+            }
+            _ => {}
+        }
+        match ev {
             Ok(Event::Start(e)) => {
                 let name = e.name();
                 if qname_eq(name, b"tbl") {
@@ -159,6 +203,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     }
                 } else if qname_eq(name, b"p") {
                     if table_stack.is_empty() {
+                        if in_paragraph {
+                            para_stack.push(std::mem::take(&mut ps));
+                        }
                         in_paragraph = true;
                         ps.text.clear();
                         ps.sub_texts.clear();
@@ -875,6 +922,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         ps.bold = false;
                         ps.italic = false;
                         ps.run_text.clear();
+                        if let Some(outer) = para_stack.pop() {
+                            ps = outer;
+                            in_paragraph = true;
+                        }
                     } else if let Some(top) = table_stack.last_mut() {
                         // Separate paragraphs within a table cell with a
                         // single space so multi-paragraph cells stay legible.
