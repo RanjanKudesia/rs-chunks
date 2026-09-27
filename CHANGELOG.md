@@ -14,6 +14,34 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
 
 ## [Unreleased]
 
+### Added
+- **`get_json(path)` / `get_json_from_bytes(data, filename)`** — the structured
+  document (`chunk-engine/document@1`) as compact JSON; types in
+  `chunks_rs::document`, supported extensions in `JSON_FORMATS`. Typed blocks
+  in reading order, table cells with spans, formatting, list markers, comments,
+  notes, headers, footers and properties. DOCX family; anything else is
+  `ChunkError::Unsupported`. Schema: `schema/document-1.schema.json`.
+
+### Fixed
+- **Every image in a paragraph is returned.** Markdown, `section` and
+  `semantic` looked only at a paragraph's first drawing, so a paragraph whose
+  first picture was a `.wmf`/`.emf` returned no images at all, and later
+  pictures in the same paragraph were dropped. All outputs now return the same
+  images for the same file.
+- **Pictures inside table cells appear in markdown**, after their table.
+- **Image `alt_text` in `default` / `structural` image chunks** was empty
+  whenever the paragraph also contained text; it now carries the alt text.
+- **Escaped characters in Word attributes are decoded**: image alt text
+  (`&#xA;`, `&quot;`, `&amp;`), comment authors, and URLs inside HYPERLINK
+  fields. `[Image: …]` markers stay on one line.
+- **Numbered sub-lists nest in markdown.** Children are indented to their
+  parent's content column (3 spaces under `1. `), which CommonMark requires.
+
+## [0.6.4] - 2026-09-12
+
+No engine changes: this release carried Python and JavaScript token-budget
+features. Output is identical to 0.6.3.
+
 ## [0.6.3] - 2026-08-18
 
 ### Changed
