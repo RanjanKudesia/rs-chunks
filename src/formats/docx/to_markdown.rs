@@ -179,7 +179,7 @@ fn parse_numbering_xml(xml: &str) -> HashMap<u32, bool> {
 // ── _rels/document.xml.rels parser ───────────────────────────────────────────
 
 /// Parse `word/_rels/document.xml.rels` and return hyperlink map plus header paths.
-fn parse_rels_xml(xml: &str) -> (HashMap<String, String>, Vec<String>) {
+pub(super) fn parse_rels_xml(xml: &str) -> (HashMap<String, String>, Vec<String>) {
     let mut hyperlinks = HashMap::new();
     let mut header_paths: Vec<String> = Vec::new();
     let mut reader = XmlReader::from_str(xml);

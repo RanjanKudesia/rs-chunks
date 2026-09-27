@@ -8,6 +8,7 @@ pub mod common;
 mod docx_aux;
 mod harvest;
 mod images_rels;
+mod json;
 mod para_state;
 mod rich;
 mod page_aware;
@@ -223,6 +224,32 @@ pub fn to_markdown(file_path: &str) -> Result<String> {
     ensure_docx(file_path)?;
     let bytes = fs::read(file_path).map_err(ChunkError::Io)?;
     to_markdown::to_markdown(&bytes).map_err(ChunkError::Parse)
+}
+
+/// The document as structured data: typed blocks (headings with numbering,
+/// lists with real markers, tables as cell grids with colspan/rowspan, images,
+/// text boxes), inline formatting spans, properties, and annotations (notes,
+/// comments with reply threads, per-section headers and footers).
+///
+/// The shape is `crate::document::Document`, shared by every format.
+pub fn to_document(file_path: &str) -> Result<crate::document::Document> {
+    ensure_docx(file_path)?;
+    let bytes = fs::read(file_path).map_err(ChunkError::Io)?;
+    to_document_from_bytes(&bytes)
+}
+
+pub fn to_document_from_bytes(bytes: &[u8]) -> Result<crate::document::Document> {
+    json::document_from_bytes(bytes).map_err(ChunkError::Parse)
+}
+
+/// [`to_document`] serialised as compact JSON, byte-identical across runs,
+/// platforms and bindings.
+pub fn to_json(file_path: &str) -> Result<String> {
+    to_document(file_path).map(|d| d.to_json())
+}
+
+pub fn to_json_from_bytes(bytes: &[u8]) -> Result<String> {
+    to_document_from_bytes(bytes).map(|d| d.to_json())
 }
 
 pub fn to_markdown_with_images(file_path: &str) -> Result<crate::chunk::MarkdownWithImages> {

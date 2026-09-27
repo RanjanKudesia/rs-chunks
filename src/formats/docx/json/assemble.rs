@@ -1,0 +1,206 @@
+//! Walker blocks -> the JSON document's blocks.
+//!
+//! Text comes from the verbatim spans, never from `DocxBlock.text` (which is
+//! space-joined and carries markdown emphasis markers). Every block, list item
+//! and nested table gets an id; `anchors` records which walker block became
+//! which id, so notes and comments can point at the right place.
+
+use std::collections::HashMap;
+
+use crate::document::{Block, Common, Control, ListItem, Location, Span};
+
+use super::super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind};
+use super::super::rich::{Rich, RichSpan};
+use super::super::styles::Styles;
+use super::numbering::{Counters, Numbering};
+use super::table;
+
+pub(super) struct Ctx<'a> {
+    pub styles: &'a Styles,
+    pub numbering: &'a Numbering,
+    /// Hyperlink relationship id -> URL.
+    pub links: &'a HashMap<String, String>,
+    /// Image relationship id -> extracted image name (as `list_images` names it).
+    pub image_names: &'a HashMap<String, String>,
+    /// Report `location.section` only when the document has several sections.
+    pub multi_section: bool,
+}
+
+/// Which JSON id each walker block (by index) became.
+pub(super) type Anchors = HashMap<usize, usize>;
+
+fn span_of(s: &RichSpan, ctx: &Ctx) -> Span {
+    let link = s
+        .link_rid
+        .as_ref()
+        .and_then(|rid| ctx.links.get(rid).cloned())
+        .or_else(|| s.link_url.clone())
+        .or_else(|| s.link_anchor.as_ref().map(|a| format!("#{a}")));
+    Span {
+        text: s.text.clone(),
+        bold: s.bold,
+        italic: s.italic,
+        underline: s.underline,
+        strike: s.strike,
+        superscript: s.superscript,
+        subscript: s.subscript,
+        code: false,
+        link,
+        field: s.field.clone(),
+    }
+}
+
+/// Plain text and spans for a paragraph. Leading/trailing whitespace is
+/// trimmed from the text AND the edge spans, so the two always agree; spans
+/// are omitted when none carries formatting, a link, or a field.
+fn text_and_spans(rich: Option<&Rich>, fallback: &str, ctx: &Ctx) -> (String, Vec<Span>) {
+    let mut spans: Vec<Span> = rich.map(|r| r.spans.iter().map(|s| span_of(s, ctx)).collect()).unwrap_or_default();
+    if spans.is_empty() {
+        // ponytail: only an imported altChunk reaches here (no runs of its
+        // own); its text is the importer's markdown, reported as-is.
+        return (fallback.trim().to_string(), Vec::new());
+    }
+    if let Some(first) = spans.first_mut() {
+        first.text = first.text.trim_start().to_string();
+    }
+    if let Some(last) = spans.last_mut() {
+        last.text = last.text.trim_end().to_string();
+    }
+    spans.retain(|s| !s.text.is_empty());
+    let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+    if spans.iter().all(Span::is_plain) {
+        spans.clear();
+    }
+    (text, spans)
+}
+
+fn control_of(rich: Option<&Rich>) -> Option<Control> {
+    rich.and_then(|r| r.control.as_ref()).map(|c| Control {
+        kind: c.kind.clone(),
+        tag: c.tag.clone(),
+        label: c.alias.clone(),
+        placeholder: c.placeholder,
+    })
+}
+
+fn common(b: &DocxBlock, id: usize, section: u32, ctx: &Ctx) -> Common {
+    let rich = b.rich.as_deref();
+    Common {
+        id,
+        style: b.heading_style.as_deref().map(|s| ctx.styles.name(s).unwrap_or(s).to_string()),
+        location: Location { section: ctx.multi_section.then_some(section), ..Location::default() },
+        bookmarks: rich.map(|r| r.bookmarks.clone()).unwrap_or_default(),
+        footnotes: b.footnote_refs.clone(),
+        endnotes: b.endnote_refs.clone(),
+        comments: rich.map(|r| r.comments.clone()).unwrap_or_default(),
+        control: control_of(rich),
+    }
+}
+
+/// `(numId, ilvl)` for a paragraph: direct numbering, else its style's.
+fn numbering_of(b: &DocxBlock, ctx: &Ctx) -> Option<(u32, u8)> {
+    b.num_id
+        .map(|n| (n, b.list_level))
+        .or_else(|| b.heading_style.as_deref().and_then(|s| ctx.styles.numbering(s)))
+        .filter(|(n, _)| *n != 0)
+}
+
+pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
+    let mut out: Vec<Block> = Vec::new();
+    let mut anchors = Anchors::new();
+    let mut counters = Counters::default();
+    let mut next_id = 0usize;
+    let mut section = 1u32;
+    // Text-box content collects here and is flushed as one text_box block.
+    let mut boxed: Vec<Block> = Vec::new();
+
+    for (idx, b) in blocks.iter().enumerate() {
+        let rich = b.rich.as_deref();
+        if rich.is_some_and(|r| r.continuation) {
+            continue;
+        }
+        let in_box = rich.is_some_and(|r| r.in_text_box);
+        if !in_box && !boxed.is_empty() {
+            let id = next_id;
+            next_id += 1;
+            out.push(Block::TextBox { common: Common { id, ..Common::default() }, blocks: std::mem::take(&mut boxed) });
+        }
+        let target = if in_box { &mut boxed } else { &mut out };
+
+        match b.kind {
+            DocxBlockKind::Table => {
+                if let Some(t) = rich.and_then(|r| r.table.as_ref()) {
+                    anchors.insert(idx, next_id);
+                    let mut tb = table::build(t, &mut next_id);
+                    if let Block::Table { common, .. } = &mut tb {
+                        common.control = control_of(rich);
+                        common.location.section = ctx.multi_section.then_some(section);
+                    }
+                    target.push(tb);
+                }
+            }
+            DocxBlockKind::Paragraph => {
+                let (text, spans) = text_and_spans(rich, &b.text, ctx);
+                let level = docx_heading_level(b.heading_style.as_deref(), b.outline_level);
+                if !text.is_empty() {
+                    let id = next_id;
+                    anchors.insert(idx, id);
+                    let c = common(b, id, section, ctx);
+                    if let Some(level) = level {
+                        next_id += 1;
+                        let numbering = numbering_of(b, ctx).and_then(|(n, l)| counters.next(ctx.numbering, n, l));
+                        target.push(Block::Heading { common: c, level, text, spans, numbering });
+                    } else if b.is_list {
+                        next_id += 1;
+                        let (num, lvl) = numbering_of(b, ctx).unwrap_or((0, b.list_level));
+                        let marker = (num != 0).then(|| counters.next(ctx.numbering, num, lvl)).flatten();
+                        let ordered = ctx.numbering.ordered(num).unwrap_or_else(|| {
+                            b.heading_style.as_deref().is_some_and(|s| s.to_ascii_lowercase().contains("number"))
+                        });
+                        let item = ListItem { level: lvl as u32, text, marker, spans, common: c };
+                        match target.last_mut() {
+                            Some(Block::List { ordered: o, items, .. }) if *o == ordered => items.push(item),
+                            _ => {
+                                let list_id = next_id;
+                                next_id += 1;
+                                target.push(Block::List {
+                                    common: Common { id: list_id, ..Common::default() },
+                                    ordered,
+                                    items: vec![item],
+                                });
+                            }
+                        }
+                    } else {
+                        next_id += 1;
+                        target.push(Block::Paragraph { common: c, text, spans });
+                    }
+                }
+            }
+        }
+        for (rid, alt) in &b.images {
+            let id = next_id;
+            next_id += 1;
+            anchors.entry(idx).or_insert(id);
+            target.push(Block::Image {
+                common: Common { id, ..Common::default() },
+                alt: alt.clone().or_else(|| b.image_alt.clone()).filter(|a| !a.trim().is_empty()),
+                name: ctx.image_names.get(rid).cloned(),
+            });
+        }
+        if b.page_break {
+            let id = next_id;
+            next_id += 1;
+            target.push(Block::PageBreak { common: Common { id, ..Common::default() } });
+        }
+        if b.section_break {
+            let id = next_id;
+            next_id += 1;
+            target.push(Block::SectionBreak { common: Common { id, ..Common::default() } });
+            section += 1;
+        }
+    }
+    if !boxed.is_empty() {
+        out.push(Block::TextBox { common: Common { id: next_id, ..Common::default() }, blocks: boxed });
+    }
+    (out, anchors)
+}

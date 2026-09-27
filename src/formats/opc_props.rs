@@ -185,7 +185,7 @@ fn apply_custom(meta: &mut Metadata, xml: &str) {
                         .attributes()
                         .flatten()
                         .find(|a| local(a.key.as_ref()) == "name")
-                        .map(|a| String::from_utf8_lossy(a.value.as_ref()).to_string());
+                        .map(|a| crate::entities::decode_attr(&a));
                 } else if prop.is_some() {
                     kind = n;
                 }

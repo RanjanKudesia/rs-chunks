@@ -36,7 +36,7 @@ fn attr(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {
     e.attributes().flatten().find_map(|a| {
         let k = a.key.as_ref();
         (k.rsplit(|b| *b == b':').next() == Some(local))
-            .then(|| String::from_utf8_lossy(a.value.as_ref()).to_string())
+            .then(|| crate::entities::decode_attr(&a))
     })
 }
 
@@ -51,6 +51,12 @@ fn scan_sections(xml: &str) -> Vec<SectionRefs> {
     let mut cur: Option<SectionRefs> = None;
     loop {
         match reader.read_event() {
+            // A self-closing `<w:sectPr/>` is still a section, and gets no End
+            // event. Treating it as an open section would let the NEXT one
+            // overwrite it and shift every later section number by one.
+            Ok(Event::Empty(e)) if e.local_name().as_ref() == b"sectPr" => {
+                out.push(SectionRefs::default());
+            }
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.local_name().as_ref() {
                 b"sectPr" => cur = Some(SectionRefs::default()),
                 b"titlePg" => {
@@ -77,10 +83,6 @@ fn scan_sections(xml: &str) -> Vec<SectionRefs> {
             }
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
-        }
-        // An empty `<w:sectPr/>` never produces an End event.
-        if let Some(s) = &cur {
-            let _ = s;
         }
     }
     if let Some(s) = cur.take() {
@@ -178,6 +180,13 @@ mod tests {
         assert!(!s[0].title_pg);
         assert!(s[1].title_pg);
         assert_eq!(s[1].footers.len(), 1);
+    }
+
+    #[test]
+    fn empty_section_is_counted_not_overwritten() {
+        let s = scan_sections(r#"<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:sectPr><w:titlePg/></w:sectPr>"#);
+        assert_eq!(s.len(), 2);
+        assert!(s[1].title_pg);
     }
 
     #[test]

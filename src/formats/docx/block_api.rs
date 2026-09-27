@@ -304,11 +304,21 @@ fn apply_styles(mut blocks: Vec<DocxBlock>, styles: &super::styles::Styles) -> V
         // A numbered heading ("1.2 Scope") is a heading whose label happens to
         // be generated. Turning it into a list item would trade one bug for
         // another, so style numbering only ever makes a NON-heading a list.
-        if !is_heading && !b.is_list {
-            if let Some((num_id, ilvl)) = styles.numbering(&id) {
-                b.is_list = true;
-                b.num_id = Some(num_id);
-                b.list_level = ilvl;
+        if !is_heading {
+            // A list styled by NAME ("ListBullet2") was already flagged by the
+            // walker, but without the style's numbering — so its numId and
+            // level were missing, and it rendered flat.
+            if b.num_id.is_none() {
+                if let Some((num_id, ilvl)) = styles.numbering(&id) {
+                    b.is_list = true;
+                    b.num_id = Some(num_id);
+                    b.list_level = ilvl;
+                }
+            }
+            if b.is_list {
+                if let Some(depth) = styles.name(&id).and_then(super::styles::list_style_depth) {
+                    b.list_level = b.list_level.max(depth);
+                }
             }
         }
     }

@@ -27,6 +27,10 @@ pub(super) struct RichSpan {
     pub link_anchor: Option<String>,
     /// Type of the field this run displays the result of (PAGE, TOC, …).
     pub field: Option<String>,
+    /// Target of a HYPERLINK *field* (`HYPERLINK "url" \l "anchor"`). Unlike a
+    /// `<w:hyperlink>` element, its URL lives in the instruction text, not in
+    /// the relationships part.
+    pub link_url: Option<String>,
 }
 
 impl RichSpan {
@@ -41,6 +45,7 @@ impl RichSpan {
             && self.link_rid == o.link_rid
             && self.link_anchor == o.link_anchor
             && self.field == o.field
+            && self.link_url == o.link_url
     }
 }
 

@@ -42,7 +42,7 @@ const MAX_CHAIN: usize = 16;
 fn val(e: &quick_xml::events::BytesStart<'_>) -> Option<String> {
     e.attributes().flatten().find_map(|a| {
         let k = a.key.as_ref();
-        (k == b"w:val" || k == b"val").then(|| String::from_utf8_lossy(a.value.as_ref()).to_string())
+        (k == b"w:val" || k == b"val").then(|| crate::entities::decode_attr(&a))
     })
 }
 
@@ -50,7 +50,7 @@ fn attr(e: &quick_xml::events::BytesStart<'_>, name: &[u8]) -> Option<String> {
     e.attributes().flatten().find_map(|a| {
         let k = a.key.as_ref();
         let local = k.rsplit(|b| *b == b':').next().unwrap_or(k);
-        (local == name).then(|| String::from_utf8_lossy(a.value.as_ref()).to_string())
+        (local == name).then(|| crate::entities::decode_attr(&a))
     })
 }
 
@@ -60,6 +60,23 @@ fn heading_n(name: &str) -> Option<u32> {
     let rest = name.trim().to_ascii_lowercase();
     let n = rest.strip_prefix("heading ")?.trim().parse::<u32>().ok()?;
     (1..=9).contains(&n).then_some(n)
+}
+
+/// Nesting depth (0-based) encoded in Word's built-in list style names:
+/// "List Bullet 2" is the second level by definition. Word expresses such
+/// nesting through the STYLE — each depth its own numbering instance, all at
+/// ilvl 0 (lists.docx: ListBullet/2/3 -> numId 1/2/3) — so ilvl alone reports
+/// every item as top-level.
+pub(super) fn list_style_depth(name: &str) -> Option<u8> {
+    let low = name.trim().to_ascii_lowercase();
+    let rest = low.strip_prefix("list")?.trim_start();
+    let rest = ["bullet", "number", "continue"]
+        .iter()
+        .find_map(|w| rest.strip_prefix(w))
+        .unwrap_or(rest)
+        .trim();
+    let d: u8 = rest.parse().ok()?;
+    (2..=9).contains(&d).then_some(d - 1)
 }
 
 impl Styles {
@@ -202,6 +219,16 @@ mod tests {
                <w:style w:styleId="Body"><w:name w:val="Body"/><w:basedOn w:val="H"/><w:pPr><w:outlineLvl w:val="9"/></w:pPr></w:style>"#,
         );
         assert_eq!(s.heading_level("Body"), None);
+    }
+
+    #[test]
+    fn builtin_list_style_names_carry_depth() {
+        assert_eq!(list_style_depth("List Bullet 2"), Some(1));
+        assert_eq!(list_style_depth("List Number 3"), Some(2));
+        assert_eq!(list_style_depth("List 2"), Some(1));
+        assert_eq!(list_style_depth("List Bullet"), None);
+        assert_eq!(list_style_depth("List Paragraph"), None);
+        assert_eq!(list_style_depth("Listing 2"), None);
     }
 
     #[test]

@@ -876,6 +876,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             link_rid,
                             link_anchor,
                             field: field_type(&fields),
+                            link_url: field_link(&fields),
                         });
                     }
                     if !ps.run_text.is_empty() {
@@ -1202,7 +1203,7 @@ fn attr_named(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<Str
     e.attributes()
         .flatten()
         .find(|a| qname_eq(a.key, local))
-        .map(|a| String::from_utf8_lossy(a.value.as_ref()).trim().to_string())
+        .map(|a| crate::entities::decode_attr(&a).trim().to_string())
 }
 
 fn attr_val(e: &quick_xml::events::BytesStart<'_>) -> Option<String> {
@@ -1242,4 +1243,43 @@ fn sdt_attr(e: &quick_xml::events::BytesStart<'_>, stack: &mut [RichControl]) ->
         _ => return false,
     }
     true
+}
+
+/// URL of the innermost displayed HYPERLINK field: its first quoted argument,
+/// plus `\l "bookmark"` as a fragment. Instructions are free text split across
+/// runs, so this reads the accumulated instruction, not a single run.
+fn field_link(fields: &[(String, bool)]) -> Option<String> {
+    let (instr, _) = fields.iter().rev().find(|(_, shown)| *shown)?;
+    let mut words = instr.trim_start();
+    words = words.strip_prefix("HYPERLINK").or_else(|| words.strip_prefix("hyperlink"))?;
+    let quoted = |s: &str| -> Option<String> {
+        let start = s.find('"')? + 1;
+        let end = s[start..].find('"')? + start;
+        Some(s[start..end].to_string())
+    };
+    let (target, rest) = match words.trim_start().strip_prefix("\\l") {
+        Some(_) => (None, words),
+        None => (quoted(words), words),
+    };
+    let anchor = rest.find("\\l").and_then(|i| quoted(&rest[i + 2..]));
+    match (target.filter(|t| !t.is_empty()), anchor) {
+        (Some(t), Some(a)) => Some(format!("{t}#{a}")),
+        (Some(t), None) => Some(t),
+        (None, Some(a)) => Some(format!("#{a}")),
+        (None, None) => None,
+    }
+}
+
+#[cfg(test)]
+mod field_link_tests {
+    use super::field_link;
+
+    #[test]
+    fn hyperlink_field_urls_and_bookmarks() {
+        let f = |s: &str| field_link(&[(s.to_string(), true)]);
+        assert_eq!(f(r#" HYPERLINK "http://ru.wikipedia.org/wiki/X" "#).as_deref(), Some("http://ru.wikipedia.org/wiki/X"));
+        assert_eq!(f(r#"HYPERLINK "http://a.org/p" \l "bib1" \o """#).as_deref(), Some("http://a.org/p#bib1"));
+        assert_eq!(f(r#"HYPERLINK \l "_Toc1""#).as_deref(), Some("#_Toc1"));
+        assert_eq!(f(" PAGE "), None);
+    }
 }
