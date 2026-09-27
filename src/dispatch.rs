@@ -797,3 +797,38 @@ mod tests {
         ));
     }
 }
+
+/// Formats that emit the structured document (`crate::document`). Grows as
+/// each format gains a native builder; everything else is `Unsupported`
+/// rather than a JSON wrapper around its markdown, which would lose exactly
+/// the structure this output exists to keep.
+pub const JSON_FORMATS: &[&str] = &["docx", "docm", "dotx", "dotm"];
+
+/// The structured document for a file's bytes, as compact JSON
+/// (`chunk-engine/document@1`). Byte-identical across runs and bindings.
+pub fn get_json_from_bytes(data: &[u8], filename: &str) -> Result<String> {
+    catch_parser_panics(|| {
+        let ext = ext_of(filename);
+        let mut doc = match ext.as_str() {
+            "docx" | "docm" | "dotx" | "dotm" => formats::docx::to_document_from_bytes(data)?,
+            other => {
+                return Err(ChunkError::Unsupported(format!(
+                    "get_json does not support '.{other}' yet (supported: {})",
+                    JSON_FORMATS.join(", ")
+                )))
+            }
+        };
+        doc.format = ext;
+        Ok(doc.to_json())
+    })
+}
+
+/// [`get_json_from_bytes`] for a path.
+pub fn get_json(file_path: &str) -> Result<String> {
+    let ext = ext_of(file_path);
+    if !JSON_FORMATS.contains(&ext.as_str()) {
+        return get_json_from_bytes(&[], file_path);
+    }
+    let data = std::fs::read(file_path).map_err(ChunkError::Io)?;
+    get_json_from_bytes(&data, file_path)
+}

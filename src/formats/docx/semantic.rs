@@ -1,12 +1,12 @@
 use serde_json::{json, Value};
 
 use super::common::{
-    collapse_whitespace, docx_heading_level, image_hash_name, parse_docx_blocks, DocxBlock,
+    collapse_whitespace, docx_heading_level, parse_docx_blocks, DocxBlock,
     DocxBlockKind,
 };
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use zip::ZipArchive;
 
 const MAX_CHUNK_CHARS: usize = 1500;
@@ -39,7 +39,8 @@ struct SemanticParagraph {
     is_heading: bool,
     heading_level: Option<u32>,
     is_image: bool,
-    image_rid: Option<String>,
+    /// `(rid, alt)` per image, in order — every one, not just the first (#13).
+    images: Vec<(Option<String>, Option<String>)>,
     /// Word marked this paragraph as a list item (`<w:numPr>`).
     ///
     /// Kept because a run of list items is **one** semantic unit. Without it
@@ -70,33 +71,20 @@ fn build_semantic_chunks_with_images(
 ) -> Vec<(String, String, serde_json::Value)> {
     let mut result: Vec<(String, String, serde_json::Value)> = Vec::new();
 
+    // Every paragraph, table rows included: a picture in a cell is still an
+    // image of the document.
     for para in &paragraphs {
-        if !para.is_image {
-            continue;
-        }
-        if let Some(rid) = &para.image_rid {
-            if let Some(zip_path) = image_rids_map.get(rid) {
-                if let Ok(mut entry) = archive.by_name(zip_path) {
-                    let mut bytes = Vec::new();
-                    if entry.read_to_end(&mut bytes).is_ok() {
-                        if let Some(hash_name) = image_hash_name(&bytes, zip_path) {
-                            if !image_out.iter().any(|(n, _)| n == &hash_name) {
-                                image_out.push((hash_name.clone(), bytes));
-                            }
-                            let alt = para
-                                .text
-                                .strip_prefix("[Image: ")
-                                .and_then(|s| s.strip_suffix(']'))
-                                .unwrap_or("");
-                            result.push((
-                                "image".to_string(),
-                                hash_name.clone(),
-                                json!({ "image_name": hash_name, "alt_text": alt }),
-                            ));
-                        }
-                    }
-                }
-            }
+        for (rid, alt) in &para.images {
+            let Some(rid) = rid else { continue };
+            let Some(hash_name) = super::image_list::extract_named(rid, image_rids_map, archive, image_out) else {
+                continue;
+            };
+            let alt = alt.as_deref().map_or("", str::trim);
+            result.push((
+                "image".to_string(),
+                hash_name.clone(),
+                json!({ "image_name": hash_name, "alt_text": alt }),
+            ));
         }
     }
 
@@ -121,7 +109,7 @@ fn lower_blocks_to_paragraphs(raw: Vec<DocxBlock>) -> Vec<SemanticParagraph> {
                         is_heading: false,
                         heading_level: None,
                         is_image: false,
-                        image_rid: None,
+                        images: super::image_list::image_slots(&block),
                         is_list: false,
                     });
                 }
@@ -148,7 +136,7 @@ fn lower_blocks_to_paragraphs(raw: Vec<DocxBlock>) -> Vec<SemanticParagraph> {
                         is_heading,
                         heading_level,
                         is_image: block.has_drawing,
-                        image_rid: block.image_rid.clone(),
+                        images: super::image_list::image_slots(&block),
                         is_list: block.is_list,
                     });
                 } else if block.has_drawing {
@@ -157,7 +145,7 @@ fn lower_blocks_to_paragraphs(raw: Vec<DocxBlock>) -> Vec<SemanticParagraph> {
                         is_heading: false,
                         heading_level: None,
                         is_image: true,
-                        image_rid: block.image_rid.clone(),
+                        images: super::image_list::image_slots(&block),
                         is_list: false,
                     });
                 }
@@ -176,7 +164,7 @@ fn build_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<ChunkRecordI
             is_heading: p.is_heading,
             heading_level: p.heading_level,
             is_image: p.is_image,
-            image_rid: p.image_rid,
+            images: p.images,
             is_list: p.is_list,
         })
         .filter(|p| !p.text.is_empty())

@@ -36,8 +36,9 @@ pub(crate) mod text_encoding;
 
 pub use chunk::{Chunk, ChunksWithImages, ExtractedImage, ExtractedImages, MarkdownWithImages};
 pub use dispatch::{
-    get_chunks, get_chunks_from_bytes, get_chunks_with_images_from_bytes, get_markdown,
-    get_markdown_from_bytes, get_markdown_with_images_from_bytes,
+    get_chunks, get_chunks_from_bytes, get_chunks_with_images_from_bytes, get_json,
+    get_json_from_bytes, get_markdown, get_markdown_from_bytes,
+    get_markdown_with_images_from_bytes, JSON_FORMATS,
 };
 pub use error::{ChunkError, Result};
 pub use options::{ChunkMode, ChunkOptions};

@@ -13,9 +13,9 @@ pub(super) fn harvest_image_alt(e: &quick_xml::events::BytesStart<'_>) -> Option
     let mut title: Option<String> = None;
     let mut name: Option<String> = None;
     for attr in e.attributes().flatten() {
-        let value = String::from_utf8_lossy(attr.value.as_ref())
-            .trim()
-            .to_string();
+        // Decoded: alt text is prose, and Word escapes its line breaks as
+        // `&#xA;` (all_round.docx) and ampersands as `&amp;`.
+        let value = crate::entities::decode_attr(&attr).trim().to_string();
         if value.is_empty() {
             continue;
         }
@@ -70,4 +70,17 @@ pub(super) fn harvest_blip_embed(e: &quick_xml::events::BytesStart<'_>) -> Optio
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::harvest_image_alt;
+
+    #[test]
+    fn alt_text_entities_are_decoded() {
+        let xml = r#"<wp:docPr id="1" name="Picture 1" descr="Chart.&#xA;Q&amp;A"/>"#;
+        let mut r = quick_xml::Reader::from_str(xml);
+        let quick_xml::events::Event::Empty(e) = r.read_event().unwrap() else { panic!() };
+        assert_eq!(harvest_image_alt(&e).as_deref(), Some("Chart.\nQ&A"));
+    }
 }

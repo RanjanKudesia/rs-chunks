@@ -88,6 +88,7 @@ pub(super) fn build_chunks_from_elements(
                         footnote_refs: merged_footnotes,
                         endnote_refs: merged_endnotes,
                         image_rid: None,
+                        image_alt: None,
                     });
                 } else {
                     flush_outside_shorts(

@@ -1,8 +1,8 @@
 use serde_json::{json, Value};
 
-use super::common::{image_hash_name, parse_docx_blocks, DocxBlock, DocxBlockKind};
+use super::common::{parse_docx_blocks, DocxBlock, DocxBlockKind};
 use std::collections::HashMap;
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use zip::ZipArchive;
 
 const MAX_SECTION_CHARS: usize = 2000;
@@ -20,7 +20,8 @@ struct DocumentBlock {
     block_type: BlockType,
     text: String,
     heading_level: Option<u32>,
-    image_rid: Option<String>,
+    /// `(rid, alt)` per image, in order — every one, not just the first (#13).
+    images: Vec<(Option<String>, Option<String>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -55,33 +56,20 @@ fn build_section_chunks_with_images(
     let section_chunks = build_section_chunks(blocks.clone());
 
     let mut image_results: Vec<(String, String, serde_json::Value)> = Vec::new();
+    // Every block, not only image paragraphs: a picture in a table cell, a
+    // heading or a list item is still an image of the document.
     for block in &blocks {
-        if block.block_type != BlockType::Image {
-            continue;
-        }
-        if let Some(rid) = &block.image_rid {
-            if let Some(zip_path) = image_rids_map.get(rid) {
-                if let Ok(mut entry) = archive.by_name(zip_path) {
-                    let mut bytes = Vec::new();
-                    if entry.read_to_end(&mut bytes).is_ok() {
-                        if let Some(hash_name) = image_hash_name(&bytes, zip_path) {
-                            if !image_out.iter().any(|(n, _)| n == &hash_name) {
-                                image_out.push((hash_name.clone(), bytes));
-                            }
-                            let alt = block
-                                .text
-                                .strip_prefix("[Image: ")
-                                .and_then(|s| s.strip_suffix(']'))
-                                .unwrap_or("");
-                            image_results.push((
-                                "image".to_string(),
-                                hash_name.clone(),
-                                json!({ "image_name": hash_name, "alt_text": alt }),
-                            ));
-                        }
-                    }
-                }
-            }
+        for (rid, alt) in &block.images {
+            let Some(rid) = rid else { continue };
+            let Some(hash_name) = super::image_list::extract_named(rid, image_rids_map, archive, image_out) else {
+                continue;
+            };
+            let alt = alt.as_deref().map_or("", str::trim);
+            image_results.push((
+                "image".to_string(),
+                hash_name.clone(),
+                json!({ "image_name": hash_name, "alt_text": alt }),
+            ));
         }
     }
 
@@ -104,7 +92,7 @@ fn lower_blocks(raw: Vec<DocxBlock>) -> Vec<DocumentBlock> {
                         block_type: BlockType::Table,
                         text: table_text,
                         heading_level: None,
-                        image_rid: None,
+                        images: super::image_list::image_slots(&block),
                     });
                 }
             }
@@ -139,11 +127,7 @@ fn lower_blocks(raw: Vec<DocxBlock>) -> Vec<DocumentBlock> {
                     block_type,
                     text: normalized,
                     heading_level,
-                    image_rid: if block.has_drawing {
-                        block.image_rid.clone()
-                    } else {
-                        None
-                    },
+                    images: super::image_list::image_slots(&block),
                 });
             }
         }

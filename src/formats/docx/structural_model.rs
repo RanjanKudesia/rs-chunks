@@ -117,6 +117,11 @@ pub(super) struct DocumentElement {
     /// Relationship ID (`r:embed`) of the image contained in this element.
     /// `None` for non-image elements or when the rId was not captured.
     pub(super) image_rid: Option<String>,
+    /// Alt text of that image's own drawing. Carried rather than re-parsed out
+    /// of `text`: when the paragraph also has words, `text` is
+    /// "words\n[Image: alt]" and stripping the marker found nothing, so
+    /// default/structural reported `alt_text: ""` for every such image.
+    pub(super) image_alt: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -193,6 +198,7 @@ pub(super) fn parse_docx_document(bytes: &[u8]) -> Result<DocParseResult, String
             footnote_refs: Vec::new(),
             endnote_refs: Vec::new(),
             image_rid: None,
+            image_alt: None,
         });
     }
 
@@ -209,6 +215,7 @@ pub(super) fn parse_docx_document(bytes: &[u8]) -> Result<DocParseResult, String
             footnote_refs: Vec::new(),
             endnote_refs: Vec::new(),
             image_rid: None,
+            image_alt: None,
         });
     }
 
@@ -247,6 +254,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                         footnote_refs: block.footnote_refs.clone(),
                         endnote_refs: block.endnote_refs.clone(),
                         image_rid: None,
+                        image_alt: None,
                     });
                 }
                 // Pictures inside table cells are content like any other. (#71)
@@ -259,6 +267,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                         footnote_refs: Vec::new(),
                         endnote_refs: Vec::new(),
                         image_rid: Some(rid.clone()),
+                        image_alt: alt.clone(),
                     });
                 }
             }
@@ -293,6 +302,11 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                         footnote_refs: block.footnote_refs.clone(),
                         endnote_refs: block.endnote_refs.clone(),
                         image_rid: block.image_rid.clone(),
+                        image_alt: block
+                            .images
+                            .first()
+                            .and_then(|(_, a)| a.clone())
+                            .or_else(|| block.image_alt.clone()),
                     });
 
                     // A paragraph can hold a whole gallery, but only its first
@@ -309,6 +323,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                             footnote_refs: Vec::new(),
                             endnote_refs: Vec::new(),
                             image_rid: Some(rid.clone()),
+                            image_alt: alt.clone().or_else(|| block.image_alt.clone()),
                         });
                     }
                 }

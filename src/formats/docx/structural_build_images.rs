@@ -88,6 +88,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                         footnote_refs: merged_footnotes,
                         endnote_refs: merged_endnotes,
                         image_rid: None,
+                        image_alt: None,
                     });
                 } else {
                     flush_outside_shorts(
@@ -271,10 +272,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                                             content: hash_name.clone(),
                                             metadata: json!({
                                                 "image_name": hash_name,
-                                                "alt_text": element.text
-                                                    .strip_prefix("[Image: ")
-                                                    .and_then(|s| s.strip_suffix(']'))
-                                                    .unwrap_or(""),
+                                                "alt_text": element.image_alt.as_deref().map_or("", str::trim),
                                             }),
                                         });
                                     }
@@ -308,10 +306,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                                             content: hash_name.clone(),
                                             metadata: json!({
                                                 "image_name": hash_name,
-                                                "alt_text": element.text
-                                                    .strip_prefix("[Image: ")
-                                                    .and_then(|s| s.strip_suffix(']'))
-                                                    .unwrap_or(""),
+                                                "alt_text": element.image_alt.as_deref().map_or("", str::trim),
                                             }),
                                         });
                                     }

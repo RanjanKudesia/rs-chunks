@@ -112,7 +112,9 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
     let mut next_id = 0usize;
     let mut section = 1u32;
     // Text-box content collects here and is flushed as one text_box block.
+    // Its id is reserved when the box opens, so ids follow reading order.
     let mut boxed: Vec<Block> = Vec::new();
+    let mut box_id: Option<usize> = None;
 
     for (idx, b) in blocks.iter().enumerate() {
         let rich = b.rich.as_deref();
@@ -121,9 +123,12 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
         }
         let in_box = rich.is_some_and(|r| r.in_text_box);
         if !in_box && !boxed.is_empty() {
-            let id = next_id;
-            next_id += 1;
+            let id = box_id.take().expect("reserved when the box opened");
             out.push(Block::TextBox { common: Common { id, ..Common::default() }, blocks: std::mem::take(&mut boxed) });
+        }
+        if in_box && box_id.is_none() {
+            box_id = Some(next_id);
+            next_id += 1;
         }
         let target = if in_box { &mut boxed } else { &mut out };
 
@@ -131,7 +136,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             DocxBlockKind::Table => {
                 if let Some(t) = rich.and_then(|r| r.table.as_ref()) {
                     anchors.insert(idx, next_id);
-                    let mut tb = table::build(t, &mut next_id);
+                    let mut tb = table::build(t, &mut next_id, ctx.image_names);
                     if let Block::Table { common, .. } = &mut tb {
                         common.control = control_of(rich);
                         common.location.section = ctx.multi_section.then_some(section);
@@ -151,20 +156,25 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                         let numbering = numbering_of(b, ctx).and_then(|(n, l)| counters.next(ctx.numbering, n, l));
                         target.push(Block::Heading { common: c, level, text, spans, numbering });
                     } else if b.is_list {
-                        next_id += 1;
                         let (num, lvl) = numbering_of(b, ctx).unwrap_or((0, b.list_level));
                         let marker = (num != 0).then(|| counters.next(ctx.numbering, num, lvl)).flatten();
                         let ordered = ctx.numbering.ordered(num).unwrap_or_else(|| {
                             b.heading_style.as_deref().is_some_and(|s| s.to_ascii_lowercase().contains("number"))
                         });
-                        let item = ListItem { level: lvl as u32, text, marker, spans, common: c };
+                        let mut item = ListItem { level: lvl as u32, text, marker, spans, common: c };
                         match target.last_mut() {
-                            Some(Block::List { ordered: o, items, .. }) if *o == ordered => items.push(item),
-                            _ => {
-                                let list_id = next_id;
+                            Some(Block::List { ordered: o, items, .. }) if *o == ordered => {
                                 next_id += 1;
+                                items.push(item);
+                            }
+                            _ => {
+                                // The list takes the id first, so it precedes
+                                // its first item in id order as in reading order.
+                                item.common.id = id + 1;
+                                anchors.insert(idx, id + 1);
+                                next_id += 2;
                                 target.push(Block::List {
-                                    common: Common { id: list_id, ..Common::default() },
+                                    common: Common { id, ..Common::default() },
                                     ordered,
                                     items: vec![item],
                                 });
@@ -177,7 +187,13 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                 }
             }
         }
-        for (rid, alt) in &b.images {
+        // A table's images already sit in their cells (table::build).
+        let loose = if matches!(b.kind, DocxBlockKind::Table) && rich.is_some_and(|r| r.table.is_some()) {
+            &[][..]
+        } else {
+            &b.images[..]
+        };
+        for (rid, alt) in loose {
             let id = next_id;
             next_id += 1;
             anchors.entry(idx).or_insert(id);
@@ -199,8 +215,8 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             section += 1;
         }
     }
-    if !boxed.is_empty() {
-        out.push(Block::TextBox { common: Common { id: next_id, ..Common::default() }, blocks: boxed });
+    if let Some(id) = box_id.filter(|_| !boxed.is_empty()) {
+        out.push(Block::TextBox { common: Common { id, ..Common::default() }, blocks: boxed });
     }
     (out, anchors)
 }

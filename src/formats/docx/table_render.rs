@@ -35,6 +35,8 @@ pub(super) struct TableState {
     pub(super) vmerge: super::rich::VMerge,
     /// Tables finished inside the current cell.
     pub(super) nested: Vec<super::rich::RichTable>,
+    /// Images in the current cell: `(rid, alt)`, in order.
+    pub(super) cell_images: Vec<(String, Option<String>)>,
 }
 
 fn escape_md_cell(s: &str) -> String {

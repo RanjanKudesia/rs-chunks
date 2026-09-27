@@ -68,6 +68,8 @@ pub(super) struct RichCell {
     pub col: u32,
     /// Tables nested inside this cell, in order.
     pub nested: Vec<RichTable>,
+    /// Images inside this cell: `(rid, alt)`, in order.
+    pub images: Vec<(String, Option<String>)>,
 }
 
 #[derive(Debug, Clone, Default)]

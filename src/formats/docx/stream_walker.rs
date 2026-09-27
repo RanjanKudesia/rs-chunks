@@ -320,6 +320,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"blip") && table_drawing_depth > 0 {
                     if let Some(rid) = harvest_blip_embed(&e) {
+                        // The JSON table places each image in its own cell.
+                        // A clone, so the chunking path below is untouched.
+                        if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
+                            top.cell_images.push((rid.clone(), table_pending_alt.clone()));
+                        }
                         if !table_images.iter().any(|(r, _)| *r == rid) {
                             table_images.push((rid, table_pending_alt.take()));
                         }
@@ -391,8 +396,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     ps.in_hyperlink = true;
                     ps.hyperlink_text.clear();
                     ps.link_anchor = e.attributes().flatten().find_map(|a| {
-                        qname_eq(a.key, b"anchor")
-                            .then(|| String::from_utf8_lossy(a.value.as_ref()).to_string())
+                        qname_eq(a.key, b"anchor").then(|| crate::entities::decode_attr(&a))
                     });
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"id") {
@@ -424,8 +428,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     // alias / tag / kind / placeholder recorded
                 } else if RICH && qname_eq(name, b"fldSimple") {
                     let instr = e.attributes().flatten().find_map(|a| {
-                        qname_eq(a.key, b"instr")
-                            .then(|| String::from_utf8_lossy(a.value.as_ref()).to_string())
+                        // Decoded: a HYPERLINK URL's query string is `&amp;`-escaped.
+                        qname_eq(a.key, b"instr").then(|| crate::entities::decode_attr(&a))
                     });
                     fields.push((instr.unwrap_or_default(), true));
                 } else if RICH && qname_eq(name, b"instrText") {
@@ -660,6 +664,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     // `<a:blip/>` is self-closing, so it only ever reaches the
                     // Empty arm — the Start-arm branch never sees it. (#71)
                     if let Some(rid) = harvest_blip_embed(&e) {
+                        // The JSON table places each image in its own cell.
+                        // A clone, so the chunking path below is untouched.
+                        if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
+                            top.cell_images.push((rid.clone(), table_pending_alt.clone()));
+                        }
                         if !table_images.iter().any(|(r, _)| *r == rid) {
                             table_images.push((rid, table_pending_alt.take()));
                         }
@@ -927,6 +936,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             vmerge: top.vmerge,
                             col: top.col,
                             nested: std::mem::take(&mut top.nested),
+                            images: std::mem::take(&mut top.cell_images),
                         };
                         top.rich_row.push(cell);
                         top.col += span;
