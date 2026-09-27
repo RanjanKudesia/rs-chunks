@@ -24,6 +24,7 @@
 
 pub mod chunk;
 pub mod dispatch;
+pub mod document;
 pub mod error;
 pub mod formats;
 pub mod options;

@@ -8,6 +8,7 @@ use quick_xml::Reader;
 use crate::entities::read_event_folding_entities;
 
 use super::block_model::{DocxBlock, DocxBlockKind};
+use super::para_state::ParaState;
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
 use super::sym_table::sym_lookup;
 use super::table_render::{render_table_inline, render_table_markdown, TableState};
@@ -69,33 +70,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
     // inside words ("AT&amp;T" -> "AT & T").
     let mut wt_buf = String::new();
     let mut in_paragraph = false;
-
-    let mut para_text = String::new();
-    let mut para_sub_texts: Vec<String> = Vec::new();
-    let mut para_is_list = false;
-    let mut para_list_level: u8 = 0;
-    let mut para_has_drawing = false;
-    let mut para_has_page_break = false;
-    let mut para_has_section_break = false;
-    let mut para_has_rendered_break = false;
-    let mut para_style: Option<String> = None;
-    let mut para_outline_lvl: Option<u32> = None;
-    let mut para_image_alt: Option<String> = None;
-    let mut para_image_rid: Option<String> = None;
-    let mut para_images: Vec<(String, Option<String>)> = Vec::new();
-    let mut pending_alt: Option<String> = None;
-    let mut para_footnote_refs: Vec<String> = Vec::new();
-    let mut para_endnote_refs: Vec<String> = Vec::new();
-    let mut para_num_id: Option<u32> = None;
-    let mut in_hyperlink = false;
-    let mut hyperlink_rid = String::new();
-    let mut hyperlink_text = String::new();
-    let mut para_hyperlinks: Vec<(String, String)> = Vec::new();
+    let mut ps = ParaState::default();
     // Depth counter for `<w:drawing>` so we only harvest alt attributes
     // from `<wp:docPr>` / `<pic:cNvPr>` while we are actually inside a
     // drawing (those local names also appear in shape XML elsewhere).
-    let mut drawing_depth: u32 = 0;
-    let mut in_run = false;
     // Depth inside `<w:rt>`, the phonetic-reading half of a ruby annotation
     // (ECMA-376 §17.3.3.25). Its `<w:r><w:t>` looks exactly like ordinary run
     // content to this walker, so the reading was emitted as body text *ahead of*
@@ -103,10 +81,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
     // corrupted output, not missing output — the base text is what the document
     // says, and the reading is a gloss on it.
     let mut ruby_rt_depth: usize = 0;
-    let mut in_rpr = false;
-    let mut cur_bold = false;
-    let mut cur_italic = false;
-    let mut cur_run_text = String::new();
 
     // Stack of in-progress tables. Empty when we're at top-level body
     // content. Pushed on `<w:tbl>` Start, popped on `<w:tbl>` End. Nested
@@ -186,36 +160,36 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                 } else if qname_eq(name, b"p") {
                     if table_stack.is_empty() {
                         in_paragraph = true;
-                        para_text.clear();
-                        para_sub_texts.clear();
-                        para_is_list = false;
-                        para_list_level = 0;
-                        para_has_drawing = false;
-                        para_has_page_break = false;
-                        para_has_section_break = false;
-                        para_has_rendered_break = false;
-                        para_style = None;
-                        para_outline_lvl = None;
-                        para_image_alt = None;
-                        para_image_rid = None;
-                        para_images.clear();
-                        pending_alt = None;
-                        para_footnote_refs.clear();
-                        para_endnote_refs.clear();
-                        para_num_id = None;
-                        in_hyperlink = false;
-                        hyperlink_rid.clear();
-                        hyperlink_text.clear();
-                        para_hyperlinks.clear();
-                        drawing_depth = 0;
-                        in_run = false;
-                        in_rpr = false;
-                        cur_bold = false;
-                        cur_italic = false;
-                        cur_run_text.clear();
+                        ps.text.clear();
+                        ps.sub_texts.clear();
+                        ps.is_list = false;
+                        ps.list_level = 0;
+                        ps.has_drawing = false;
+                        ps.page_break = false;
+                        ps.section_break = false;
+                        ps.rendered_break = false;
+                        ps.style = None;
+                        ps.outline_lvl = None;
+                        ps.image_alt = None;
+                        ps.image_rid = None;
+                        ps.images.clear();
+                        ps.pending_alt = None;
+                        ps.footnote_refs.clear();
+                        ps.endnote_refs.clear();
+                        ps.num_id = None;
+                        ps.in_hyperlink = false;
+                        ps.hyperlink_rid.clear();
+                        ps.hyperlink_text.clear();
+                        ps.hyperlinks.clear();
+                        ps.drawing_depth = 0;
+                        ps.in_run = false;
+                        ps.in_rpr = false;
+                        ps.bold = false;
+                        ps.italic = false;
+                        ps.run_text.clear();
                     }
                 } else if qname_eq(name, b"numPr") && in_paragraph {
-                    para_is_list = true;
+                    ps.is_list = true;
                 } else if qname_eq(name, b"br") && in_paragraph {
                     let mut is_page = false;
                     for attr in e.attributes().flatten() {
@@ -224,7 +198,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 .trim()
                                 .to_ascii_lowercase();
                             if value == "page" {
-                                para_has_page_break = true;
+                                ps.page_break = true;
                                 is_page = true;
                             }
                             break;
@@ -232,15 +206,15 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     }
                     if !is_page {
                         // Soft line break — flush accumulated text as a sub-segment.
-                        let flushed = std::mem::take(&mut para_text).trim().to_string();
+                        let flushed = std::mem::take(&mut ps.text).trim().to_string();
                         if !flushed.is_empty() {
-                            para_sub_texts.push(flushed);
+                            ps.sub_texts.push(flushed);
                         }
                     }
                 } else if qname_eq(name, b"sectPr") && in_paragraph {
-                    para_has_section_break = true;
+                    ps.section_break = true;
                 } else if qname_eq(name, b"lastRenderedPageBreak") && in_paragraph {
-                    para_has_rendered_break = true;
+                    ps.rendered_break = true;
                 } else if qname_eq(name, b"drawing") && !table_stack.is_empty() {
                     table_drawing_depth = table_drawing_depth.saturating_add(1);
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
@@ -256,45 +230,45 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         }
                     }
                 } else if qname_eq(name, b"drawing") && in_paragraph {
-                    para_has_drawing = true;
-                    drawing_depth = drawing_depth.saturating_add(1);
+                    ps.has_drawing = true;
+                    ps.drawing_depth = ps.drawing_depth.saturating_add(1);
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && in_paragraph
-                    && drawing_depth > 0
+                    && ps.drawing_depth > 0
                 {
                     // Alt text belongs to the drawing it sits in, so remember it
                     // for the next blip rather than only for the paragraph's
                     // first image.
                     if let Some(alt) = harvest_image_alt(&e) {
-                        if para_image_alt.is_none() {
-                            para_image_alt = Some(alt.clone());
+                        if ps.image_alt.is_none() {
+                            ps.image_alt = Some(alt.clone());
                         }
-                        pending_alt.get_or_insert(alt);
+                        ps.pending_alt.get_or_insert(alt);
                     }
-                } else if qname_eq(name, b"blip") && in_paragraph && drawing_depth > 0 {
+                } else if qname_eq(name, b"blip") && in_paragraph && ps.drawing_depth > 0 {
                     if let Some(rid) = harvest_blip_embed(&e) {
-                        if para_image_rid.is_none() {
-                            para_image_rid = Some(rid.clone());
+                        if ps.image_rid.is_none() {
+                            ps.image_rid = Some(rid.clone());
                         }
                         // Keep EVERY blip: a paragraph can hold a gallery, and
                         // the first one may be a format we cannot decode. (#13)
-                        if !para_images.iter().any(|(r, _)| *r == rid) {
-                            para_images.push((rid, pending_alt.take()));
+                        if !ps.images.iter().any(|(r, _)| *r == rid) {
+                            ps.images.push((rid, ps.pending_alt.take()));
                         }
                     }
                 } else if qname_eq(name, b"footnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
-                        para_footnote_refs.push(id);
+                        ps.footnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"endnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
-                        para_endnote_refs.push(id);
+                        ps.endnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
                             let v = String::from_utf8_lossy(attr.value.as_ref()).to_string();
-                            para_style = Some(v);
+                            ps.style = Some(v);
                             break;
                         }
                     }
@@ -303,7 +277,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u8>() {
-                                para_list_level = v;
+                                ps.list_level = v;
                             }
                             break;
                         }
@@ -313,35 +287,35 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u32>() {
-                                para_num_id = Some(v);
+                                ps.num_id = Some(v);
                             }
                             break;
                         }
                     }
                 } else if qname_eq(name, b"hyperlink") && in_paragraph {
-                    in_hyperlink = true;
-                    hyperlink_text.clear();
+                    ps.in_hyperlink = true;
+                    ps.hyperlink_text.clear();
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"id") {
-                            hyperlink_rid = String::from_utf8_lossy(attr.value.as_ref())
+                            ps.hyperlink_rid = String::from_utf8_lossy(attr.value.as_ref())
                                 .trim()
                                 .to_string();
                             break;
                         }
                     }
                 } else if qname_eq(name, b"r") && in_paragraph {
-                    in_run = true;
-                    cur_bold = false;
-                    cur_italic = false;
-                    cur_run_text.clear();
-                } else if qname_eq(name, b"rPr") && in_run {
-                    in_rpr = true;
+                    ps.in_run = true;
+                    ps.bold = false;
+                    ps.italic = false;
+                    ps.run_text.clear();
+                } else if qname_eq(name, b"rPr") && ps.in_run {
+                    ps.in_rpr = true;
                 } else if qname_eq(name, b"outlineLvl") && in_paragraph {
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u32>() {
-                                para_outline_lvl = Some(v);
+                                ps.outline_lvl = Some(v);
                             }
                             break;
                         }
@@ -373,8 +347,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         }
                     }
                 } else if qname_eq(name, b"numPr") && in_paragraph {
-                    para_is_list = true;
-                } else if qname_eq(name, b"tab") && !in_rpr && ruby_rt_depth == 0 {
+                    ps.is_list = true;
+                } else if qname_eq(name, b"tab") && !ps.in_rpr && ruby_rt_depth == 0 {
                     // A RUN-content tab (`<w:r><w:tab/></w:r>`). The tab-stop
                     // DEFINITION in `w:pPr/w:tabs` shares the element name but
                     // carries `w:val`/`w:pos` attributes — it is layout, not
@@ -406,10 +380,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         let target = if let Some(top) = table_stack.last_mut() {
                             top.in_cell.then_some(&mut top.current_cell)
                         } else if in_paragraph {
-                            Some(if in_run {
-                                &mut cur_run_text
+                            Some(if ps.in_run {
+                                &mut ps.run_text
                             } else {
-                                &mut para_text
+                                &mut ps.text
                             })
                         } else {
                             None
@@ -449,13 +423,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                         push_text(&mut top.current_cell, &text);
                                     }
                                 } else if in_paragraph {
-                                    if in_run {
-                                        push_text(&mut cur_run_text, &text);
+                                    if ps.in_run {
+                                        push_text(&mut ps.run_text, &text);
                                     } else {
-                                        push_text(&mut para_text, &text);
+                                        push_text(&mut ps.text, &text);
                                     }
-                                    if in_hyperlink {
-                                        push_text(&mut hyperlink_text, &text);
+                                    if ps.in_hyperlink {
+                                        push_text(&mut ps.hyperlink_text, &text);
                                     }
                                 }
                             }
@@ -507,36 +481,36 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 .trim()
                                 .to_ascii_lowercase();
                             if value == "page" {
-                                para_has_page_break = true;
+                                ps.page_break = true;
                                 is_page = true;
                             }
                             break;
                         }
                     }
                     if !is_page {
-                        let flushed = std::mem::take(&mut para_text).trim().to_string();
+                        let flushed = std::mem::take(&mut ps.text).trim().to_string();
                         if !flushed.is_empty() {
-                            para_sub_texts.push(flushed);
+                            ps.sub_texts.push(flushed);
                         }
                     }
                 } else if qname_eq(name, b"sectPr") && in_paragraph {
-                    para_has_section_break = true;
+                    ps.section_break = true;
                 } else if qname_eq(name, b"lastRenderedPageBreak") && in_paragraph {
-                    para_has_rendered_break = true;
+                    ps.rendered_break = true;
                 } else if qname_eq(name, b"drawing") && in_paragraph {
-                    para_has_drawing = true;
+                    ps.has_drawing = true;
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && in_paragraph
-                    && drawing_depth > 0
+                    && ps.drawing_depth > 0
                 {
                     // Alt text belongs to the drawing it sits in, so remember it
                     // for the next blip rather than only for the paragraph's
                     // first image.
                     if let Some(alt) = harvest_image_alt(&e) {
-                        if para_image_alt.is_none() {
-                            para_image_alt = Some(alt.clone());
+                        if ps.image_alt.is_none() {
+                            ps.image_alt = Some(alt.clone());
                         }
-                        pending_alt.get_or_insert(alt);
+                        ps.pending_alt.get_or_insert(alt);
                     }
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && table_drawing_depth > 0
@@ -552,30 +526,30 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                             table_images.push((rid, table_pending_alt.take()));
                         }
                     }
-                } else if qname_eq(name, b"blip") && in_paragraph && drawing_depth > 0 {
+                } else if qname_eq(name, b"blip") && in_paragraph && ps.drawing_depth > 0 {
                     if let Some(rid) = harvest_blip_embed(&e) {
-                        if para_image_rid.is_none() {
-                            para_image_rid = Some(rid.clone());
+                        if ps.image_rid.is_none() {
+                            ps.image_rid = Some(rid.clone());
                         }
                         // Keep EVERY blip: a paragraph can hold a gallery, and
                         // the first one may be a format we cannot decode. (#13)
-                        if !para_images.iter().any(|(r, _)| *r == rid) {
-                            para_images.push((rid, pending_alt.take()));
+                        if !ps.images.iter().any(|(r, _)| *r == rid) {
+                            ps.images.push((rid, ps.pending_alt.take()));
                         }
                     }
                 } else if qname_eq(name, b"footnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
-                        para_footnote_refs.push(id);
+                        ps.footnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"endnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
-                        para_endnote_refs.push(id);
+                        ps.endnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
                             let v = String::from_utf8_lossy(attr.value.as_ref()).to_string();
-                            para_style = Some(v);
+                            ps.style = Some(v);
                             break;
                         }
                     }
@@ -584,7 +558,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u8>() {
-                                para_list_level = v;
+                                ps.list_level = v;
                             }
                             break;
                         }
@@ -594,7 +568,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u32>() {
-                                para_num_id = Some(v);
+                                ps.num_id = Some(v);
                             }
                             break;
                         }
@@ -604,12 +578,12 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u32>() {
-                                para_outline_lvl = Some(v);
+                                ps.outline_lvl = Some(v);
                             }
                             break;
                         }
                     }
-                } else if qname_eq(name, b"b") && in_rpr {
+                } else if qname_eq(name, b"b") && ps.in_rpr {
                     let mut val = String::new();
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
@@ -619,8 +593,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                             break;
                         }
                     }
-                    cur_bold = val != "false" && val != "0";
-                } else if qname_eq(name, b"i") && in_rpr {
+                    ps.bold = val != "false" && val != "0";
+                } else if qname_eq(name, b"i") && ps.in_rpr {
                     let mut val = String::new();
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
@@ -630,7 +604,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                             break;
                         }
                     }
-                    cur_italic = val != "false" && val != "0";
+                    ps.italic = val != "false" && val != "0";
                 }
             }
             Ok(Event::End(e)) => {
@@ -656,20 +630,20 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                             push_text(&mut top.current_cell, &txt);
                         }
                     } else if in_paragraph {
-                        if in_run {
-                            push_text(&mut cur_run_text, &txt);
-                            if in_hyperlink {
-                                push_text(&mut hyperlink_text, &txt);
+                        if ps.in_run {
+                            push_text(&mut ps.run_text, &txt);
+                            if ps.in_hyperlink {
+                                push_text(&mut ps.hyperlink_text, &txt);
                             }
                         } else {
-                            push_text(&mut para_text, &txt);
-                            if in_hyperlink {
-                                push_text(&mut hyperlink_text, &txt);
+                            push_text(&mut ps.text, &txt);
+                            if ps.in_hyperlink {
+                                push_text(&mut ps.hyperlink_text, &txt);
                             }
                         }
                     }
                 } else if qname_eq(name, b"drawing") {
-                    drawing_depth = drawing_depth.saturating_sub(1);
+                    ps.drawing_depth = ps.drawing_depth.saturating_sub(1);
                     // Only unwind the table counter for drawings that actually
                     // opened inside a table — decrementing on every </w:drawing>
                     // drove it negative, so the `> 0` guard below never passed
@@ -679,36 +653,36 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         table_pending_alt = None;
                     }
                 } else if qname_eq(name, b"hyperlink") && in_paragraph {
-                    let anchor = hyperlink_text.trim().to_string();
-                    if !anchor.is_empty() && !hyperlink_rid.is_empty() {
-                        para_hyperlinks.push((anchor, hyperlink_rid.clone()));
+                    let anchor = ps.hyperlink_text.trim().to_string();
+                    if !anchor.is_empty() && !ps.hyperlink_rid.is_empty() {
+                        ps.hyperlinks.push((anchor, ps.hyperlink_rid.clone()));
                     }
-                    in_hyperlink = false;
-                    hyperlink_rid.clear();
-                    hyperlink_text.clear();
+                    ps.in_hyperlink = false;
+                    ps.hyperlink_rid.clear();
+                    ps.hyperlink_text.clear();
                 } else if qname_eq(name, b"rPr") {
-                    in_rpr = false;
+                    ps.in_rpr = false;
                 } else if qname_eq(name, b"r") && in_paragraph {
-                    if !cur_run_text.is_empty() {
+                    if !ps.run_text.is_empty() {
                         // A whitespace-only run (a lone tab) must not be
                         // emphasis-wrapped: `**\t**` is literal asterisks.
-                        let formatted = if cur_run_text.trim().is_empty() {
-                            cur_run_text.clone()
+                        let formatted = if ps.run_text.trim().is_empty() {
+                            ps.run_text.clone()
                         } else {
-                            match (cur_bold, cur_italic) {
-                                (true, true) => format!("***{}***", cur_run_text),
-                                (true, false) => format!("**{}**", cur_run_text),
-                                (false, true) => format!("*{}*", cur_run_text),
-                                (false, false) => cur_run_text.clone(),
+                            match (ps.bold, ps.italic) {
+                                (true, true) => format!("***{}***", ps.run_text),
+                                (true, false) => format!("**{}**", ps.run_text),
+                                (false, true) => format!("*{}*", ps.run_text),
+                                (false, false) => ps.run_text.clone(),
                             }
                         };
-                        push_text(&mut para_text, &formatted);
+                        push_text(&mut ps.text, &formatted);
                     }
-                    in_run = false;
-                    in_rpr = false;
-                    cur_bold = false;
-                    cur_italic = false;
-                    cur_run_text.clear();
+                    ps.in_run = false;
+                    ps.in_rpr = false;
+                    ps.bold = false;
+                    ps.italic = false;
+                    ps.run_text.clear();
                 } else if qname_eq(name, b"trPr") {
                     if let Some(top) = table_stack.last_mut() {
                         top.in_tr_pr = false;
@@ -802,72 +776,72 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     if in_paragraph {
                         // Also treat style-named list paragraphs (e.g. "ListNumber",
                         // "ListBullet") as list items even when <w:numPr> is absent.
-                        let style_ref = para_style.as_deref().unwrap_or("");
-                        let is_list = para_is_list || is_list_style(style_ref);
+                        let style_ref = ps.style.as_deref().unwrap_or("");
+                        let is_list = ps.is_list || is_list_style(style_ref);
 
-                        if para_sub_texts.is_empty() {
+                        if ps.sub_texts.is_empty() {
                             // Normal case — no soft breaks, emit one block.
                             blocks.push(DocxBlock {
                                 kind: DocxBlockKind::Paragraph,
-                                text: std::mem::take(&mut para_text),
-                                has_drawing: para_has_drawing,
+                                text: std::mem::take(&mut ps.text),
+                                has_drawing: ps.has_drawing,
                                 is_list,
-                                list_level: para_list_level,
-                                heading_style: para_style.take(),
-                                outline_level: para_outline_lvl.take(),
-                                page_break: para_has_page_break,
-                                section_break: para_has_section_break,
-                                rendered_page_break: para_has_rendered_break,
-                                image_alt: para_image_alt.take(),
-                                image_rid: para_image_rid.take(),
-                                images: std::mem::take(&mut para_images),
-                                footnote_refs: std::mem::take(&mut para_footnote_refs),
-                                endnote_refs: std::mem::take(&mut para_endnote_refs),
-                                num_id: para_num_id,
-                                hyperlinks: std::mem::take(&mut para_hyperlinks),
+                                list_level: ps.list_level,
+                                heading_style: ps.style.take(),
+                                outline_level: ps.outline_lvl.take(),
+                                page_break: ps.page_break,
+                                section_break: ps.section_break,
+                                rendered_page_break: ps.rendered_break,
+                                image_alt: ps.image_alt.take(),
+                                image_rid: ps.image_rid.take(),
+                                images: std::mem::take(&mut ps.images),
+                                footnote_refs: std::mem::take(&mut ps.footnote_refs),
+                                endnote_refs: std::mem::take(&mut ps.endnote_refs),
+                                num_id: ps.num_id,
+                                hyperlinks: std::mem::take(&mut ps.hyperlinks),
                                 alt_chunk_rid: None,
                             });
                         } else {
                             // Paragraph had soft line breaks — emit one block per segment.
                             // Flush any trailing text after the last <w:br/>.
-                            let tail = std::mem::take(&mut para_text).trim().to_string();
+                            let tail = std::mem::take(&mut ps.text).trim().to_string();
                             if !tail.is_empty() {
-                                para_sub_texts.push(tail);
+                                ps.sub_texts.push(tail);
                             }
-                            for (i, sub_text) in para_sub_texts.drain(..).enumerate() {
+                            for (i, sub_text) in ps.sub_texts.drain(..).enumerate() {
                                 blocks.push(DocxBlock {
                                     kind: DocxBlockKind::Paragraph,
                                     text: sub_text,
                                     // Drawings and break signals only belong to the first
                                     // segment; subsequent ones are plain text continuations.
-                                    has_drawing: para_has_drawing && i == 0,
+                                    has_drawing: ps.has_drawing && i == 0,
                                     is_list,
-                                    list_level: para_list_level,
-                                    heading_style: para_style.clone(),
-                                    outline_level: para_outline_lvl,
-                                    page_break: para_has_page_break && i == 0,
-                                    section_break: para_has_section_break && i == 0,
-                                    rendered_page_break: para_has_rendered_break && i == 0,
-                                    image_alt: if i == 0 { para_image_alt.clone() } else { None },
-                                    image_rid: if i == 0 { para_image_rid.clone() } else { None },
+                                    list_level: ps.list_level,
+                                    heading_style: ps.style.clone(),
+                                    outline_level: ps.outline_lvl,
+                                    page_break: ps.page_break && i == 0,
+                                    section_break: ps.section_break && i == 0,
+                                    rendered_page_break: ps.rendered_break && i == 0,
+                                    image_alt: if i == 0 { ps.image_alt.clone() } else { None },
+                                    image_rid: if i == 0 { ps.image_rid.clone() } else { None },
                                     images: if i == 0 {
-                                        para_images.clone()
+                                        ps.images.clone()
                                     } else {
                                         Vec::new()
                                     },
                                     footnote_refs: if i == 0 {
-                                        para_footnote_refs.clone()
+                                        ps.footnote_refs.clone()
                                     } else {
                                         Vec::new()
                                     },
                                     endnote_refs: if i == 0 {
-                                        para_endnote_refs.clone()
+                                        ps.endnote_refs.clone()
                                     } else {
                                         Vec::new()
                                     },
-                                    num_id: para_num_id,
+                                    num_id: ps.num_id,
                                     hyperlinks: if i == 0 {
-                                        para_hyperlinks.clone()
+                                        ps.hyperlinks.clone()
                                     } else {
                                         Vec::new()
                                     },
@@ -875,32 +849,32 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 });
                             }
                             // Clear shared fields after all sub-blocks are emitted.
-                            para_style = None;
-                            para_outline_lvl = None;
-                            para_image_alt = None;
-                            para_footnote_refs.clear();
-                            para_endnote_refs.clear();
-                            para_hyperlinks.clear();
+                            ps.style = None;
+                            ps.outline_lvl = None;
+                            ps.image_alt = None;
+                            ps.footnote_refs.clear();
+                            ps.endnote_refs.clear();
+                            ps.hyperlinks.clear();
                         }
 
                         in_paragraph = false;
-                        para_is_list = false;
-                        para_list_level = 0;
-                        para_num_id = None;
-                        in_hyperlink = false;
-                        hyperlink_rid.clear();
-                        hyperlink_text.clear();
-                        para_has_drawing = false;
-                        para_has_page_break = false;
-                        para_has_section_break = false;
-                        para_has_rendered_break = false;
-                        para_image_rid = None;
-                        drawing_depth = 0;
-                        in_run = false;
-                        in_rpr = false;
-                        cur_bold = false;
-                        cur_italic = false;
-                        cur_run_text.clear();
+                        ps.is_list = false;
+                        ps.list_level = 0;
+                        ps.num_id = None;
+                        ps.in_hyperlink = false;
+                        ps.hyperlink_rid.clear();
+                        ps.hyperlink_text.clear();
+                        ps.has_drawing = false;
+                        ps.page_break = false;
+                        ps.section_break = false;
+                        ps.rendered_break = false;
+                        ps.image_rid = None;
+                        ps.drawing_depth = 0;
+                        ps.in_run = false;
+                        ps.in_rpr = false;
+                        ps.bold = false;
+                        ps.italic = false;
+                        ps.run_text.clear();
                     } else if let Some(top) = table_stack.last_mut() {
                         // Separate paragraphs within a table cell with a
                         // single space so multi-paragraph cells stay legible.

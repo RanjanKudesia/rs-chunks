@@ -8,6 +8,7 @@ pub mod common;
 mod docx_aux;
 mod harvest;
 mod images_rels;
+mod para_state;
 mod page_aware;
 mod section;
 mod semantic;
