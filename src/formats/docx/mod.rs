@@ -25,6 +25,7 @@ mod structural_model;
 mod structural_text;
 mod sym_table;
 mod table_render;
+mod md_list;
 mod to_markdown;
 mod xml_text;
 
