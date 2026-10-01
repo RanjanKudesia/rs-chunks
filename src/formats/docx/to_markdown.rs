@@ -14,168 +14,6 @@ use super::structural::{extract_notes_map, read_zip_entry};
 
 const MAX_AUX_XML_BYTES: u64 = 10 * 1024 * 1024;
 
-// ── numbering.xml parser ──────────────────────────────────────────────────────
-
-/// Parse `word/numbering.xml` and return a map of `num_id → is_ordered`.
-/// Ordered = any numFmt at ilvl 0 other than "bullet" or "none".
-fn parse_numbering_xml(xml: &str) -> HashMap<u32, bool> {
-    let mut abstract_ordered: HashMap<u32, bool> = HashMap::new();
-    let mut num_to_abstract: HashMap<u32, u32> = HashMap::new();
-
-    let mut reader = XmlReader::from_str(xml);
-    let mut buf = Vec::new();
-
-    let mut cur_abstract_id: Option<u32> = None;
-    let mut cur_abstract_ordered = false;
-    let mut in_lvl0 = false;
-    let mut cur_num_id: Option<u32> = None;
-
-    loop {
-        // Entity references arrive as their own event; fold them back into text.
-        let mut spill = String::new();
-        let mut is_entity = false;
-        let event = read_event_folding_entities!(reader, &mut buf, &mut spill, &mut is_entity);
-        match event {
-            Ok(XmlEvent::Start(ref e)) | Ok(XmlEvent::Empty(ref e)) => {
-                let ename = e.name();
-                let ebytes = ename.as_ref();
-                let local: &[u8] = ebytes.rsplit(|b| *b == b':').next().unwrap_or(ebytes);
-
-                match local {
-                    b"abstractNum" => {
-                        cur_abstract_id = None;
-                        cur_abstract_ordered = false;
-                        in_lvl0 = false;
-                        for attr in e.attributes().flatten() {
-                            let key_local: &[u8] = attr
-                                .key
-                                .as_ref()
-                                .rsplit(|b| *b == b':')
-                                .next()
-                                .unwrap_or(attr.key.as_ref());
-                            if key_local == b"abstractNumId" {
-                                if let Ok(v) = String::from_utf8_lossy(attr.value.as_ref())
-                                    .trim()
-                                    .parse::<u32>()
-                                {
-                                    cur_abstract_id = Some(v);
-                                }
-                                break;
-                            }
-                        }
-                    }
-                    b"lvl" => {
-                        in_lvl0 = false;
-                        for attr in e.attributes().flatten() {
-                            let key_local: &[u8] = attr
-                                .key
-                                .as_ref()
-                                .rsplit(|b| *b == b':')
-                                .next()
-                                .unwrap_or(attr.key.as_ref());
-                            if key_local == b"ilvl" {
-                                in_lvl0 =
-                                    String::from_utf8_lossy(attr.value.as_ref()).trim() == "0";
-                                break;
-                            }
-                        }
-                    }
-                    b"numFmt" if in_lvl0 => {
-                        for attr in e.attributes().flatten() {
-                            let key_local: &[u8] = attr
-                                .key
-                                .as_ref()
-                                .rsplit(|b| *b == b':')
-                                .next()
-                                .unwrap_or(attr.key.as_ref());
-                            if key_local == b"val" {
-                                let v = String::from_utf8_lossy(attr.value.as_ref());
-                                let fmt = v.trim();
-                                cur_abstract_ordered = fmt != "bullet" && fmt != "none";
-                                break;
-                            }
-                        }
-                    }
-                    b"num" => {
-                        cur_num_id = None;
-                        for attr in e.attributes().flatten() {
-                            let key_local: &[u8] = attr
-                                .key
-                                .as_ref()
-                                .rsplit(|b| *b == b':')
-                                .next()
-                                .unwrap_or(attr.key.as_ref());
-                            if key_local == b"numId" {
-                                if let Ok(v) = String::from_utf8_lossy(attr.value.as_ref())
-                                    .trim()
-                                    .parse::<u32>()
-                                {
-                                    cur_num_id = Some(v);
-                                }
-                                break;
-                            }
-                        }
-                    }
-                    b"abstractNumId" => {
-                        if let Some(num_id) = cur_num_id {
-                            for attr in e.attributes().flatten() {
-                                let key_local: &[u8] = attr
-                                    .key
-                                    .as_ref()
-                                    .rsplit(|b| *b == b':')
-                                    .next()
-                                    .unwrap_or(attr.key.as_ref());
-                                if key_local == b"val" {
-                                    if let Ok(abs_id) = String::from_utf8_lossy(attr.value.as_ref())
-                                        .trim()
-                                        .parse::<u32>()
-                                    {
-                                        num_to_abstract.insert(num_id, abs_id);
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            Ok(XmlEvent::End(ref e)) => {
-                let ename = e.name();
-                let ebytes = ename.as_ref();
-                let local: &[u8] = ebytes.rsplit(|b| *b == b':').next().unwrap_or(ebytes);
-                match local {
-                    b"abstractNum" => {
-                        if let Some(id) = cur_abstract_id {
-                            abstract_ordered.insert(id, cur_abstract_ordered);
-                        }
-                        cur_abstract_id = None;
-                        in_lvl0 = false;
-                    }
-                    b"lvl" => {
-                        in_lvl0 = false;
-                    }
-                    b"num" => {
-                        cur_num_id = None;
-                    }
-                    _ => {}
-                }
-            }
-            Ok(XmlEvent::Eof) | Err(_) => break,
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    num_to_abstract
-        .into_iter()
-        .map(|(num_id, abs_id)| {
-            let ordered = abstract_ordered.get(&abs_id).copied().unwrap_or(false);
-            (num_id, ordered)
-        })
-        .collect()
-}
-
 // ── _rels/document.xml.rels parser ───────────────────────────────────────────
 
 /// Parse `word/_rels/document.xml.rels` and return hyperlink map plus header paths.
@@ -294,11 +132,23 @@ fn extract_header_text(xml: &str) -> String {
 
 // ── Markdown serialiser ───────────────────────────────────────────────────────
 
+/// One list paragraph as markdown. The number is Word's counter value at the
+/// item's level (block.number — markdown can only write decimal markers, so
+/// `a.` is 1 and `iv.` is 4); a soft-line continuation stays inside the same
+/// item.
+fn list_line(md: &mut super::md_list::MdList, block: &DocxBlock, text: &str) -> String {
+    if block.continuation {
+        return md.continuation(text);
+    }
+    let ordered = block.number.as_ref().is_some_and(|n| n.numbered());
+    let value = block.number.as_ref().map(|n| n.value).filter(|&v| v > 0);
+    md.line(block.num_id.unwrap_or(0), block.list_level, ordered, value, text)
+}
+
 fn blocks_to_markdown(
     blocks: &[DocxBlock],
     footnote_map: &HashMap<String, String>,
     endnote_map: &HashMap<String, String>,
-    num_id_map: &HashMap<u32, bool>,
     rels_map: &HashMap<String, String>,
 ) -> String {
     let mut out = String::new();
@@ -390,23 +240,7 @@ fn blocks_to_markdown(
                     }
                     prev_was_list = false;
                 } else if block.is_list {
-                    // Primary: num_id → numbering.xml lookup.
-                    // Fallback: infer from style name when num_id is absent
-                    // (python-docx and some templates omit inline <w:numPr>).
-                    let is_ordered = block
-                        .num_id
-                        .and_then(|id| num_id_map.get(&id))
-                        .copied()
-                        .unwrap_or_else(|| {
-                            let s = block
-                                .heading_style
-                                .as_deref()
-                                .unwrap_or("")
-                                .to_ascii_lowercase();
-                            s.contains("number") && !s.contains("unnumber")
-                        });
-
-                    out.push_str(&list_counters.line(block.num_id.unwrap_or(0), block.list_level, is_ordered, &text));
+                    out.push_str(&list_line(&mut list_counters, block, &text));
                     prev_was_list = true;
                 } else {
                     if prev_was_list {
@@ -467,7 +301,6 @@ fn blocks_to_markdown_with_images(
     blocks: &[DocxBlock],
     footnote_map: &HashMap<String, String>,
     endnote_map: &HashMap<String, String>,
-    num_id_map: &HashMap<u32, bool>,
     rels_map: &HashMap<String, String>,
     image_rids_map: &HashMap<String, String>,
     archive: &mut ZipArchive<Cursor<&[u8]>>,
@@ -569,20 +402,7 @@ fn blocks_to_markdown_with_images(
                     }
                     prev_was_list = false;
                 } else if block.is_list {
-                    let is_ordered = block
-                        .num_id
-                        .and_then(|id| num_id_map.get(&id))
-                        .copied()
-                        .unwrap_or_else(|| {
-                            let s = block
-                                .heading_style
-                                .as_deref()
-                                .unwrap_or("")
-                                .to_ascii_lowercase();
-                            s.contains("number") && !s.contains("unnumber")
-                        });
-
-                    out.push_str(&list_counters.line(block.num_id.unwrap_or(0), block.list_level, is_ordered, &text));
+                    out.push_str(&list_line(&mut list_counters, block, &text));
                     prev_was_list = true;
                 } else {
                     if prev_was_list {
@@ -638,12 +458,11 @@ fn blocks_to_markdown_with_images(
 // ── PyO3 entry point ──────────────────────────────────────────────────────────
 
 /// The auxiliary parts `read_aux` pulls out of a DOCX, in order: footnote map,
-/// endnote map, `numId` → is-ordered map, relationship map, image-rId map, and
+/// endnote map, relationship map, image-rId map, and
 /// the rendered header text.
 type DocxAuxParts = (
     HashMap<String, String>,
     HashMap<String, String>,
-    HashMap<u32, bool>,
     HashMap<String, String>,
     HashMap<String, String>,
     String,
@@ -652,7 +471,6 @@ type DocxAuxParts = (
 fn read_aux(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<DocxAuxParts, String> {
     let footnotes_xml = read_zip_entry(archive, "word/footnotes.xml", MAX_AUX_XML_BYTES)?;
     let endnotes_xml = read_zip_entry(archive, "word/endnotes.xml", MAX_AUX_XML_BYTES)?;
-    let numbering_xml = read_zip_entry(archive, "word/numbering.xml", MAX_AUX_XML_BYTES)?;
     let rels_xml = read_zip_entry(archive, "word/_rels/document.xml.rels", MAX_AUX_XML_BYTES)?;
 
     let footnote_map = footnotes_xml
@@ -662,10 +480,6 @@ fn read_aux(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<DocxAuxParts, Str
     let endnote_map = endnotes_xml
         .as_deref()
         .map(|x| extract_notes_map(x, "endnote"))
-        .unwrap_or_default();
-    let num_id_map = numbering_xml
-        .as_deref()
-        .map(parse_numbering_xml)
         .unwrap_or_default();
     let (rels_map, header_paths) = rels_xml.as_deref().map(parse_rels_xml).unwrap_or_default();
     let image_rids_map = rels_xml
@@ -686,7 +500,6 @@ fn read_aux(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<DocxAuxParts, Str
     Ok((
         footnote_map,
         endnote_map,
-        num_id_map,
         rels_map,
         image_rids_map,
         header_text,
@@ -697,9 +510,9 @@ pub(super) fn to_markdown(bytes: &[u8]) -> Result<String, String> {
     let blocks = parse_docx_blocks(bytes)?;
     let cursor = Cursor::new(bytes);
     let mut archive = ZipArchive::new(cursor).map_err(|e| format!("Not a valid DOCX zip: {e}"))?;
-    let (footnote_map, endnote_map, num_id_map, rels_map, _img, header_text) =
+    let (footnote_map, endnote_map, rels_map, _img, header_text) =
         read_aux(&mut archive)?;
-    let body = blocks_to_markdown(&blocks, &footnote_map, &endnote_map, &num_id_map, &rels_map);
+    let body = blocks_to_markdown(&blocks, &footnote_map, &endnote_map, &rels_map);
     Ok(if header_text.is_empty() {
         body
     } else {
@@ -713,14 +526,13 @@ pub(super) fn to_markdown_with_images(
     let blocks = parse_docx_blocks(bytes)?;
     let cursor = Cursor::new(bytes);
     let mut archive = ZipArchive::new(cursor).map_err(|e| format!("Not a valid DOCX zip: {e}"))?;
-    let (footnote_map, endnote_map, num_id_map, rels_map, image_rids_map, header_text) =
+    let (footnote_map, endnote_map, rels_map, image_rids_map, header_text) =
         read_aux(&mut archive)?;
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
     let body = blocks_to_markdown_with_images(
         &blocks,
         &footnote_map,
         &endnote_map,
-        &num_id_map,
         &rels_map,
         &image_rids_map,
         &mut archive,

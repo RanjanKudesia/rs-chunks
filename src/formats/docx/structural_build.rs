@@ -403,8 +403,9 @@ pub(super) fn flush_section(
         // Tables are not affected — they never enter `section_parts`; the table
         // arm flushes the pending section and pushes its own chunk. `table` is
         // documented as "kept whole", the same rule that protects CSV rows.
-        for part in crate::shared::split_block_on_lines_and_sentences(&combined, MAX_SECTION_CHARS)
-        {
+        let mut parts = crate::shared::split_block_on_lines_and_sentences(&combined, MAX_SECTION_CHARS);
+        super::runs::rebalance_emphasis(&mut parts);
+        for part in parts {
             chunks.push(ChunkRecordInput {
                 content_type,
                 content: part,

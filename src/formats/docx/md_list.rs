@@ -11,7 +11,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct MdList {
     /// `(numId, ilvl)` -> last number written.
-    counters: HashMap<(u32, u8), usize>,
+    counters: HashMap<(u32, u8), u32>,
     /// Open ancestors: `(ilvl, content column)`, shallowest first.
     open: Vec<(u8, usize)>,
 }
@@ -23,7 +23,9 @@ impl MdList {
         self.open.clear();
     }
 
-    pub(super) fn line(&mut self, num_id: u32, level: u8, ordered: bool, text: &str) -> String {
+    /// `number`: Word's counter value for the item when its numbering is
+    /// known; otherwise a local count is used (and restarts with the list).
+    pub(super) fn line(&mut self, num_id: u32, level: u8, ordered: bool, number: Option<u32>, text: &str) -> String {
         // The parent is the nearest open item at a SHALLOWER level. A level
         // with none above it (a list that opens at "List Bullet 2") is a
         // top-level item: markdown has no way to nest under nothing.
@@ -33,13 +35,20 @@ impl MdList {
         let indent = self.open.last().map_or(0, |&(_, col)| col);
         let marker = if ordered {
             let n = self.counters.entry((num_id, level)).or_insert(0);
-            *n += 1;
+            *n = number.unwrap_or(*n + 1);
             format!("{n}. ")
         } else {
             "- ".to_string()
         };
         self.open.push((level, indent + marker.len()));
         format!("{}{marker}{text}\n", " ".repeat(indent))
+    }
+
+    /// A further line of the current item (a soft line break inside it):
+    /// indented to the item's content column, so it stays in that item.
+    pub(super) fn continuation(&mut self, text: &str) -> String {
+        let indent = self.open.last().map_or(0, |&(_, col)| col);
+        format!("{}{text}\n", " ".repeat(indent))
     }
 }
 
@@ -50,34 +59,47 @@ mod tests {
     #[test]
     fn numbered_children_indent_to_the_parent_content_column() {
         let mut l = MdList::default();
-        assert_eq!(l.line(1, 0, true, "a"), "1. a\n");
-        assert_eq!(l.line(2, 1, true, "b"), "   1. b\n");
-        assert_eq!(l.line(2, 2, false, "c"), "      - c\n");
-        assert_eq!(l.line(1, 0, true, "d"), "2. d\n");
-        assert_eq!(l.line(2, 1, true, "e"), "   2. e\n");
+        assert_eq!(l.line(1, 0, true, None, "a"), "1. a\n");
+        assert_eq!(l.line(2, 1, true, None, "b"), "   1. b\n");
+        assert_eq!(l.line(2, 2, false, None, "c"), "      - c\n");
+        assert_eq!(l.line(1, 0, true, None, "d"), "2. d\n");
+        assert_eq!(l.line(2, 1, true, None, "e"), "   2. e\n");
+    }
+
+    #[test]
+    fn word_numbers_win_and_continuation_lines_stay_in_the_item() {
+        let mut l = MdList::default();
+        // lists.docx: the numbered list resumes after a heading at 9.
+        assert_eq!(l.line(5, 0, true, Some(9), "Prepare"), "9. Prepare\n");
+        assert_eq!(l.continuation("second line"), "   second line\n");
+        assert_eq!(l.line(5, 0, true, Some(10), "Load"), "10. Load\n");
+        // No numbering known (a list by style name only): local count.
+        let mut l = MdList::default();
+        assert_eq!(l.line(0, 0, true, None, "a"), "1. a\n");
+        assert_eq!(l.line(0, 0, true, None, "b"), "2. b\n");
     }
 
     #[test]
     fn wide_markers_and_bullets() {
         let mut l = MdList::default();
         for _ in 0..9 {
-            l.line(1, 0, true, "x");
+            l.line(1, 0, true, None, "x");
         }
-        assert_eq!(l.line(1, 0, true, "ten"), "10. ten\n");
-        assert_eq!(l.line(0, 1, false, "kid"), "    - kid\n");
+        assert_eq!(l.line(1, 0, true, None, "ten"), "10. ten\n");
+        assert_eq!(l.line(0, 1, false, None, "kid"), "    - kid\n");
         let mut b = MdList::default();
-        assert_eq!(b.line(0, 0, false, "a"), "- a\n");
-        assert_eq!(b.line(0, 1, false, "b"), "  - b\n");
+        assert_eq!(b.line(0, 0, false, None, "a"), "- a\n");
+        assert_eq!(b.line(0, 1, false, None, "b"), "  - b\n");
     }
 
     #[test]
     fn orphan_levels_do_not_invent_indentation() {
         let mut l = MdList::default();
         // Opens at level 1: nothing to nest under, so it is a top-level item.
-        assert_eq!(l.line(0, 1, false, "a"), "- a\n");
-        assert_eq!(l.line(0, 2, false, "b"), "  - b\n");
-        assert_eq!(l.line(0, 1, false, "c"), "- c\n");
+        assert_eq!(l.line(0, 1, false, None, "a"), "- a\n");
+        assert_eq!(l.line(0, 2, false, None, "b"), "  - b\n");
+        assert_eq!(l.line(0, 1, false, None, "c"), "- c\n");
         l.clear();
-        assert_eq!(l.line(0, 3, false, "d"), "- d\n");
+        assert_eq!(l.line(0, 3, false, None, "d"), "- d\n");
     }
 }

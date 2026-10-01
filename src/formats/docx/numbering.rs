@@ -20,7 +20,7 @@ struct Level {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Numbering {
+pub(crate) struct Numbering {
     abstracts: HashMap<u32, HashMap<u8, Level>>,
     /// numId -> (abstractNumId, per-level start overrides)
     nums: HashMap<u32, (u32, HashMap<u8, u32>)>,
@@ -35,7 +35,7 @@ fn attr(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {
 }
 
 impl Numbering {
-    pub(super) fn parse(xml: &str) -> Numbering {
+    pub(crate) fn parse(xml: &str) -> Numbering {
         let mut n = Numbering::default();
         let mut reader = Reader::from_str(xml);
         let mut abs: Option<u32> = None;
@@ -108,7 +108,7 @@ impl Numbering {
     }
 
     /// Whether the list's top level is numbered rather than bulleted.
-    pub(super) fn ordered(&self, num_id: u32) -> Option<bool> {
+    pub(crate) fn ordered(&self, num_id: u32) -> Option<bool> {
         self.level(num_id, 0).map(|l| !matches!(l.fmt.as_str(), "bullet" | "none" | ""))
     }
 }
@@ -164,13 +164,16 @@ fn bullet(text: &str) -> String {
 
 /// Running counters, advanced in document order.
 #[derive(Default)]
-pub(super) struct Counters {
+pub(crate) struct Counters {
     counts: HashMap<u32, [u32; 9]>,
 }
 
 impl Counters {
-    /// The marker for the next paragraph at `(num_id, ilvl)`.
-    pub(super) fn next(&mut self, n: &Numbering, num_id: u32, ilvl: u8) -> Option<String> {
+    /// Advance and return both the marker Word displays and the counter's
+    /// value at that level (0 for bullets). Markdown can only write decimal
+    /// ordered markers, so it uses the value; the JSON uses the marker. Both
+    /// advance the SAME counters in the same order, so they always agree.
+    pub(crate) fn advance(&mut self, n: &Numbering, num_id: u32, ilvl: u8) -> Option<(String, u32)> {
         // Style-nested lists ("List Bullet 2") sit deeper than the levels their
         // own numbering defines (often only level 0). Use the deepest defined
         // level at or above the request — and advance THAT level's counter,
@@ -181,7 +184,7 @@ impl Counters {
             return None;
         }
         if lvl.fmt == "bullet" {
-            return Some(bullet(&lvl.text));
+            return Some((bullet(&lvl.text), 0));
         }
         let overrides = &n.nums.get(&num_id)?.1;
         let start_of = |il: u8| {
@@ -201,8 +204,17 @@ impl Counters {
             let f = n.level(num_id, k as u8).map(|l| l.fmt.as_str()).unwrap_or("decimal");
             out = out.replace(&format!("%{}", k + 1), &format(f, v));
         }
-        Some(out)
+        Some((out, snapshot[i]))
     }
+}
+
+/// Whether a list paragraph is ordered: its numbering's top level, or — with
+/// no numbering at all — a "List Number…" style name ("Unnumbered…" is not).
+pub(crate) fn is_ordered(n: &Numbering, num_id: Option<u32>, style: Option<&str>) -> bool {
+    num_id.and_then(|id| n.ordered(id)).unwrap_or_else(|| {
+        let s = style.unwrap_or("").to_ascii_lowercase();
+        s.contains("number") && !s.contains("unnumber")
+    })
 }
 
 #[cfg(test)]
@@ -231,7 +243,7 @@ mod tests {
         let mut c = Counters::default();
         let got: Vec<_> = [(0, 0), (0, 1), (0, 1), (0, 2), (0, 0), (0, 1)]
             .iter()
-            .map(|(_, l)| c.next(&n, 1, *l).unwrap())
+            .map(|(_, l)| c.advance(&n, 1, *l).map(|a| a.0).unwrap())
             .collect();
         assert_eq!(got, ["1.", "1.1.", "1.2.", "a)", "2.", "2.1."]);
     }
@@ -244,7 +256,7 @@ mod tests {
                <w:num w:numId="6"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
         );
         let mut c = Counters::default();
-        let got: Vec<_> = (0..3).map(|_| c.next(&n, 6, 1).unwrap()).collect();
+        let got: Vec<_> = (0..3).map(|_| c.advance(&n, 6, 1).map(|a| a.0).unwrap()).collect();
         assert_eq!(got, ["1.", "2.", "3."]);
     }
 
@@ -252,9 +264,9 @@ mod tests {
     fn symbol_bullets_and_start_overrides() {
         let n = legal();
         let mut c = Counters::default();
-        assert_eq!(c.next(&n, 2, 0).as_deref(), Some("•"));
+        assert_eq!(c.advance(&n, 2, 0).map(|a| a.0).as_deref(), Some("•"));
         assert_eq!(n.ordered(2), Some(false));
-        assert_eq!(c.next(&n, 3, 0).as_deref(), Some("5."));
+        assert_eq!(c.advance(&n, 3, 0).map(|a| a.0).as_deref(), Some("5."));
         assert_eq!(roman(14), "xiv");
         assert_eq!(letters(27), "aa");
     }

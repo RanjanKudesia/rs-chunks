@@ -36,17 +36,19 @@ pub(super) fn extract_text_from_xml(xml: &str) -> Result<String, String> {
             .map_err(|e| format!("Failed to decode XML entities: {e}"))?
             .into_owned();
 
-        if !decoded.trim().is_empty() {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(decoded.trim());
+        // Runs of one paragraph join verbatim — a space was inserted between
+        // every `<w:t>`, splitting words that change formatting mid-word
+        // (`Бет ўў ў` in poi_WordWithAttachments' header). Paragraphs are
+        // separated by one space.
+        if !out.is_empty() && xml[cursor..start].contains("</w:p>") {
+            out.push(' ');
         }
+        out.push_str(&decoded);
 
         cursor = close + "</w:t>".len();
     }
 
-    Ok(out)
+    Ok(super::runs::plain(&out))
 }
 
 pub(super) fn find_next_wt_tag_start(xml: &str, from: usize) -> Option<usize> {

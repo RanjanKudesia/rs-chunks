@@ -27,6 +27,8 @@ mod sym_table;
 mod table_render;
 mod image_list;
 mod md_list;
+mod numbering;
+mod runs;
 mod to_markdown;
 mod xml_text;
 

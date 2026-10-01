@@ -6,7 +6,6 @@
 
 mod annotations;
 mod assemble;
-mod numbering;
 mod sections;
 mod table;
 
@@ -59,11 +58,6 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
 
     let metadata = crate::formats::opc_props::read(&mut archive);
     let styles = super::styles::read(&mut archive);
-    let numbering = read_zip_entry(&mut archive, "word/numbering.xml", MAX_PART)
-        .ok()
-        .flatten()
-        .map(|x| numbering::Numbering::parse(&x))
-        .unwrap_or_default();
     let links = read_zip_entry(&mut archive, &rels, MAX_PART)
         .ok()
         .flatten()
@@ -90,7 +84,6 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let sections = 1 + blocks.iter().filter(|b| b.section_break).count();
     let ctx = assemble::Ctx {
         styles: &styles,
-        numbering: &numbering,
         links: &links,
         image_names: &image_names,
         multi_section: sections > 1,

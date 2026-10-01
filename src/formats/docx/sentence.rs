@@ -127,6 +127,12 @@ fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentenc
         }
     }
 
+    // A bold span can run across a sentence end; keep each sentence valid.
+    let mut texts: Vec<String> = out.iter_mut().map(|s| std::mem::take(&mut s.text)).collect();
+    super::runs::rebalance_emphasis(&mut texts);
+    for (s, t) in out.iter_mut().zip(texts) {
+        s.text = t;
+    }
     out
 }
 

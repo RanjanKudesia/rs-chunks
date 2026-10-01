@@ -13,7 +13,7 @@ use super::rich::{coalesce, Pager, Rich, RichCell, RichControl, RichRow, RichSpa
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
 use super::sym_table::sym_lookup;
 use super::table_render::{render_table_inline, render_table_markdown, TableState};
-use super::xml_text::{push_text, qname_eq};
+use super::xml_text::qname_eq;
 
 /// Returns true when the paragraph style name indicates a list item without
 /// requiring `<w:numPr>`. Matches Word's built-in list styles (ListNumber,
@@ -53,6 +53,8 @@ fn alt_chunk_placeholder(rid: String) -> DocxBlock {
         num_id: None,
         hyperlinks: Vec::new(),
         alt_chunk_rid: Some(rid),
+        continuation: false,
+        number: None,
         rich: None,
     }
 }
@@ -242,7 +244,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         in_paragraph = true;
                         // Clear in place, never `ps = ParaState::default()`:
                         // replacing the struct frees every buffer, so each
-                        // paragraph re-grew `text` / `run_text` from empty —
+                        // paragraph re-grew its text buffers from empty —
                         // measured at +11% on DOCX chunking. `.clear()` keeps
                         // the capacity, as the original per-field reset did.
                         ps.run_raw.clear();
@@ -260,8 +262,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.comments = open_comments.clone();
                             ps.control = sdt_stack.last().cloned();
                         }
-                        ps.text.clear();
-                        ps.sub_texts.clear();
+                        ps.runs.clear();
                         ps.is_list = false;
                         ps.list_level = 0;
                         ps.has_drawing = false;
@@ -286,7 +287,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.in_rpr = false;
                         ps.bold = false;
                         ps.italic = false;
-                        ps.run_text.clear();
                     }
                 } else if qname_eq(name, b"numPr") && in_paragraph {
                     ps.is_list = true;
@@ -311,10 +311,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.run_raw.push('\n');
                     }
                     if !is_page {
-                        // Soft line break — flush accumulated text as a sub-segment.
-                        let flushed = std::mem::take(&mut ps.text).trim().to_string();
-                        if !flushed.is_empty() {
-                            ps.sub_texts.push(flushed);
+                        // Soft line break: kept in the text as "\n"; the
+                        // paragraph is split into segments when rendered, so
+                        // text before the break in the SAME run stays before
+                        // it (the old flush ran before the run was added).
+                        ps.runs.push('\n');
+                        if !ps.in_run {
+                            ps.runs.close(false, false);
                         }
                     }
                 } else if qname_eq(name, b"sectPr") && in_paragraph {
@@ -443,7 +446,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     ps.in_run = true;
                     ps.bold = false;
                     ps.italic = false;
-                    ps.run_text.clear();
                     ps.run_raw.clear();
                     ps.underline = false;
                     ps.strike = false;
@@ -534,19 +536,15 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         // not line-start. Line-edge tabs are trimmed at every
                         // flush (paragraph, br sub-segment), which is what
                         // keeps the GFM hazard closed.
-                        let target = if let Some(top) = table_stack.last_mut() {
-                            top.in_cell.then_some(&mut top.current_cell)
+                        if let Some(top) = table_stack.last_mut() {
+                            if top.in_cell {
+                                top.current_cell.push('\t');
+                            }
                         } else if in_paragraph {
-                            Some(if ps.in_run {
-                                &mut ps.run_text
-                            } else {
-                                &mut ps.text
-                            })
-                        } else {
-                            None
-                        };
-                        if let Some(t) = target {
-                            t.push('\t');
+                            ps.runs.push('\t');
+                            if !ps.in_run {
+                                ps.runs.close(false, false);
+                            }
                         }
                         if !RICH {
                         } else if let Some(top) = table_stack.last_mut() {
@@ -585,22 +583,22 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 let text = ch.to_string();
                                 if let Some(top) = table_stack.last_mut() {
                                     if top.in_cell {
-                                        push_text(&mut top.current_cell, &text);
+                                        top.current_cell.push_str(&text);
                                         if RICH {
                                             top.cell_raw.push_str(&text);
                                         }
                                     }
                                 } else if in_paragraph {
+                                    ps.runs.push_str(&text);
                                     if ps.in_run {
-                                        push_text(&mut ps.run_text, &text);
                                         if RICH {
                                             ps.run_raw.push_str(&text);
                                         }
                                     } else {
-                                        push_text(&mut ps.text, &text);
+                                        ps.runs.close(false, false);
                                     }
                                     if ps.in_hyperlink {
-                                        push_text(&mut ps.hyperlink_text, &text);
+                                        ps.hyperlink_text.push_str(&text);
                                     }
                                 }
                             }
@@ -666,9 +664,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.run_raw.push('\n');
                     }
                     if !is_page {
-                        let flushed = std::mem::take(&mut ps.text).trim().to_string();
-                        if !flushed.is_empty() {
-                            ps.sub_texts.push(flushed);
+                        ps.runs.push('\n');
+                        if !ps.in_run {
+                            ps.runs.close(false, false);
                         }
                     }
                 } else if qname_eq(name, b"sectPr") && in_paragraph {
@@ -870,8 +868,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     in_text = false;
                     // Always taken, so `wt_buf` is cleared for the next run —
                     // then discarded inside `<w:rt>`, keeping `<w:rubyBase>`,
-                    // which is the actual word. `push_text` ignores an empty
-                    // piece, so every routing branch below is a no-op for it.
+                    // which is the actual word. Appending an empty piece is a
+                    // no-op, so every routing branch below ignores it.
                     // (Not `continue`: that would skip this loop's `buf.clear()`
                     // and let quick-xml's buffer grow for the whole document.)
                     let txt = std::mem::take(&mut wt_buf);
@@ -890,25 +888,25 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                     if let Some(top) = table_stack.last_mut() {
                         if top.in_cell {
-                            push_text(&mut top.current_cell, &txt);
+                            // Verbatim, like paragraph text (runs.rs).
+                            top.current_cell.push_str(&txt);
                             if RICH {
                                 top.cell_raw.push_str(&txt);
                             }
                         }
                     } else if in_paragraph {
+                        // Verbatim: runs are joined exactly as written, and
+                        // rendered once per paragraph by `Runs::segments`.
+                        ps.runs.push_str(&txt);
                         if ps.in_run {
                             if RICH {
                                 ps.run_raw.push_str(&txt);
                             }
-                            push_text(&mut ps.run_text, &txt);
-                            if ps.in_hyperlink {
-                                push_text(&mut ps.hyperlink_text, &txt);
-                            }
                         } else {
-                            push_text(&mut ps.text, &txt);
-                            if ps.in_hyperlink {
-                                push_text(&mut ps.hyperlink_text, &txt);
-                            }
+                            ps.runs.close(false, false);
+                        }
+                        if ps.in_hyperlink {
+                            ps.hyperlink_text.push_str(&txt);
                         }
                     }
                 } else if qname_eq(name, b"drawing") {
@@ -951,26 +949,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             link_url: field_link(&fields),
                         });
                     }
-                    if !ps.run_text.is_empty() {
-                        // A whitespace-only run (a lone tab) must not be
-                        // emphasis-wrapped: `**\t**` is literal asterisks.
-                        let formatted = if ps.run_text.trim().is_empty() {
-                            ps.run_text.clone()
-                        } else {
-                            match (ps.bold, ps.italic) {
-                                (true, true) => format!("***{}***", ps.run_text),
-                                (true, false) => format!("**{}**", ps.run_text),
-                                (false, true) => format!("*{}*", ps.run_text),
-                                (false, false) => ps.run_text.clone(),
-                            }
-                        };
-                        push_text(&mut ps.text, &formatted);
-                    }
+                    // Emphasis is applied when the paragraph is rendered
+                    // (runs.rs), over merged runs — not per run here.
+                    ps.runs.close(ps.bold, ps.italic);
                     ps.in_run = false;
                     ps.in_rpr = false;
                     ps.bold = false;
                     ps.italic = false;
-                    ps.run_text.clear();
                 } else if RICH && qname_eq(name, b"txbxContent") {
                     txbx_depth = txbx_depth.saturating_sub(1);
                 } else if RICH && qname_eq(name, b"instrText") {
@@ -1006,7 +991,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                     if let Some(top) = table_stack.last_mut() {
                         let col_index = top.current_row.len();
-                        let raw_cell = std::mem::take(&mut top.current_cell).trim().to_string();
+                        let raw_cell = super::runs::plain(&std::mem::take(&mut top.current_cell));
 
                         let cell = if top.cur_cell_is_vmerge_continuation {
                             // Repeat content from the cell above this column position.
@@ -1090,6 +1075,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     num_id: None,
                                     hyperlinks: Vec::new(),
                                     alt_chunk_rid: None,
+                                    continuation: false,
+                                    number: None,
                                     rich: RICH.then(|| {
                                         Box::new(Rich {
                                             table: Some(rich_table),
@@ -1121,11 +1108,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             })
                         });
 
-                        if ps.sub_texts.is_empty() {
+                        let mut segments = ps.runs.segments();
+                        ps.runs.clear();
+                        if segments.len() <= 1 {
                             // Normal case — no soft breaks, emit one block.
                             blocks.push(DocxBlock {
                                 kind: DocxBlockKind::Paragraph,
-                                text: std::mem::take(&mut ps.text),
+                                text: segments.pop().unwrap_or_default(),
                                 has_drawing: ps.has_drawing,
                                 is_list,
                                 list_level: ps.list_level,
@@ -1142,16 +1131,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 num_id: ps.num_id,
                                 hyperlinks: std::mem::take(&mut ps.hyperlinks),
                                 alt_chunk_rid: None,
+                                continuation: false,
+                                number: None,
                                 rich: first_rich.take(),
                             });
                         } else {
                             // Paragraph had soft line breaks — emit one block per segment.
-                            // Flush any trailing text after the last <w:br/>.
-                            let tail = std::mem::take(&mut ps.text).trim().to_string();
-                            if !tail.is_empty() {
-                                ps.sub_texts.push(tail);
-                            }
-                            for (i, sub_text) in ps.sub_texts.drain(..).enumerate() {
+                            for (i, sub_text) in segments.into_iter().enumerate() {
                                 blocks.push(DocxBlock {
                                     kind: DocxBlockKind::Paragraph,
                                     text: sub_text,
@@ -1189,6 +1175,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                         Vec::new()
                                     },
                                     alt_chunk_rid: None,
+                                    continuation: i > 0,
+                                    number: None,
                                     rich: if i == 0 {
                                         first_rich.take()
                                     } else {
@@ -1228,7 +1216,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.in_rpr = false;
                         ps.bold = false;
                         ps.italic = false;
-                        ps.run_text.clear();
                         if let Some(outer) = para_stack.pop() {
                             ps = outer;
                             in_paragraph = true;

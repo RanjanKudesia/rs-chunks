@@ -45,4 +45,4 @@ pub(super) use super::images_rels::{
     open_docx_archive_with_rids, parse_rels_xml_images, text_with_image_marker,
 };
 #[allow(unused_imports)]
-pub(super) use super::xml_text::{collapse_whitespace, push_event_text, push_text, qname_eq};
+pub(super) use super::xml_text::{collapse_whitespace, qname_eq};

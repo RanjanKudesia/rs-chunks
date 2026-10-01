@@ -11,8 +11,9 @@
 
 #[derive(Debug, Default)]
 pub(super) struct ParaState {
-    pub text: String,
-    pub sub_texts: Vec<String>,
+    /// The paragraph's text, verbatim, with run boundaries and emphasis;
+    /// rendered to chunk text once, at the paragraph's end (runs.rs).
+    pub runs: super::runs::Runs,
     pub is_list: bool,
     pub list_level: u8,
     pub has_drawing: bool,
@@ -39,7 +40,6 @@ pub(super) struct ParaState {
     pub in_rpr: bool,
     pub bold: bool,
     pub italic: bool,
-    pub run_text: String,
     // ── rich capture for the JSON document (see rich.rs) ──
     /// The current run's text VERBATIM — not trimmed, not space-joined.
     pub run_raw: String,

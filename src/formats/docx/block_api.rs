@@ -283,7 +283,43 @@ fn parse_docx_blocks_with(
     drop(document_xml_file);
     let blocks = resolve_alt_chunks(&mut archive, &main_part, blocks);
     let styles = super::styles::read(&mut archive);
-    Ok((apply_styles(blocks, &styles), pager))
+    let numbering = super::docx_aux::read_zip_entry(&mut archive, "word/numbering.xml", MAX_NUMBERING_BYTES)
+        .ok()
+        .flatten()
+        .map(|x| super::numbering::Numbering::parse(&x))
+        .unwrap_or_default();
+    Ok((number_paragraphs(apply_styles(blocks, &styles), &numbering), pager))
+}
+
+const MAX_NUMBERING_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Give every list paragraph and numbered heading Word's number, advancing
+/// Word's counters in document order exactly as Word does: an empty numbered
+/// paragraph still takes a number, a soft-line continuation does not, and a
+/// numbered heading advances the counters the list items after it continue
+/// from (poi_bug65649: item 1 is a paragraph, items 2–8 are headings).
+fn number_paragraphs(mut blocks: Vec<DocxBlock>, n: &super::numbering::Numbering) -> Vec<DocxBlock> {
+    use super::block_model::ListNumber;
+    let mut counters = super::numbering::Counters::default();
+    for b in blocks.iter_mut() {
+        if !matches!(b.kind, DocxBlockKind::Paragraph) || b.continuation {
+            continue;
+        }
+        let heading = docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_some();
+        if !b.is_list && !heading {
+            continue;
+        }
+        let num = b.num_id.filter(|&id| id != 0);
+        let advanced = num.and_then(|id| counters.advance(n, id, b.list_level));
+        if b.is_list || advanced.is_some() {
+            b.number = Some(ListNumber {
+                ordered: super::numbering::is_ordered(n, num, b.heading_style.as_deref()),
+                value: advanced.as_ref().map_or(0, |a| a.1),
+                marker: advanced.map(|a| a.0),
+            });
+        }
+    }
+    blocks
 }
 
 /// Resolve what each paragraph's style means, at the one point every mode's
@@ -308,7 +344,15 @@ fn apply_styles(mut blocks: Vec<DocxBlock>, styles: &super::styles::Styles) -> V
         }
         // A numbered heading ("1.2 Scope") is a heading whose label happens to
         // be generated. Turning it into a list item would trade one bug for
-        // another, so style numbering only ever makes a NON-heading a list.
+        // another, so style numbering only ever makes a NON-heading a list —
+        // but the heading still carries its numbering, because it advances
+        // the same Word counters the list items after it continue from.
+        if is_heading && b.num_id.is_none() {
+            if let Some((num_id, ilvl)) = styles.numbering(&id) {
+                b.num_id = Some(num_id);
+                b.list_level = ilvl;
+            }
+        }
         if !is_heading {
             // A list styled by NAME ("ListBullet2") was already flagged by the
             // walker, but without the style's numbering — so its numId and

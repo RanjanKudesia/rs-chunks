@@ -12,12 +12,10 @@ use crate::document::{Block, Common, Control, ListItem, Location, Span};
 use super::super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind};
 use super::super::rich::{Rich, RichSpan};
 use super::super::styles::Styles;
-use super::numbering::{Counters, Numbering};
 use super::table;
 
 pub(super) struct Ctx<'a> {
     pub styles: &'a Styles,
-    pub numbering: &'a Numbering,
     /// Hyperlink relationship id -> URL.
     pub links: &'a HashMap<String, String>,
     /// Image relationship id -> extracted image name (as `list_images` names it).
@@ -114,18 +112,9 @@ fn common(b: &DocxBlock, id: usize, section: u32, path: &[usize], ctx: &Ctx) -> 
     }
 }
 
-/// `(numId, ilvl)` for a paragraph: direct numbering, else its style's.
-fn numbering_of(b: &DocxBlock, ctx: &Ctx) -> Option<(u32, u8)> {
-    b.num_id
-        .map(|n| (n, b.list_level))
-        .or_else(|| b.heading_style.as_deref().and_then(|s| ctx.styles.numbering(s)))
-        .filter(|(n, _)| *n != 0)
-}
-
 pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
     let mut out: Vec<Block> = Vec::new();
     let mut anchors = Anchors::new();
-    let mut counters = Counters::default();
     let mut next_id = 0usize;
     let mut section = 1u32;
     // Text-box content collects here and is flushed as one text_box block.
@@ -183,15 +172,13 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                             outline.push((level, id));
                         }
                         next_id += 1;
-                        let numbering = numbering_of(b, ctx).and_then(|(n, l)| counters.next(ctx.numbering, n, l));
+                        let numbering = b.number.as_ref().and_then(|n| n.marker.clone());
                         target.push(Block::Heading { common: c, level, text, spans, numbering });
                     } else if b.is_list {
                         let c = common(b, id, section, &path_of(&outline), ctx);
-                        let (num, lvl) = numbering_of(b, ctx).unwrap_or((0, b.list_level));
-                        let marker = (num != 0).then(|| counters.next(ctx.numbering, num, lvl)).flatten();
-                        let ordered = ctx.numbering.ordered(num).unwrap_or_else(|| {
-                            b.heading_style.as_deref().is_some_and(|s| s.to_ascii_lowercase().contains("number"))
-                        });
+                        let lvl = b.list_level;
+                        let marker = b.number.as_ref().and_then(|n| n.marker.clone());
+                        let ordered = b.number.as_ref().is_some_and(|n| n.ordered);
                         let mut item = ListItem { level: lvl as u32, text, marker, spans, common: c };
                         match target.last_mut() {
                             Some(Block::List { ordered: o, items, .. }) if *o == ordered => {

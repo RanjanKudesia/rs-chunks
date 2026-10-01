@@ -6,10 +6,9 @@
 //! proves it. Only the JSON emitter looks in here.
 //!
 //! Text in here is VERBATIM: runs are concatenated exactly as Word stores
-//! them. The chunking path's `push_text` space-joins runs, which puts a phantom
-//! space inside any word split across formatting runs ("П" + "ОЛИТ" ->
-//! "П ОЛИТ"). Plain concatenation is not enough either — "1×10" + superscript
-//! "7" must stay 10⁷, not become 107 — so the formatting rides along in spans.
+//! them (the chunking path now joins them verbatim too — runs.rs). Plain
+//! concatenation is not enough on its own — "1×10" + superscript "7" must
+//! stay 10⁷, not become 107 — so the formatting rides along in spans.
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct RichSpan {

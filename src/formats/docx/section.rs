@@ -268,7 +268,8 @@ fn emit_section_chunks(
         return;
     }
 
-    let splits = split_text_by_max_chars(&full_content, MAX_SECTION_CHARS);
+    let mut splits = split_text_by_max_chars(&full_content, MAX_SECTION_CHARS);
+    super::runs::rebalance_emphasis(&mut splits);
     let total = splits.len();
 
     for (idx, content) in splits.into_iter().enumerate() {

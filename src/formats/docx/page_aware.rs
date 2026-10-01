@@ -169,7 +169,9 @@ fn split_page_content(text: &str, max_chars: usize) -> Vec<String> {
                 out.push(current.trim().to_string());
                 current.clear();
             }
-            out.extend(split_long_text(paragraph, max_chars));
+            let mut parts = split_long_text(paragraph, max_chars);
+            super::runs::rebalance_emphasis(&mut parts);
+            out.extend(parts);
             continue;
         }
 
