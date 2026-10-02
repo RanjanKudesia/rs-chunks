@@ -82,54 +82,6 @@ pub(super) fn parse_rels_xml(xml: &str) -> (HashMap<String, String>, Vec<String>
     (hyperlinks, header_paths)
 }
 
-/// Extract plain text from a DOCX header/footer XML file.
-/// Concatenates all <w:t> text nodes, separated by spaces.
-fn extract_header_text(xml: &str) -> String {
-    let mut reader = XmlReader::from_str(xml);
-    let mut buf = Vec::new();
-    let mut text = String::new();
-    let mut in_t = false;
-
-    loop {
-        // Entity references arrive as their own event; fold them back into text.
-        let mut spill = String::new();
-        let mut is_entity = false;
-        match read_event_folding_entities!(reader, &mut buf, &mut spill, &mut is_entity) {
-            Ok(XmlEvent::Start(ref e)) => {
-                let ename = e.name();
-                let ebytes = ename.as_ref();
-                let local: &[u8] = ebytes.rsplit(|b| *b == b':').next().unwrap_or(ebytes);
-                if local == b"t" {
-                    in_t = true;
-                }
-            }
-            Ok(XmlEvent::End(ref e)) => {
-                let ename = e.name();
-                let ebytes = ename.as_ref();
-                let local: &[u8] = ebytes.rsplit(|b| *b == b':').next().unwrap_or(ebytes);
-                if local == b"t" {
-                    in_t = false;
-                }
-            }
-            Ok(XmlEvent::Text(ref e)) if in_t => {
-                let s = e.decode().unwrap_or_default();
-                let s = s.trim();
-                if !s.is_empty() {
-                    if !text.is_empty() {
-                        text.push(' ');
-                    }
-                    text.push_str(s);
-                }
-            }
-            Ok(XmlEvent::Eof) | Err(_) => break,
-            _ => {}
-        }
-        buf.clear();
-    }
-
-    text.trim().to_string()
-}
-
 // ── Markdown serialiser ───────────────────────────────────────────────────────
 
 /// One list paragraph as markdown. The number is Word's counter value at the
@@ -490,7 +442,8 @@ fn read_aux(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<DocxAuxParts, Str
     let mut parts: Vec<String> = Vec::new();
     for path in &header_paths {
         if let Ok(Some(xml)) = read_zip_entry(archive, path, MAX_AUX_XML_BYTES) {
-            let t = extract_header_text(&xml);
+            // The one header/footer extractor (verbatim run joins, G24b).
+            let t = super::docx_aux::extract_text_from_xml(&xml).unwrap_or_default();
             if !t.is_empty() && !parts.contains(&t) {
                 parts.push(t);
             }
