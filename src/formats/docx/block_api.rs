@@ -16,11 +16,10 @@ use super::xml_text::collapse_whitespace;
 /// tables to a Markdown pipe-table representation and replacing image-only
 /// paragraphs with `"[Image]"` (or `"[Image: <alt>]"` when alt text is
 /// available). Thin wrapper around
-/// [`parse_docx_paragraph_events`] that drops boundary signals and assigns
+/// [`paragraph_events`] that drops boundary signals and assigns
 /// sequential indices.
-pub(super) fn parse_docx_indexed_paragraphs(bytes: &[u8]) -> Result<Vec<IndexedParagraph>, String> {
-    let events = parse_docx_paragraph_events(bytes)?;
-    Ok(events
+pub(super) fn indexed_paragraphs(blocks: Vec<DocxBlock>) -> Vec<IndexedParagraph> {
+    paragraph_events(blocks)
         .into_iter()
         .enumerate()
         .map(|(index, ev)| IndexedParagraph {
@@ -31,15 +30,14 @@ pub(super) fn parse_docx_indexed_paragraphs(bytes: &[u8]) -> Result<Vec<IndexedP
             is_list: ev.is_list,
             is_table: ev.is_table,
         })
-        .collect())
+        .collect()
 }
 
 /// Whitespace-collapsing, length-filtering flavour of the DOCX walker used by
 /// `sliding_window`, `sentence` and `page_aware`. Emits one event per
 /// accepted paragraph or table along with any `<w:br type="page">` /
 /// `<w:sectPr>` boundary signal observed inside the paragraph.
-pub(super) fn parse_docx_paragraph_events(bytes: &[u8]) -> Result<Vec<ParagraphEvent>, String> {
-    let blocks = parse_docx_blocks(bytes)?;
+pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
     let mut events: Vec<ParagraphEvent> = Vec::with_capacity(blocks.len());
 
     for block in blocks {
@@ -103,7 +101,7 @@ pub(super) fn parse_docx_paragraph_events(bytes: &[u8]) -> Result<Vec<ParagraphE
         }
     }
 
-    Ok(events)
+    events
 }
 
 /// Mixed stream item returned by [`parse_docx_paragraph_events_with_images`].
@@ -119,7 +117,7 @@ pub(super) enum ParaOrImage {
     },
 }
 
-/// Image-aware variant of [`parse_docx_paragraph_events`].
+/// Image-aware variant of [`paragraph_events`].
 ///
 /// Text paragraphs: identical filtering/normalization as the original
 /// (>= MIN_PARAGRAPH_CHARS). Page-break signal promotion for short text
@@ -128,10 +126,7 @@ pub(super) enum ParaOrImage {
 /// Image blocks: always emitted as `ParaOrImage::Image` regardless of
 /// alt-text length. The signal is captured in the Image variant so that
 /// page_aware mode can detect page breaks on image-carrying paragraphs.
-pub(super) fn parse_docx_paragraph_events_with_images(
-    bytes: &[u8],
-) -> Result<Vec<ParaOrImage>, String> {
-    let blocks = parse_docx_blocks(bytes)?;
+pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOrImage> {
     let mut items: Vec<ParaOrImage> = Vec::with_capacity(blocks.len());
 
     for block in blocks {
@@ -228,16 +223,14 @@ pub(super) fn parse_docx_paragraph_events_with_images(
         }
     }
 
-    Ok(items)
+    items
 }
 
-/// Image-aware variant of [`parse_docx_indexed_paragraphs`].
+/// Image-aware variant of [`indexed_paragraphs`].
 /// Returns text paragraphs as `Para(ParagraphEvent)` and image blocks
 /// as `Image { rid, alt }`. Callers assign indices to Para items only.
-pub(super) fn parse_docx_indexed_items_with_images(
-    bytes: &[u8],
-) -> Result<Vec<ParaOrImage>, String> {
-    parse_docx_paragraph_events_with_images(bytes)
+pub(super) fn indexed_items_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOrImage> {
+    paragraph_events_with_images(blocks)
 }
 
 /// Canonical walker for the body of a DOCX document. Emits one [`DocxBlock`]
@@ -264,7 +257,16 @@ fn parse_docx_blocks_with(
     let cursor = Cursor::new(bytes);
     let mut archive =
         ZipArchive::new(cursor).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
+    blocks_from_archive(&mut archive, rich)
+}
 
+/// The walker over an already-open package, so a caller that also needs side
+/// parts (source.rs) opens the zip once.
+pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    rich: bool,
+) -> Result<(Vec<DocxBlock>, super::rich::Pager), String> {
+    let mut archive = archive;
     // Resolve the main part through the package relationship rather than
     // guessing its name; `word/document.xml` is only Word's convention, and a
     // package that names it otherwise is still spec-legal (see

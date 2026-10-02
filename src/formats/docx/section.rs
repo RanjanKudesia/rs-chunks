@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
-use super::common::{parse_docx_blocks, DocxBlock, DocxBlockKind};
+use super::common::{DocxBlock, DocxBlockKind};
+use super::source::{Needs, Source};
 use std::collections::HashMap;
 use std::io::Cursor;
 use zip::ZipArchive;
@@ -357,18 +358,16 @@ fn split_text_by_max_chars(text: &str, max_chars: usize) -> Vec<String> {
     }
 }
 
-pub(super) fn chunk(bytes: &[u8]) -> Result<Vec<crate::chunk::Chunk>, String> {
-    let raw_blocks = parse_docx_blocks(bytes)?;
-    let blocks = lower_blocks(raw_blocks);
-    Ok(build_section_chunks(blocks)
+pub(super) fn chunk(src: Source) -> Vec<crate::chunk::Chunk> {
+    build_section_chunks(lower_blocks(src.blocks))
         .into_iter()
         .map(|c| crate::chunk::Chunk::new(c.content, "section", c.metadata))
-        .collect())
+        .collect()
 }
 
 pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let blocks = lower_blocks(parse_docx_blocks(bytes)?);
+    let blocks = lower_blocks(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut image_out = Vec::new();
     let combined =
         build_section_chunks_with_images(blocks, &image_rids_map, &mut archive, &mut image_out);

@@ -3,16 +3,8 @@
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::Cursor;
-use zip::ZipArchive;
 
-use super::common::{
-    docx_heading_level, image_placeholder, parse_docx_blocks, DocxBlock, DocxBlockKind,
-};
-use super::docx_aux::{
-    count_prefixed_entries, extract_notes_map, extract_text_from_xml, read_first_prefixed_entry,
-    read_zip_entry,
-};
+use super::common::{docx_heading_level, image_placeholder, DocxBlock, DocxBlockKind};
 
 pub(super) const MAX_DOCX_AUX_XML_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -160,35 +152,13 @@ impl ContentType {
     }
 }
 
-pub(super) fn parse_docx_document(bytes: &[u8]) -> Result<DocParseResult, String> {
-    let raw_blocks = parse_docx_blocks(bytes)?;
-    let mut elements = lower_blocks_to_elements(raw_blocks);
+pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult {
+    let super::source::Source { blocks, aux } = src;
+    let mut elements = lower_blocks_to_elements(blocks);
+    let footnote_map = aux.footnotes;
+    let endnote_map = aux.endnotes;
 
-    let cursor = Cursor::new(bytes);
-    let mut archive =
-        ZipArchive::new(cursor).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
-
-    let footnotes_xml = read_zip_entry(&mut archive, "word/footnotes.xml", MAX_DOCX_AUX_XML_BYTES)?;
-    let endnotes_xml = read_zip_entry(&mut archive, "word/endnotes.xml", MAX_DOCX_AUX_XML_BYTES)?;
-    let header_xml =
-        read_first_prefixed_entry(&mut archive, "word/header", MAX_DOCX_AUX_XML_BYTES)?;
-    let footer_xml =
-        read_first_prefixed_entry(&mut archive, "word/footer", MAX_DOCX_AUX_XML_BYTES)?;
-    let image_count = count_prefixed_entries(&mut archive, "word/media/")?;
-
-    let footnote_map = footnotes_xml
-        .as_deref()
-        .map(|x| extract_notes_map(x, "footnote"))
-        .unwrap_or_default();
-    let endnote_map = endnotes_xml
-        .as_deref()
-        .map(|x| extract_notes_map(x, "endnote"))
-        .unwrap_or_default();
-
-    if let Some(header_text) = header_xml
-        .as_ref()
-        .and_then(|x| extract_text_from_xml(x).ok())
-        .filter(|x| !x.trim().is_empty())
+    if let Some(header_text) = aux.header_text.clone().filter(|x| !x.trim().is_empty())
     {
         elements.push(DocumentElement {
             content_type: ContentType::HeaderFooter,
@@ -202,10 +172,7 @@ pub(super) fn parse_docx_document(bytes: &[u8]) -> Result<DocParseResult, String
         });
     }
 
-    if let Some(footer_text) = footer_xml
-        .as_ref()
-        .and_then(|x| extract_text_from_xml(x).ok())
-        .filter(|x| !x.trim().is_empty())
+    if let Some(footer_text) = aux.footer_text.clone().filter(|x| !x.trim().is_empty())
     {
         elements.push(DocumentElement {
             content_type: ContentType::HeaderFooter,
@@ -220,17 +187,17 @@ pub(super) fn parse_docx_document(bytes: &[u8]) -> Result<DocParseResult, String
     }
 
     let doc_metadata = json!({
-        "header_text": header_xml.and_then(|x| extract_text_from_xml(&x).ok()),
-        "footer_text": footer_xml.and_then(|x| extract_text_from_xml(&x).ok()),
-        "image_count": image_count,
+        "header_text": aux.header_text,
+        "footer_text": aux.footer_text,
+        "image_count": aux.media_count,
     });
 
-    Ok(DocParseResult {
+    DocParseResult {
         elements,
         doc_metadata,
         footnote_map,
         endnote_map,
-    })
+    }
 }
 
 fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {

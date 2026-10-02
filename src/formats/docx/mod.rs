@@ -29,6 +29,7 @@ mod image_list;
 mod md_list;
 mod numbering;
 mod runs;
+mod source;
 mod to_markdown;
 mod xml_text;
 
@@ -78,46 +79,48 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    let res = match mode {
-        "default" | "structural" => structural::chunk(bytes),
-        "section" => section::chunk(bytes),
-        "semantic" => semantic::chunk(bytes),
-        "sentence" => {
-            if sentences_per_chunk == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "sentences_per_chunk must be greater than 0".into(),
-                ));
-            }
-            sentence::chunk(bytes, sentences_per_chunk)
+    // Validate before parsing, as each mode always did.
+    let needs = match mode {
+        "default" | "structural" => source::Needs::Structural,
+        "section" | "semantic" => source::Needs::Blocks,
+        "sentence" if sentences_per_chunk == 0 => {
+            return Err(ChunkError::InvalidArg("sentences_per_chunk must be greater than 0".into()))
         }
-        "page_aware" => {
-            if paragraphs_per_page == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "paragraphs_per_page must be greater than 0".into(),
-                ));
-            }
-            page_aware::chunk(bytes, paragraphs_per_page)
+        "page_aware" if paragraphs_per_page == 0 => {
+            return Err(ChunkError::InvalidArg("paragraphs_per_page must be greater than 0".into()))
         }
-        "sliding_window" => {
-            if window_size == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "window_size must be greater than 0".into(),
-                ));
-            }
-            if overlap >= window_size {
-                return Err(ChunkError::InvalidArg(
-                    "overlap must be less than window_size".into(),
-                ));
-            }
-            sliding_window::chunk(bytes, window_size, overlap)
+        "sliding_window" if window_size == 0 => {
+            return Err(ChunkError::InvalidArg("window_size must be greater than 0".into()))
         }
-        other => {
-            return Err(ChunkError::InvalidArg(format!(
-                "Unknown DOCX mode: {other}"
-            )))
+        "sliding_window" if overlap >= window_size => {
+            return Err(ChunkError::InvalidArg("overlap must be less than window_size".into()))
         }
+        "sentence" | "page_aware" | "sliding_window" => source::Needs::Blocks,
+        other => return Err(ChunkError::InvalidArg(format!("Unknown DOCX mode: {other}"))),
     };
-    res.map_err(ChunkError::Parse)
+    let src = source::Source::from_bytes(bytes, needs).map_err(ChunkError::Parse)?;
+    Ok(chunk_source(src, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page))
+}
+
+/// Chunk a [`source::Source`] — the one dispatch whether the source was read
+/// from the file or built from a JSON document. `mode` and its parameters are
+/// already validated by the caller.
+fn chunk_source(
+    src: source::Source,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Vec<Chunk> {
+    match mode {
+        "section" => section::chunk(src),
+        "semantic" => semantic::chunk(src),
+        "sentence" => sentence::chunk(src, sentences_per_chunk),
+        "page_aware" => page_aware::chunk(src, paragraphs_per_page),
+        "sliding_window" => sliding_window::chunk(src, window_size, overlap),
+        _ => structural::chunk(src),
+    }
 }
 
 /// No-filesystem Markdown.

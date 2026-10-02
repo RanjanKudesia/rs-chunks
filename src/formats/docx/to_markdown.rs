@@ -1,5 +1,7 @@
 use crate::entities::read_event_folding_entities;
 use std::collections::HashMap;
+
+use super::source::{Needs, Source};
 use std::io::Cursor;
 
 use quick_xml::events::Event as XmlEvent;
@@ -7,12 +9,10 @@ use quick_xml::Reader as XmlReader;
 use zip::ZipArchive;
 
 use super::common::{
-    docx_heading_level, image_placeholder, parse_docx_blocks,
-    parse_rels_xml_images, DocxBlock, DocxBlockKind,
+    docx_heading_level, image_placeholder, parse_rels_xml_images, DocxBlock, DocxBlockKind,
 };
-use super::structural::{extract_notes_map, read_zip_entry};
-
-const MAX_AUX_XML_BYTES: u64 = 10 * 1024 * 1024;
+use super::structural::read_zip_entry;
+use super::structural_model::MAX_DOCX_AUX_XML_BYTES;
 
 // ── _rels/document.xml.rels parser ───────────────────────────────────────────
 
@@ -409,92 +409,45 @@ fn blocks_to_markdown_with_images(
 
 // ── PyO3 entry point ──────────────────────────────────────────────────────────
 
-/// The auxiliary parts `read_aux` pulls out of a DOCX, in order: footnote map,
-/// endnote map, relationship map, image-rId map, and
-/// the rendered header text.
-type DocxAuxParts = (
-    HashMap<String, String>,
-    HashMap<String, String>,
-    HashMap<String, String>,
-    HashMap<String, String>,
-    String,
-);
+/// Markdown from a [`Source`] — the same function whether the source was read
+/// from the file or (`chunk_json`) built from a JSON document.
+pub(super) fn markdown_from_source(src: &Source) -> String {
+    let body = blocks_to_markdown(&src.blocks, &src.aux.footnotes, &src.aux.endnotes, &src.aux.hyperlinks);
+    with_header(&src.aux.md_header, body)
+}
 
-fn read_aux(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Result<DocxAuxParts, String> {
-    let footnotes_xml = read_zip_entry(archive, "word/footnotes.xml", MAX_AUX_XML_BYTES)?;
-    let endnotes_xml = read_zip_entry(archive, "word/endnotes.xml", MAX_AUX_XML_BYTES)?;
-    let rels_xml = read_zip_entry(archive, "word/_rels/document.xml.rels", MAX_AUX_XML_BYTES)?;
-
-    let footnote_map = footnotes_xml
-        .as_deref()
-        .map(|x| extract_notes_map(x, "footnote"))
-        .unwrap_or_default();
-    let endnote_map = endnotes_xml
-        .as_deref()
-        .map(|x| extract_notes_map(x, "endnote"))
-        .unwrap_or_default();
-    let (rels_map, header_paths) = rels_xml.as_deref().map(parse_rels_xml).unwrap_or_default();
-    let image_rids_map = rels_xml
-        .as_deref()
-        .map(parse_rels_xml_images)
-        .unwrap_or_default();
-
-    let mut parts: Vec<String> = Vec::new();
-    for path in &header_paths {
-        if let Ok(Some(xml)) = read_zip_entry(archive, path, MAX_AUX_XML_BYTES) {
-            // The one header/footer extractor (verbatim run joins, G24b).
-            let t = super::docx_aux::extract_text_from_xml(&xml).unwrap_or_default();
-            if !t.is_empty() && !parts.contains(&t) {
-                parts.push(t);
-            }
-        }
+fn with_header(header: &str, body: String) -> String {
+    if header.is_empty() {
+        body
+    } else {
+        format!("> {header}\n\n{body}")
     }
-    let header_text = parts.join(" | ");
-    Ok((
-        footnote_map,
-        endnote_map,
-        rels_map,
-        image_rids_map,
-        header_text,
-    ))
 }
 
 pub(super) fn to_markdown(bytes: &[u8]) -> Result<String, String> {
-    let blocks = parse_docx_blocks(bytes)?;
-    let cursor = Cursor::new(bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("Not a valid DOCX zip: {e}"))?;
-    let (footnote_map, endnote_map, rels_map, _img, header_text) =
-        read_aux(&mut archive)?;
-    let body = blocks_to_markdown(&blocks, &footnote_map, &endnote_map, &rels_map);
-    Ok(if header_text.is_empty() {
-        body
-    } else {
-        format!("> {}\n\n{}", header_text, body)
-    })
+    Ok(markdown_from_source(&Source::from_bytes(bytes, Needs::Markdown)?))
 }
 
+/// With images the package itself is needed: the bytes are not in a `Source`.
 pub(super) fn to_markdown_with_images(
     bytes: &[u8],
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
-    let blocks = parse_docx_blocks(bytes)?;
-    let cursor = Cursor::new(bytes);
-    let mut archive = ZipArchive::new(cursor).map_err(|e| format!("Not a valid DOCX zip: {e}"))?;
-    let (footnote_map, endnote_map, rels_map, image_rids_map, header_text) =
-        read_aux(&mut archive)?;
+    let src = Source::from_bytes(bytes, Needs::Markdown)?;
+    let mut archive =
+        ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("Not a valid DOCX zip: {e}"))?;
+    let image_rids_map = read_zip_entry(&mut archive, "word/_rels/document.xml.rels", MAX_DOCX_AUX_XML_BYTES)?
+        .as_deref()
+        .map(parse_rels_xml_images)
+        .unwrap_or_default();
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
     let body = blocks_to_markdown_with_images(
-        &blocks,
-        &footnote_map,
-        &endnote_map,
-        &rels_map,
+        &src.blocks,
+        &src.aux.footnotes,
+        &src.aux.endnotes,
+        &src.aux.hyperlinks,
         &image_rids_map,
         &mut archive,
         &mut image_out,
     );
-    let md = if header_text.is_empty() {
-        body
-    } else {
-        format!("> {}\n\n{}", header_text, body)
-    };
-    Ok((md, image_out))
+    Ok((with_header(&src.aux.md_header, body), image_out))
 }

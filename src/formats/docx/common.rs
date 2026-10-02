@@ -6,7 +6,7 @@
 //!
 //! - `xml_text` — XML/text primitives (`qname_eq`, `push_text`, …)
 //! - `block_model` — the block/paragraph event model
-//! - `block_api` — the `parse_docx_*` entry points every mode calls
+//! - `block_api` — the walker entry and the block-list views every mode reads
 //! - `table_render` — table → Markdown pipe-table rendering
 //! - `harvest` — alt-text / note-id / blip attribute harvesting
 //! - `images_rels` — image placeholders, rels parsing, image chunks
@@ -31,8 +31,8 @@ pub fn word_exts_display() -> String {
 
 #[allow(unused_imports)]
 pub(super) use super::block_api::{
-    parse_docx_blocks, parse_docx_indexed_items_with_images, parse_docx_indexed_paragraphs,
-    parse_docx_paragraph_events, parse_docx_paragraph_events_with_images, ParaOrImage,
+    indexed_items_with_images, indexed_paragraphs, paragraph_events, paragraph_events_with_images,
+    parse_docx_blocks, ParaOrImage,
 };
 #[allow(unused_imports)]
 pub(super) use super::block_model::{

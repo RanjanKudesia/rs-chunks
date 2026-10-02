@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
-use super::common::{collapse_whitespace, parse_docx_indexed_paragraphs, IndexedParagraph};
+use super::common::{collapse_whitespace, indexed_paragraphs, IndexedParagraph};
+use super::source::{Needs, Source};
 
 const TITLE_ABBREVIATIONS: [&str; 22] = [
     "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.", "vs.", "etc.", "st.", "capt.", "lt.",
@@ -227,19 +228,16 @@ fn ends_with_initials_abbreviation(prefix: &str) -> bool {
     groups >= 2
 }
 
-pub(super) fn chunk(
-    bytes: &[u8],
-    sentences_per_chunk: usize,
-) -> Result<Vec<crate::chunk::Chunk>, String> {
-    let paragraphs = parse_docx_indexed_paragraphs(bytes)?;
+pub(super) fn chunk(src: Source, sentences_per_chunk: usize) -> Vec<crate::chunk::Chunk> {
+    let paragraphs = indexed_paragraphs(src.blocks);
     let sentences = paragraphs
         .iter()
         .flat_map(split_paragraph_sentences)
         .collect::<Vec<_>>();
-    Ok(build_sentence_chunks(sentences, sentences_per_chunk)
+    build_sentence_chunks(sentences, sentences_per_chunk)
         .into_iter()
         .map(|c| crate::chunk::Chunk::new(c.content, "sentence", c.metadata))
-        .collect())
+        .collect()
 }
 
 pub(super) fn chunk_with_images(
@@ -247,7 +245,7 @@ pub(super) fn chunk_with_images(
     sentences_per_chunk: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let items = super::common::parse_docx_indexed_items_with_images(bytes)?;
+    let items = super::common::indexed_items_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut text_paragraphs: Vec<IndexedParagraph> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     let mut para_index = 0usize;

@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
-use super::common::{parse_docx_paragraph_events, PageBreakSignal, ParagraphEvent};
+use super::common::{paragraph_events, PageBreakSignal, ParagraphEvent};
+use super::source::{Needs, Source};
 
 const MAX_PAGE_AWARE_CHUNK_CHARS: usize = 2000;
 
@@ -225,15 +226,11 @@ fn split_long_text(text: &str, max_chars: usize) -> Vec<String> {
     }
 }
 
-pub(super) fn chunk(
-    bytes: &[u8],
-    paragraphs_per_page: usize,
-) -> Result<Vec<crate::chunk::Chunk>, String> {
-    let events = parse_docx_paragraph_events(bytes)?;
-    Ok(build_page_aware_chunks(events, paragraphs_per_page)
+pub(super) fn chunk(src: Source, paragraphs_per_page: usize) -> Vec<crate::chunk::Chunk> {
+    build_page_aware_chunks(paragraph_events(src.blocks), paragraphs_per_page)
         .into_iter()
         .map(|c| crate::chunk::Chunk::new(c.content, "page_aware", c.metadata))
-        .collect())
+        .collect()
 }
 
 pub(super) fn chunk_with_images(
@@ -241,7 +238,7 @@ pub(super) fn chunk_with_images(
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let items = super::common::parse_docx_paragraph_events_with_images(bytes)?;
+    let items = super::common::paragraph_events_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut text_events: Vec<ParagraphEvent> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     for item in items {

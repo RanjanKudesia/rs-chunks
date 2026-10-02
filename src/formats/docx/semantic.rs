@@ -1,9 +1,10 @@
 use serde_json::{json, Value};
 
 use super::common::{
-    collapse_whitespace, docx_heading_level, parse_docx_blocks, DocxBlock,
+    collapse_whitespace, docx_heading_level, DocxBlock,
     DocxBlockKind,
 };
+use super::source::{Needs, Source};
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::io::Cursor;
@@ -510,18 +511,16 @@ fn chunk_content_len(paragraphs: &[String]) -> usize {
     paragraphs.iter().map(|p| p.len()).sum::<usize>() + ((paragraphs.len() - 1) * 2)
 }
 
-pub(super) fn chunk(bytes: &[u8]) -> Result<Vec<crate::chunk::Chunk>, String> {
-    let raw_blocks = parse_docx_blocks(bytes)?;
-    let paragraphs = lower_blocks_to_paragraphs(raw_blocks);
-    Ok(build_semantic_chunks(paragraphs)
+pub(super) fn chunk(src: Source) -> Vec<crate::chunk::Chunk> {
+    build_semantic_chunks(lower_blocks_to_paragraphs(src.blocks))
         .into_iter()
         .map(|c| crate::chunk::Chunk::new(c.content, "semantic", c.metadata))
-        .collect())
+        .collect()
 }
 
 pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let paragraphs = lower_blocks_to_paragraphs(parse_docx_blocks(bytes)?);
+    let paragraphs = lower_blocks_to_paragraphs(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut image_out = Vec::new();
     let combined = build_semantic_chunks_with_images(
         paragraphs,

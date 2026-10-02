@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
-use super::common::{parse_docx_indexed_paragraphs, IndexedParagraph};
+use super::common::{indexed_paragraphs, IndexedParagraph};
+use super::source::{Needs, Source};
 
 #[derive(Debug, Clone)]
 struct ChunkRecordInput {
@@ -113,18 +114,11 @@ fn build_sliding_window_chunks(
     chunks
 }
 
-pub(super) fn chunk(
-    bytes: &[u8],
-    window_size: usize,
-    overlap: usize,
-) -> Result<Vec<crate::chunk::Chunk>, String> {
-    let paragraphs = parse_docx_indexed_paragraphs(bytes)?;
-    Ok(
-        build_sliding_window_chunks(paragraphs, window_size, overlap)
-            .into_iter()
-            .map(|c| crate::chunk::Chunk::new(c.content, "sliding_window", c.metadata))
-            .collect(),
-    )
+pub(super) fn chunk(src: Source, window_size: usize, overlap: usize) -> Vec<crate::chunk::Chunk> {
+    build_sliding_window_chunks(indexed_paragraphs(src.blocks), window_size, overlap)
+        .into_iter()
+        .map(|c| crate::chunk::Chunk::new(c.content, "sliding_window", c.metadata))
+        .collect()
 }
 
 pub(super) fn chunk_with_images(
@@ -133,7 +127,7 @@ pub(super) fn chunk_with_images(
     overlap: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let items = super::common::parse_docx_indexed_items_with_images(bytes)?;
+    let items = super::common::indexed_items_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut text_paragraphs: Vec<IndexedParagraph> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     let mut para_index = 0usize;
