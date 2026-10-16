@@ -108,7 +108,7 @@ fn common(b: &DocxBlock, id: usize, section: u32, path: &[usize], ctx: &Ctx) -> 
         endnotes: b.endnote_refs.clone(),
         comments: rich.map(|r| r.comments.clone()).unwrap_or_default(),
         control: control_of(rich),
-        ..place(id, section, rich.and_then(|r| r.page), path, ctx)
+        ..place(id, section, b.page, path, ctx)
     }
 }
 
@@ -138,10 +138,10 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             out.push(Block::TextBox { common: place(id, section, page, &path, ctx), blocks: std::mem::take(&mut boxed) });
         }
         if in_box && box_id.is_none() {
-            box_id = Some((next_id, path_of(&outline), rich.and_then(|r| r.page)));
+            box_id = Some((next_id, path_of(&outline), b.page));
             next_id += 1;
         }
-        let page = rich.and_then(|r| r.page);
+        let page = b.page;
         let target = if in_box { &mut boxed } else { &mut out };
 
         match b.kind {

@@ -17,9 +17,8 @@ use super::structural_model::MAX_DOCX_AUX_XML_BYTES;
 // ── _rels/document.xml.rels parser ───────────────────────────────────────────
 
 /// Parse `word/_rels/document.xml.rels` and return hyperlink map plus header paths.
-pub(super) fn parse_rels_xml(xml: &str) -> (HashMap<String, String>, Vec<String>) {
+pub(super) fn parse_rels_xml(xml: &str) -> HashMap<String, String> {
     let mut hyperlinks = HashMap::new();
-    let mut header_paths: Vec<String> = Vec::new();
     let mut reader = XmlReader::from_str(xml);
     let mut buf = Vec::new();
 
@@ -59,16 +58,6 @@ pub(super) fn parse_rels_xml(xml: &str) -> (HashMap<String, String>, Vec<String>
                         && !target.is_empty()
                     {
                         hyperlinks.insert(id, target);
-                    } else if rel_type.ends_with("/header") && !target.is_empty() {
-                        // Target is relative to word/, e.g. "header1.xml"
-                        let path = if target.starts_with("word/") {
-                            target
-                        } else {
-                            format!("word/{}", target)
-                        };
-                        if !header_paths.contains(&path) {
-                            header_paths.push(path);
-                        }
                     }
                 }
             }
@@ -78,8 +67,7 @@ pub(super) fn parse_rels_xml(xml: &str) -> (HashMap<String, String>, Vec<String>
         buf.clear();
     }
 
-    header_paths.sort();
-    (hyperlinks, header_paths)
+    hyperlinks
 }
 
 // ── Markdown serialiser ───────────────────────────────────────────────────────

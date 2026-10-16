@@ -103,8 +103,6 @@ pub(super) struct Rich {
     pub control: Option<RichControl>,
     /// The block came from inside a text box.
     pub in_text_box: bool,
-    /// Estimated page of the block's first content (1-based); see [`Pager`].
-    pub page: Option<u32>,
     /// A soft-line-break continuation of the previous block. The walker splits
     /// such a paragraph into one block per line for chunking; its full content
     /// (with "\n" for each break) is already in the FIRST block's spans, so the
@@ -192,6 +190,17 @@ impl Pager {
 
     pub fn pages(&self) -> u32 {
         self.flips + 1
+    }
+
+    /// The document's page basis: `layout` when Word saved its layout,
+    /// `breaks` when only forced breaks exist, `None` with no page signal at
+    /// all (then no block has a page and nothing is guessed).
+    pub fn pagination(&self) -> Option<crate::document::Pagination> {
+        (self.saw_rendered || self.saw_explicit).then(|| crate::document::Pagination {
+            basis: if self.saw_rendered { "layout" } else { "breaks" },
+            pages: self.pages(),
+            estimated: true,
+        })
     }
 }
 

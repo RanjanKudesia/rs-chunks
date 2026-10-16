@@ -4,9 +4,16 @@ use quick_xml::name::QName;
 
 /// True when `name` matches `expected`, ignoring any XML namespace prefix
 /// (e.g. matches `w:p` against `b"p"` and a bare `p` against `b"p"`).
+///
+/// The walker runs this dozens of times per element in its name chains (it
+/// was ~25% of DOCX chunking time when it split the name on every call). The
+/// local part is what follows the last ':', so it suffices that the name ends
+/// with `expected` and that the byte before it, if any, is ':' — almost every
+/// non-match is rejected by the length and last bytes alone.
+#[inline]
 pub(super) fn qname_eq(name: QName<'_>, expected: &[u8]) -> bool {
     let n = name.as_ref();
-    n == expected || n.rsplit(|b| *b == b':').next() == Some(expected)
+    n.ends_with(expected) && (n.len() == expected.len() || n[n.len() - expected.len() - 1] == b':')
 }
 
 /// Collapse runs of whitespace (including newlines/tabs) into single spaces
@@ -28,4 +35,21 @@ pub(super) fn collapse_whitespace(text: &str) -> String {
     }
 
     out.trim().to_string()
+}
+
+#[cfg(test)]
+mod qname_tests {
+    use super::qname_eq;
+    use quick_xml::name::QName;
+
+    #[test]
+    fn qname_eq_matches_the_local_part_only() {
+        assert!(qname_eq(QName(b"w:p"), b"p"));
+        assert!(qname_eq(QName(b"p"), b"p"));
+        assert!(qname_eq(QName(b"a:b:p"), b"p"));
+        assert!(!qname_eq(QName(b"w:xp"), b"p"));
+        assert!(!qname_eq(QName(b"w:p"), b"w"));
+        assert!(!qname_eq(QName(b"w:pPr"), b"p"));
+        assert!(!qname_eq(QName(b""), b"p"));
+    }
 }

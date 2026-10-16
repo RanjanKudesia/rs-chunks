@@ -83,6 +83,7 @@ pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
             events.push(ParagraphEvent {
                 text,
                 signal,
+                page: block.page,
                 is_heading,
                 heading_level,
                 is_list,
@@ -164,6 +165,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                     items.push(ParaOrImage::Para(ParagraphEvent {
                         text: normalized,
                         signal,
+                        page: block.page,
                         is_heading,
                         heading_level,
                         is_list,
@@ -205,6 +207,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                     items.push(ParaOrImage::Para(ParagraphEvent {
                         text: collapsed,
                         signal: PageBreakSignal::None,
+                        page: block.page,
                         is_heading: false,
                         heading_level: None,
                         is_list: false,
@@ -239,33 +242,43 @@ pub(super) fn indexed_items_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOrIma
 /// level, page/section breaks). No filtering or whitespace normalisation is
 /// applied — callers decide what to do.
 pub(super) fn parse_docx_blocks(bytes: &[u8]) -> Result<Vec<DocxBlock>, String> {
-    parse_docx_blocks_with(bytes, false).map(|(blocks, _)| blocks)
+    parse_docx_blocks_with(bytes, false).map(|(blocks, _, _)| blocks)
 }
 
 /// The same walk, also capturing the structure the JSON document needs.
 /// Separate so chunking never pays for it.
 pub(super) fn parse_docx_blocks_rich(
     bytes: &[u8],
-) -> Result<(Vec<DocxBlock>, super::rich::Pager), String> {
+) -> Result<Walk, String> {
     parse_docx_blocks_with(bytes, true)
 }
+
+/// What one walk yields: the blocks, the page estimate, and every section's
+/// header/footer references.
+pub(super) type Walk = (Vec<DocxBlock>, super::rich::Pager, Vec<super::sections::SectionRefs>);
 
 fn parse_docx_blocks_with(
     bytes: &[u8],
     rich: bool,
-) -> Result<(Vec<DocxBlock>, super::rich::Pager), String> {
+) -> Result<Walk, String> {
     let cursor = Cursor::new(bytes);
     let mut archive =
         ZipArchive::new(cursor).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
-    blocks_from_archive(&mut archive, rich)
+    // The JSON reads list markers; the plain walk is only ever reached here
+    // by callers that do not.
+    blocks_from_archive(&mut archive, rich, rich)
 }
 
 /// The walker over an already-open package, so a caller that also needs side
 /// parts (source.rs) opens the zip once.
+/// `numbered`: compute Word's list numbering (`DocxBlock::number`). Only the
+/// JSON, markdown and semantic chunks read it, and parsing numbering.xml plus
+/// running the counters cost the other modes ~3% for nothing.
 pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     rich: bool,
-) -> Result<(Vec<DocxBlock>, super::rich::Pager), String> {
+    numbered: bool,
+) -> Result<Walk, String> {
     let mut archive = archive;
     // Resolve the main part through the package relationship rather than
     // guessing its name; `word/document.xml` is only Word's convention, and a
@@ -277,7 +290,7 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
         .by_name(&main_part)
         .map_err(|_| format!("main document part '{main_part}' not found in DOCX"))?;
 
-    let (blocks, pager) = if rich {
+    let (blocks, pager, sections) = if rich {
         parse_document_xml_blocks_streaming::<_, true>(&mut document_xml_file)?
     } else {
         parse_document_xml_blocks_streaming::<_, false>(&mut document_xml_file)?
@@ -285,12 +298,16 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     drop(document_xml_file);
     let blocks = resolve_alt_chunks(&mut archive, &main_part, blocks);
     let styles = super::styles::read(&mut archive);
+    let blocks = apply_styles(blocks, &styles);
+    if !numbered {
+        return Ok((blocks, pager, sections));
+    }
     let numbering = super::docx_aux::read_zip_entry(&mut archive, "word/numbering.xml", MAX_NUMBERING_BYTES)
         .ok()
         .flatten()
         .map(|x| super::numbering::Numbering::parse(&x))
         .unwrap_or_default();
-    Ok((number_paragraphs(apply_styles(blocks, &styles), &numbering), pager))
+    Ok((number_paragraphs(blocks, &numbering), pager, sections))
 }
 
 const MAX_NUMBERING_BYTES: u64 = 10 * 1024 * 1024;

@@ -6,7 +6,6 @@
 
 mod annotations;
 mod assemble;
-mod sections;
 mod table;
 
 use std::collections::HashMap;
@@ -14,7 +13,7 @@ use std::io::{Cursor, Read};
 
 use zip::ZipArchive;
 
-use crate::document::{Annotations, Document, Pagination, SCHEMA};
+use crate::document::{Annotations, Document, SCHEMA};
 
 use super::block_api::parse_docx_blocks_rich;
 use super::docx_aux::read_zip_entry;
@@ -50,7 +49,7 @@ fn join(dir: &str, target: &str) -> String {
 }
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
-    let (blocks, pager) = parse_docx_blocks_rich(bytes)?;
+    let (blocks, pager, section_refs) = parse_docx_blocks_rich(bytes)?;
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
     let main = resolve_main_part(&mut archive).unwrap_or_else(|| "word/document.xml".into());
@@ -61,7 +60,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let links = read_zip_entry(&mut archive, &rels, MAX_PART)
         .ok()
         .flatten()
-        .map(|x| parse_rels_xml(&x).0)
+        .map(|x| parse_rels_xml(&x))
         .unwrap_or_default();
 
     let mut image_names = HashMap::new();
@@ -87,7 +86,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
         links: &links,
         image_names: &image_names,
         multi_section: sections > 1,
-        paged: pager.saw_rendered || pager.saw_explicit,
+        paged: pager.pagination().is_some(),
     };
     let (out, anchors) = assemble::build(&blocks, &ctx);
 
@@ -110,17 +109,13 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
             }
         }
     }
-    let (headers, footers) = sections::read(&mut archive, &main);
+    let (headers, footers) = super::sections::resolve(&mut archive, &main, &section_refs);
 
     Ok(Document {
         schema: SCHEMA,
         format: "docx".into(),
         metadata,
-        pagination: (pager.saw_rendered || pager.saw_explicit).then(|| Pagination {
-            basis: if pager.saw_rendered { "layout" } else { "breaks" },
-            pages: pager.pages(),
-            estimated: true,
-        }),
+        pagination: pager.pagination(),
         blocks: out,
         annotations: Annotations { footnotes, endnotes, comments, headers, footers },
     })

@@ -29,6 +29,7 @@ mod image_list;
 mod md_list;
 mod numbering;
 mod runs;
+mod sections;
 mod source;
 mod to_markdown;
 mod xml_text;
@@ -82,7 +83,8 @@ pub fn chunk_from_bytes(
     // Validate before parsing, as each mode always did.
     let needs = match mode {
         "default" | "structural" => source::Needs::Structural,
-        "section" | "semantic" => source::Needs::Blocks,
+        "section" => source::Needs::Blocks,
+        "semantic" => source::Needs::BlocksNumbered,
         "sentence" if sentences_per_chunk == 0 => {
             return Err(ChunkError::InvalidArg("sentences_per_chunk must be greater than 0".into()))
         }

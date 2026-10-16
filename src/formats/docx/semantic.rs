@@ -520,7 +520,7 @@ pub(super) fn chunk(src: Source) -> Vec<crate::chunk::Chunk> {
 
 pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let paragraphs = lower_blocks_to_paragraphs(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
+    let paragraphs = lower_blocks_to_paragraphs(Source::from_bytes(bytes, Needs::BlocksNumbered)?.blocks);
     let mut image_out = Vec::new();
     let combined = build_semantic_chunks_with_images(
         paragraphs,

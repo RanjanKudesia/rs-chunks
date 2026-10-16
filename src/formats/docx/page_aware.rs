@@ -23,84 +23,83 @@ struct ChunkRecordInput {
 fn build_page_aware_chunks(
     events: Vec<ParagraphEvent>,
     paragraphs_per_page: usize,
+    layout: bool,
 ) -> Vec<ChunkRecordInput> {
-    if events.is_empty() {
-        return Vec::new();
+    if layout {
+        return build_layout_pages(events);
     }
-
     let mut chunks = Vec::new();
     let mut page_number = 1usize;
-    let mut current_paragraphs: Vec<String> = Vec::new();
-    let mut current_headings: Vec<Value> = Vec::new();
-    let mut current_section_heading_level: Option<u32> = None;
-    let mut current_list_items = 0usize;
-    let mut current_table_count = 0usize;
-    let mut paragraph_count = 0usize;
-
+    let mut page: Vec<ParagraphEvent> = Vec::new();
     for event in events {
-        if event.is_heading {
-            current_headings.push(json!({
-                "level": event.heading_level,
-                "text": event.text,
-            }));
-            if current_section_heading_level.is_none() {
-                current_section_heading_level = event.heading_level;
-            }
-        }
-        if event.is_list {
-            current_list_items += 1;
-        }
-        if event.is_table {
-            current_table_count += 1;
-        }
-        current_paragraphs.push(event.text);
-        paragraph_count += 1;
-
         let boundary_signal = match event.signal {
             PageBreakSignal::Explicit => Some(PageBreakSignal::Explicit),
             PageBreakSignal::Section => Some(PageBreakSignal::Section),
             PageBreakSignal::Rendered => Some(PageBreakSignal::Rendered),
-            PageBreakSignal::None if paragraph_count >= paragraphs_per_page => {
-                Some(PageBreakSignal::None)
-            }
+            PageBreakSignal::None if page.len() + 1 >= paragraphs_per_page => Some(PageBreakSignal::None),
             PageBreakSignal::None => None,
         };
-
+        page.push(event);
         if let Some(signal) = boundary_signal {
-            chunks.extend(build_page_chunk(
-                &current_paragraphs,
-                page_number,
-                signal,
-                paragraph_count,
-                &current_headings,
-                current_section_heading_level,
-                current_list_items,
-                current_table_count,
-            ));
+            chunks.extend(page_chunks(&page, page_number, signal));
             page_number += 1;
-            current_paragraphs.clear();
-            current_headings.clear();
-            current_section_heading_level = None;
-            current_list_items = 0;
-            current_table_count = 0;
-            paragraph_count = 0;
+            page.clear();
         }
     }
-
-    if !current_paragraphs.is_empty() {
-        chunks.extend(build_page_chunk(
-            &current_paragraphs,
-            page_number,
-            PageBreakSignal::None,
-            paragraph_count,
-            &current_headings,
-            current_section_heading_level,
-            current_list_items,
-            current_table_count,
-        ));
+    if !page.is_empty() {
+        chunks.extend(page_chunks(&page, page_number, PageBreakSignal::None));
     }
-
     chunks
+}
+
+/// Word saved its layout: one group per page `rich::Pager` estimated from
+/// Word's own page markers — the page is read, not guessed, so it is never
+/// split by paragraph count (the character cap still applies). A page ended
+/// by a forced break is `explicit`, by Word's layout `rendered`; the last
+/// page, which nothing ends, stays `estimated` as it always has.
+fn build_layout_pages(events: Vec<ParagraphEvent>) -> Vec<ChunkRecordInput> {
+    let mut chunks = Vec::new();
+    let mut page_number = events.first().and_then(|e| e.page).unwrap_or(1);
+    let mut page: Vec<ParagraphEvent> = Vec::new();
+    for event in events {
+        let p = event.page.unwrap_or(page_number);
+        if p != page_number && !page.is_empty() {
+            let ended = if page.iter().any(|e| e.signal == PageBreakSignal::Explicit) {
+                PageBreakSignal::Explicit
+            } else {
+                PageBreakSignal::Rendered
+            };
+            chunks.extend(page_chunks(&page, page_number as usize, ended));
+            page.clear();
+        }
+        page_number = p;
+        page.push(event);
+    }
+    if !page.is_empty() {
+        chunks.extend(page_chunks(&page, page_number as usize, PageBreakSignal::None));
+    }
+    chunks
+}
+
+/// One page's chunks, its statistics computed from its events.
+fn page_chunks(page: &[ParagraphEvent], page_number: usize, signal: PageBreakSignal) -> Vec<ChunkRecordInput> {
+    let headings: Vec<Value> = page
+        .iter()
+        .filter(|e| e.is_heading)
+        .map(|e| json!({ "level": e.heading_level, "text": e.text }))
+        .collect();
+    let section_heading_level = page.iter().find(|e| e.is_heading).and_then(|e| e.heading_level);
+    let paragraphs: Vec<String> = page.iter().map(|e| e.text.clone()).collect();
+    build_page_chunk(
+        &paragraphs,
+        page_number,
+        signal,
+        page.len(),
+        &headings,
+        section_heading_level,
+        page.iter().filter(|e| e.is_list).count(),
+        page.iter().filter(|e| e.is_table).count(),
+    )
 }
 
 // Assembles one chunk from eight already-computed, unrelated values.
@@ -227,7 +226,8 @@ fn split_long_text(text: &str, max_chars: usize) -> Vec<String> {
 }
 
 pub(super) fn chunk(src: Source, paragraphs_per_page: usize) -> Vec<crate::chunk::Chunk> {
-    build_page_aware_chunks(paragraph_events(src.blocks), paragraphs_per_page)
+    let layout = src.pagination.as_ref().is_some_and(|p| p.basis == "layout");
+    build_page_aware_chunks(paragraph_events(src.blocks), paragraphs_per_page, layout)
         .into_iter()
         .map(|c| crate::chunk::Chunk::new(c.content, "page_aware", c.metadata))
         .collect()
@@ -238,7 +238,9 @@ pub(super) fn chunk_with_images(
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let items = super::common::paragraph_events_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
+    let src = Source::from_bytes(bytes, Needs::Blocks)?;
+    let layout = src.pagination.as_ref().is_some_and(|p| p.basis == "layout");
+    let items = super::common::paragraph_events_with_images(src.blocks);
     let mut text_events: Vec<ParagraphEvent> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     for item in items {
@@ -256,7 +258,7 @@ pub(super) fn chunk_with_images(
             }
         }
     }
-    let text_chunks = build_page_aware_chunks(text_events, paragraphs_per_page);
+    let text_chunks = build_page_aware_chunks(text_events, paragraphs_per_page, layout);
     let (entries, image_out) =
         super::common::collect_image_chunks_from_items(image_items, &image_rids_map, &mut archive);
     let mut chunks: Vec<crate::chunk::Chunk> = entries

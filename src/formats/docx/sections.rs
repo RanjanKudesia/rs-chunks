@@ -20,13 +20,13 @@ use zip::ZipArchive;
 
 use crate::document::HeaderFooter;
 
-use super::super::docx_aux::{extract_text_from_xml, read_zip_entry};
-use super::super::images_rels::parse_rels_targets;
+use super::docx_aux::{extract_text_from_xml, read_zip_entry};
+use super::images_rels::parse_rels_targets;
 
 const MAX_PART: u64 = 10 * 1024 * 1024;
 
-#[derive(Default)]
-struct SectionRefs {
+#[derive(Debug, Default, Clone)]
+pub(crate) struct SectionRefs {
     title_pg: bool,
     headers: Vec<(String, String)>,
     footers: Vec<(String, String)>,
@@ -45,50 +45,74 @@ fn switched_on(e: &quick_xml::events::BytesStart<'_>) -> bool {
     !matches!(attr(e, b"val").as_deref(), Some("0" | "false" | "off"))
 }
 
-fn scan_sections(xml: &str) -> Vec<SectionRefs> {
-    let mut reader = Reader::from_str(xml);
-    let mut out = Vec::new();
-    let mut cur: Option<SectionRefs> = None;
-    loop {
-        match reader.read_event() {
+/// Collects every section's header/footer references and title-page switch
+/// while the canonical walker streams the body — the body is read once, not
+/// a second time just to find its `<w:sectPr>`s (that re-read cost +15% on
+/// the Word corpus).
+#[derive(Debug, Default)]
+pub(crate) struct SectionScan {
+    done: Vec<SectionRefs>,
+    cur: Option<SectionRefs>,
+}
+
+impl SectionScan {
+    /// A Start (`empty: false`) or Empty (`empty: true`) element.
+    pub(crate) fn element(&mut self, e: &quick_xml::events::BytesStart<'_>, empty: bool) {
+        match e.local_name().as_ref() {
             // A self-closing `<w:sectPr/>` is still a section, and gets no End
             // event. Treating it as an open section would let the NEXT one
             // overwrite it and shift every later section number by one.
-            Ok(Event::Empty(e)) if e.local_name().as_ref() == b"sectPr" => {
-                out.push(SectionRefs::default());
-            }
-            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.local_name().as_ref() {
-                b"sectPr" => cur = Some(SectionRefs::default()),
-                b"titlePg" => {
-                    if let Some(s) = cur.as_mut() {
-                        s.title_pg = switched_on(&e);
-                    }
-                }
-                name @ (b"headerReference" | b"footerReference") => {
-                    if let (Some(s), Some(rid)) = (cur.as_mut(), attr(&e, b"id")) {
-                        let kind = attr(&e, b"type").unwrap_or_else(|| "default".into());
-                        if name == b"headerReference" {
-                            s.headers.push((kind, rid));
-                        } else {
-                            s.footers.push((kind, rid));
-                        }
-                    }
-                }
-                _ => {}
-            },
-            Ok(Event::End(e)) if e.local_name().as_ref() == b"sectPr" => {
-                if let Some(s) = cur.take() {
-                    out.push(s);
+            b"sectPr" if empty => self.done.push(SectionRefs::default()),
+            b"sectPr" => self.cur = Some(SectionRefs::default()),
+            b"titlePg" => {
+                if let Some(s) = self.cur.as_mut() {
+                    s.title_pg = switched_on(e);
                 }
             }
+            name @ (b"headerReference" | b"footerReference") => {
+                if let (Some(s), Some(rid)) = (self.cur.as_mut(), attr(e, b"id")) {
+                    let kind = attr(e, b"type").unwrap_or_else(|| "default".into());
+                    if name == b"headerReference" {
+                        s.headers.push((kind, rid));
+                    } else {
+                        s.footers.push((kind, rid));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn end(&mut self, local_name: &[u8]) {
+        if local_name == b"sectPr" {
+            if let Some(s) = self.cur.take() {
+                self.done.push(s);
+            }
+        }
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<SectionRefs> {
+        if let Some(s) = self.cur.take() {
+            self.done.push(s);
+        }
+        self.done
+    }
+}
+
+#[cfg(test)]
+fn scan_sections(xml: &str) -> Vec<SectionRefs> {
+    let mut reader = Reader::from_str(xml);
+    let mut scan = SectionScan::default();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => scan.element(&e, false),
+            Ok(Event::Empty(e)) => scan.element(&e, true),
+            Ok(Event::End(e)) => scan.end(e.local_name().as_ref()),
             Ok(Event::Eof) | Err(_) => break,
             _ => {}
         }
     }
-    if let Some(s) = cur.take() {
-        out.push(s);
-    }
-    out
+    scan.finish()
 }
 
 fn even_and_odd<R: Read + Seek>(archive: &mut ZipArchive<R>) -> bool {
@@ -109,15 +133,13 @@ fn even_and_odd<R: Read + Seek>(archive: &mut ZipArchive<R>) -> bool {
     }
 }
 
-/// `(headers, footers)` across every section, in document order.
-pub(super) fn read<R: Read + Seek>(
+/// `(headers, footers)` across every section, in document order, from the
+/// references the walker collected.
+pub(crate) fn resolve<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     main_part: &str,
+    sections: &[SectionRefs],
 ) -> (Vec<HeaderFooter>, Vec<HeaderFooter>) {
-    let Some(doc) = read_zip_entry(archive, main_part, 256 * 1024 * 1024).ok().flatten() else {
-        return (Vec::new(), Vec::new());
-    };
-    let sections = scan_sections(&doc);
     if sections.iter().all(|s| s.headers.is_empty() && s.footers.is_empty()) {
         return (Vec::new(), Vec::new());
     }

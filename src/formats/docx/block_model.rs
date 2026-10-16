@@ -25,6 +25,8 @@ pub(super) enum PageBreakSignal {
 pub(super) struct ParagraphEvent {
     pub text: String,
     pub signal: PageBreakSignal,
+    /// The source block's estimated page (`DocxBlock::page`).
+    pub page: Option<u32>,
     pub is_heading: bool,
     pub heading_level: Option<u32>,
     pub is_list: bool,
@@ -194,6 +196,15 @@ pub(super) struct DocxBlock {
     /// (`block_api::number_paragraphs`). Markdown, semantic chunks and the
     /// JSON all read it, so their numbers cannot disagree.
     pub number: Option<ListNumber>,
+    /// Estimated page of the block's first content (`rich::Pager`), when the
+    /// document has any page information. Chunk page numbers and the JSON's
+    /// `location.page` both read it.
+    pub page: Option<u32>,
+    /// Pictures placed in this block, counted as the JSON counts its `image`
+    /// blocks: a paragraph's own (one per distinct picture in it), a table's
+    /// every picture in every cell, nested tables included — a picture
+    /// repeated in two cells is two. `document_metadata.image_count` sums it.
+    pub pictures: u32,
     /// Structure for the JSON document only; the chunking modes never read it.
     /// Boxed and `None` unless requested: inline, it grew every block by ~200
     /// bytes, and every move and clone of a block paid for it.
