@@ -112,7 +112,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let (headers, footers) = super::sections::resolve(&mut archive, &main, &section_refs);
 
     Ok(Document {
-        schema: SCHEMA,
+        schema: SCHEMA.into(),
         format: "docx".into(),
         metadata,
         pagination: pager.pagination(),

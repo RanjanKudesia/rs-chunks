@@ -22,6 +22,18 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
   notes, headers, footers and properties. DOCX family; anything else is
   `ChunkError::Unsupported`. Schema: `schema/document-1.schema.json`.
 
+- **`chunk_document(json, mode, …)` / `render_markdown(json)`** — chunks and
+  markdown from a structured document (`get_json` output, edited or not), with
+  the modes and parameters of `get_chunks`. For an unedited Word document the
+  output equals `get_chunks` / `get_markdown` on the file, except three
+  documented cases (nested-table position in a cell, headings with direct list
+  numbering, chart-only list paragraphs). `Document::from_json` reads a
+  document back and refuses any other schema or an unknown block type.
+- **JSON: `drawing` blocks and `paragraph` links.** A chart, shape or SmartArt
+  with no picture behind it is a `drawing` block with its alt text (it was
+  missing). Pictures, drawings and breaks that share a paragraph with an
+  earlier block carry `paragraph: <id>`.
+
 ### Fixed
 - **Every image in a paragraph is returned.** Markdown, `section` and
   `semantic` looked only at a paragraph's first drawing, so a paragraph whose

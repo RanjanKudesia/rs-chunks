@@ -9,6 +9,8 @@ mod docx_aux;
 mod harvest;
 mod images_rels;
 mod json;
+mod lower;
+mod lower_table;
 mod para_state;
 mod rich;
 mod page_aware;
@@ -80,7 +82,20 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    // Validate before parsing, as each mode always did.
+    let needs = needs_of(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    let src = source::Source::from_bytes(bytes, needs).map_err(ChunkError::Parse)?;
+    Ok(chunk_source(src, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page))
+}
+
+/// Validate a mode and its parameters before any parsing (as each mode always
+/// did), and say which side reads it needs.
+fn needs_of(
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<source::Needs> {
     let needs = match mode {
         "default" | "structural" => source::Needs::Structural,
         "section" => source::Needs::Blocks,
@@ -100,8 +115,30 @@ pub fn chunk_from_bytes(
         "sentence" | "page_aware" | "sliding_window" => source::Needs::Blocks,
         other => return Err(ChunkError::InvalidArg(format!("Unknown DOCX mode: {other}"))),
     };
-    let src = source::Source::from_bytes(bytes, needs).map_err(ChunkError::Parse)?;
+    Ok(needs)
+}
+
+/// Chunk a structured document (`get_json`'s output, possibly edited) the
+/// way [`chunk_from_bytes`] chunks the file it came from: the same modes over
+/// the same block list, built from the document instead of the package.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    needs_of(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    let src = lower::source(doc).map_err(ChunkError::Unsupported)?;
     Ok(chunk_source(src, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page))
+}
+
+/// Markdown for a structured document, as [`to_markdown_from_bytes`] renders
+/// the file it came from.
+pub fn markdown_from_document(doc: &crate::document::Document) -> Result<String> {
+    let src = lower::source(doc).map_err(ChunkError::Unsupported)?;
+    Ok(to_markdown::markdown_from_source(&src))
 }
 
 /// Chunk a [`source::Source`] — the one dispatch whether the source was read

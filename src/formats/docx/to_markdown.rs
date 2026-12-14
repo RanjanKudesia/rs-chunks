@@ -398,7 +398,7 @@ fn blocks_to_markdown_with_images(
 // ── PyO3 entry point ──────────────────────────────────────────────────────────
 
 /// Markdown from a [`Source`] — the same function whether the source was read
-/// from the file or (`chunk_json`) built from a JSON document.
+/// from the file or (`chunk_document`) built from a JSON document.
 pub(super) fn markdown_from_source(src: &Source) -> String {
     let body = blocks_to_markdown(&src.blocks, &src.aux.footnotes, &src.aux.endnotes, &src.aux.hyperlinks);
     with_header(&src.aux.md_header, body)

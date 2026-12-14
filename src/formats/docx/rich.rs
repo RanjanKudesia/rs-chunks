@@ -197,7 +197,7 @@ impl Pager {
     /// all (then no block has a page and nothing is guessed).
     pub fn pagination(&self) -> Option<crate::document::Pagination> {
         (self.saw_rendered || self.saw_explicit).then(|| crate::document::Pagination {
-            basis: if self.saw_rendered { "layout" } else { "breaks" },
+            basis: if self.saw_rendered { "layout" } else { "breaks" }.into(),
             pages: self.pages(),
             estimated: true,
         })

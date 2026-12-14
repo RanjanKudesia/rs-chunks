@@ -207,6 +207,14 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             }
         }
         let path = path_of(&outline);
+        // Pictures and breaks after the paragraph's first block point back at
+        // it, so the paragraph can be rebuilt as the walker saw it.
+        let mut first = anchors.get(&idx).copied();
+        let mut joined = |id: usize| {
+            let p = first.filter(|&f| f != id);
+            first.get_or_insert(id);
+            p
+        };
         // A table's images already sit in their cells (table::build).
         let loose = if matches!(b.kind, DocxBlockKind::Table) && rich.is_some_and(|r| r.table.is_some()) {
             &[][..]
@@ -218,21 +226,32 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             next_id += 1;
             anchors.entry(idx).or_insert(id);
             target.push(Block::Image {
-                common: place(id, section, page, &path, ctx),
+                common: Common { paragraph: joined(id), ..place(id, section, page, &path, ctx) },
                 alt: alt.clone().or_else(|| b.image_alt.clone()).filter(|a| !a.trim().is_empty()),
                 name: ctx.image_names.get(rid).cloned(),
+            });
+        }
+        // A drawing with no picture (chart, shape): every chunk mode marks it
+        // with an image placeholder, so the document keeps it too.
+        if b.has_drawing && b.images.is_empty() && matches!(b.kind, DocxBlockKind::Paragraph) {
+            let id = next_id;
+            next_id += 1;
+            anchors.entry(idx).or_insert(id);
+            target.push(Block::Drawing {
+                common: Common { paragraph: joined(id), ..place(id, section, page, &path, ctx) },
+                alt: b.image_alt.clone().filter(|a| !a.trim().is_empty()),
             });
         }
         // Breaks sit between pages, so they carry no page of their own.
         if b.page_break {
             let id = next_id;
             next_id += 1;
-            target.push(Block::PageBreak { common: place(id, section, None, &path, ctx) });
+            target.push(Block::PageBreak { common: Common { paragraph: joined(id), ..place(id, section, None, &path, ctx) } });
         }
         if b.section_break {
             let id = next_id;
             next_id += 1;
-            target.push(Block::SectionBreak { common: place(id, section, None, &path, ctx) });
+            target.push(Block::SectionBreak { common: Common { paragraph: joined(id), ..place(id, section, None, &path, ctx) } });
             section += 1;
         }
     }

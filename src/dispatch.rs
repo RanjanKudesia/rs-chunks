@@ -832,3 +832,32 @@ pub fn get_json(file_path: &str) -> Result<String> {
     let data = std::fs::read(file_path).map_err(ChunkError::Io)?;
     get_json_from_bytes(&data, file_path)
 }
+
+/// Chunk a structured document (`get_json` output, possibly edited) with the
+/// modes and parameters of [`get_chunks`]. For an unedited document the
+/// chunks are byte-identical to `get_chunks` on the file it came from.
+/// Errors: not a `chunk-engine/document@1` document (malformed JSON, another
+/// schema, an unknown block type) -> `Parse`; a format with no chunker from
+/// JSON yet -> `Unsupported`.
+pub fn chunk_document(
+    json: &str,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    catch_parser_panics(|| {
+        let doc = crate::document::Document::from_json(json).map_err(ChunkError::Parse)?;
+        formats::docx::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+    })
+}
+
+/// Markdown for a structured document; for an unedited one, byte-identical
+/// to [`get_markdown`] on the file it came from.
+pub fn render_markdown(json: &str) -> Result<String> {
+    catch_parser_panics(|| {
+        let doc = crate::document::Document::from_json(json).map_err(ChunkError::Parse)?;
+        formats::docx::markdown_from_document(&doc)
+    })
+}

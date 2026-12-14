@@ -1,0 +1,195 @@
+//! The JSON-first contract, on every Word-family fixture:
+//!   I1  chunk_document(get_json(f), m) == get_chunks(f, m)   for all 7 modes
+//!   I2  render_markdown(get_json(f)) == get_markdown(f)
+//! Byte-identical, compared as serialised JSON. A fixture neither path can
+//! read (encrypted, malformed) must fail on both, never on one.
+
+use std::path::{Path, PathBuf};
+
+const MODES: &[&str] = &["default", "structural", "section", "semantic", "sentence", "page_aware", "sliding_window"];
+const DIRS: &[&str] = &["docx", "docm", "dotx", "dotm", "docx_synthetic"];
+
+/// Checks that differ for a reason the JSON cannot yet express, each tracked
+/// in TECH_DEBT.md. Anything not listed here fails; so does a listed check
+/// that starts passing (remove it from the list).
+const KNOWN: &[(&str, &str, &str)] = &[
+    // A table nested in a cell: the JSON keeps the cell's text and the nested
+    // table, but not where in the text the table sat.
+    ("docx/poi_drawing.docx", "*", "nested table position in a cell"),
+    // Headings carrying direct list numbering are list items to the chunkers
+    // (semantic prefixes "2."); the JSON records a numbered heading only.
+    ("docx/poi_bug65649.docx", "semantic", "heading with direct numPr"),
+    ("docx/poi_bug65649.docx", "sentence", "heading with direct numPr"),
+    ("docx/poi_bug65649.docx", "page_aware", "heading with direct numPr"),
+    ("docx/poi_bug65649.docx", "sliding_window", "heading with direct numPr"),
+    // A list paragraph holding only a chart: default/structural drop it (no
+    // text, not an image); the JSON has the chart as a drawing block.
+    ("docx/poi_chartex.docx", "default", "chart-only list paragraph"),
+    ("docx/poi_chartex.docx", "structural", "chart-only list paragraph"),
+];
+
+fn known(name: &str, check: &str) -> bool {
+    KNOWN.iter().any(|(f, c, _)| *f == name && (*c == "*" || *c == check))
+}
+
+fn fixtures() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("test_files");
+    let mut out: Vec<PathBuf> = DIRS
+        .iter()
+        .filter_map(|d| std::fs::read_dir(root.join(d)).ok())
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| ["docx", "docm", "dotx", "dotm"].contains(&e.to_str().unwrap_or(""))))
+        .collect();
+    out.sort();
+    assert!(out.len() >= 60, "Word fixtures missing: found {}", out.len());
+    out
+}
+
+/// First line where two renderings differ, for the failure message.
+fn first_diff(a: &str, b: &str) -> String {
+    let (a, b): (Vec<&str>, Vec<&str>) = (a.split("},{").collect(), b.split("},{").collect());
+    for i in 0..a.len().max(b.len()) {
+        let (x, y) = (a.get(i).copied().unwrap_or("<none>"), b.get(i).copied().unwrap_or("<none>"));
+        if x != y {
+            let cut = |s: &str| s.chars().take(300).collect::<String>();
+            return format!("#{i}\n    file: {}\n    json: {}", cut(x), cut(y));
+        }
+    }
+    String::new()
+}
+
+#[test]
+fn chunks_and_markdown_from_json_equal_the_file() {
+    let mut failures: Vec<String> = Vec::new();
+    let mut checked = 0;
+    for f in fixtures() {
+        let p = f.to_str().unwrap();
+        let name = f.strip_prefix(f.parent().unwrap().parent().unwrap()).unwrap().display().to_string();
+        let json = match chunks_rs::get_json(p) {
+            Ok(j) => j,
+            Err(e) => {
+                if chunks_rs::get_chunks(p, "default", 3, 1, 3, 15).is_ok() {
+                    failures.push(format!("{name}: get_json failed but get_chunks did not: {e}"));
+                }
+                continue;
+            }
+        };
+        let md_file = chunks_rs::get_markdown(p).map_err(|e| e.to_string());
+        let md_json = chunks_rs::render_markdown(&json).map_err(|e| e.to_string());
+        checked += 1;
+        if md_file != md_json && !known(&name, "markdown") {
+            let (a, b) = (md_file.clone().unwrap_or_default(), md_json.clone().unwrap_or_else(|e| e));
+            let at = a.lines().zip(b.lines()).position(|(x, y)| x != y).unwrap_or(a.lines().count().min(b.lines().count()));
+            failures.push(format!(
+                "{name} markdown: line {at}\n    file: {:?}\n    json: {:?}",
+                a.lines().nth(at).unwrap_or("<end>"),
+                b.lines().nth(at).unwrap_or("<end>")
+            ));
+        }
+        if md_file == md_json && known(&name, "markdown") && !KNOWN.iter().any(|(f, c, _)| *f == name && *c == "*") {
+            failures.push(format!("{name} markdown: listed as known but now equal"));
+        }
+        for m in MODES {
+            let a = chunks_rs::get_chunks(p, m, 3, 1, 3, 15).map(|c| serde_json::to_string(&c).unwrap());
+            let b = chunks_rs::chunk_document(&json, m, 3, 1, 3, 15).map(|c| serde_json::to_string(&c).unwrap());
+            let listed = KNOWN.iter().any(|(f, c, _)| *f == name && *c == *m);
+            match (a, b) {
+                (Ok(a), Ok(b)) if a == b && listed => failures.push(format!("{name} {m}: listed as known but now equal")),
+                (Ok(a), Ok(b)) if a == b => {}
+                _ if known(&name, m) => {}
+                (Ok(a), Ok(b)) => failures.push(format!("{name} {m}: {}", first_diff(&a, &b))),
+                (a, b) => failures.push(format!("{name} {m}: file {:?} / json {:?}", a.err(), b.err())),
+            }
+        }
+    }
+    assert!(checked >= 60, "only {checked} fixtures produced JSON");
+    assert!(failures.is_empty(), "{} of {} checks differ:\n{}", failures.len(), checked * 8, failures.join("\n"));
+}
+
+/// get_json -> from_json -> to_json is the identity: reading a document back
+/// loses nothing the JSON says.
+#[test]
+fn documents_read_back_byte_identical() {
+    for f in fixtures() {
+        let Ok(json) = chunks_rs::get_json(f.to_str().unwrap()) else { continue };
+        let doc = chunks_rs::Document::from_json(&json).unwrap();
+        assert_eq!(doc.to_json(), json, "{}", f.display());
+    }
+}
+
+#[test]
+fn malformed_documents_are_refused_clearly() {
+    let err = |j: &str| chunks_rs::chunk_document(j, "default", 3, 1, 3, 15).unwrap_err().to_string();
+    assert!(err("{").contains("not a chunk-engine/document@1 document"));
+    assert!(err(r#"{"schema":"chunk-engine/document@2","format":"docx","metadata":{},"blocks":[]}"#)
+        .contains("unsupported schema 'chunk-engine/document@2'"));
+    assert!(err(r#"{"schema":"chunk-engine/document@1","format":"docx","metadata":{},"blocks":[{"type":"poem","id":0}]}"#)
+        .contains("unknown variant `poem`"));
+    assert!(err(r#"{"schema":"chunk-engine/document@1","format":"docx","metadata":{},"blocks":[{"type":"paragraph","id":0}]}"#)
+        .contains("missing field `text`"));
+    assert!(err(r#"{"schema":"chunk-engine/document@1","format":"pdf","metadata":{},"blocks":[]}"#)
+        .contains("Word documents only"));
+    assert!(chunks_rs::render_markdown(r#"{"schema":"chunk-engine/document@1","format":"docx","metadata":{},"blocks":[]}"#)
+        .unwrap()
+        .is_empty());
+}
+
+fn word_fixture(name: &str) -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("test_files/docx").join(name).to_str().unwrap().to_string()
+}
+
+/// Top-level paragraphs whose text occurs once in the document's markdown.
+fn unique_paragraphs(doc: &serde_json::Value) -> Vec<usize> {
+    let md = chunks_rs::render_markdown(&doc.to_string()).unwrap();
+    let blocks = doc["blocks"].as_array().unwrap();
+    (0..blocks.len())
+        .filter(|&i| blocks[i]["type"] == "paragraph")
+        .filter(|&i| blocks[i]["text"].as_str().is_some_and(|t| t.len() > 20 && md.matches(t).count() == 1))
+        .collect()
+}
+
+#[test]
+fn dropping_a_block_removes_exactly_its_text() {
+    let json = chunks_rs::get_json(&word_fixture("tables.docx")).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let before = chunks_rs::render_markdown(&json).unwrap();
+    let i = unique_paragraphs(&doc)[1];
+    let gone = doc["blocks"][i]["text"].as_str().unwrap().to_string();
+    doc["blocks"].as_array_mut().unwrap().remove(i);
+    let after = chunks_rs::render_markdown(&doc.to_string()).unwrap();
+    let expected: Vec<&str> = before.lines().filter(|l| *l != gone).collect();
+    let expected = expected.join("\n").replace("\n\n\n", "\n\n");
+    assert_eq!(after, expected);
+    let chunks = chunks_rs::chunk_document(&doc.to_string(), "default", 3, 1, 3, 15).unwrap();
+    assert!(chunks.iter().all(|c| !c.content.contains(&gone)));
+}
+
+#[test]
+fn reordering_blocks_reorders_the_output() {
+    let json = chunks_rs::get_json(&word_fixture("tables.docx")).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let p = unique_paragraphs(&doc);
+    let (i, j) = (p[0], p[1]);
+    let (a, b) = (doc["blocks"][i]["text"].as_str().unwrap().to_string(), doc["blocks"][j]["text"].as_str().unwrap().to_string());
+    let md = chunks_rs::render_markdown(&json).unwrap();
+    assert!(md.find(&a).unwrap() < md.find(&b).unwrap());
+    doc["blocks"].as_array_mut().unwrap().swap(i, j);
+    let md = chunks_rs::render_markdown(&doc.to_string()).unwrap();
+    assert!(md.find(&b).unwrap() < md.find(&a).unwrap());
+}
+
+/// A picture whose paragraph an edit removed gets a paragraph of its own; it
+/// is not attached to whatever text now precedes it.
+#[test]
+fn a_picture_outlives_its_deleted_paragraph() {
+    let json = chunks_rs::get_json(&word_fixture("corpus_floating_image.docx")).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let blocks = doc["blocks"].as_array_mut().unwrap();
+    let pic = blocks.iter().position(|b| b["type"] == "image" && b.get("paragraph").is_some()).unwrap();
+    let owner = blocks[pic]["paragraph"].as_u64().unwrap();
+    blocks.retain(|b| b["id"].as_u64() != Some(owner));
+    let chunks = chunks_rs::chunk_document(&doc.to_string(), "default", 3, 1, 3, 15).unwrap();
+    assert!(chunks.iter().any(|c| c.content.starts_with("[Image")), "{chunks:?}");
+}

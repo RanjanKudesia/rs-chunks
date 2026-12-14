@@ -2,7 +2,7 @@
 //! the package facts that live outside the body. Built once per call.
 //!
 //! It is the seam of the JSON-first design: today it is built from the file
-//! (the fast walker + side reads of the package); `chunk_json` builds the same
+//! (the fast walker + side reads of the package); `chunk_document` builds the same
 //! `Source` from a JSON document. The modes never know which.
 
 use std::collections::HashMap;

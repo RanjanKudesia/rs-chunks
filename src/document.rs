@@ -11,10 +11,30 @@
 //! consumer written against one format reads another without special cases,
 //! and nothing is ever invented to make two formats look alike.
 
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Bumped on any breaking change, so stored JSON can be read back safely.
 pub const SCHEMA: &str = "chunk-engine/document@1";
+
+/// Reading a document back accepts only this schema: a document written to a
+/// different contract is refused, never half-read.
+fn schema_of<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    if s == SCHEMA {
+        Ok(s)
+    } else {
+        Err(serde::de::Error::custom(format!("unsupported schema '{s}' (expected '{SCHEMA}')")))
+    }
+}
+
+fn basis_of<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let s = String::deserialize(d)?;
+    if ["layout", "breaks", "physical"].contains(&s.as_str()) {
+        Ok(s)
+    } else {
+        Err(serde::de::Error::custom(format!("unknown pagination basis '{s}'")))
+    }
+}
 
 fn is_false(b: &bool) -> bool {
     !*b
@@ -22,10 +42,14 @@ fn is_false(b: &bool) -> bool {
 fn is_one(n: &u32) -> bool {
     *n == 1
 }
+fn one() -> u32 {
+    1
+}
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Document {
-    pub schema: &'static str,
+    #[serde(deserialize_with = "schema_of")]
+    pub schema: String,
     pub format: String,
     pub metadata: Metadata,
     /// How `location.page` was obtained. Absent when the format has no page
@@ -33,13 +57,14 @@ pub struct Document {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pagination: Option<Pagination>,
     pub blocks: Vec<Block>,
-    #[serde(skip_serializing_if = "Annotations::is_empty")]
+    #[serde(default, skip_serializing_if = "Annotations::is_empty")]
     pub annotations: Annotations,
 }
 
 /// Well-known properties are typed so they mean the same thing in every
 /// format. Anything a format carries beyond these goes in `custom`.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Metadata {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
@@ -47,7 +72,7 @@ pub struct Metadata {
     pub subject: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -79,12 +104,13 @@ pub struct Metadata {
 }
 
 /// Where the page numbers come from, and whether they can be trusted as-is.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Pagination {
     /// `layout`: the producing application's saved layout (Word's
     /// `lastRenderedPageBreak`). `breaks`: only page breaks the author forced.
     /// `physical`: the format has real pages (PDF).
-    pub basis: &'static str,
+    #[serde(deserialize_with = "basis_of")]
+    pub basis: String,
     /// Page count under that basis.
     pub pages: u32,
     /// True when pages are inferred rather than read (a word-processing file
@@ -94,7 +120,8 @@ pub struct Pagination {
 
 /// Where a block sits in formats with a physical or logical container.
 /// Absent entirely when a format has no such structure — never guessed.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Location {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<u32>,
@@ -116,22 +143,23 @@ impl Location {
 
 /// A run of text with uniform formatting. `text` on the owning block is the
 /// plain concatenation; spans are present only when formatting or links exist.
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct Span {
     pub text: String,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub bold: bool,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub italic: bool,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub underline: bool,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub strike: bool,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub superscript: bool,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub subscript: bool,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub code: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
@@ -148,7 +176,8 @@ impl Span {
 }
 
 /// A form field / content control wrapping a block.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Control {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
@@ -157,70 +186,78 @@ pub struct Control {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// The control still shows its placeholder: the text is a prompt, not data.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub placeholder: bool,
 }
 
 /// Fields shared by every block kind.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Common {
     pub id: usize,
     /// Ids of the headings this block sits under, outermost first — its
     /// section in the document outline. Empty before the first heading. A
     /// heading's path holds its ancestors, not itself.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heading_path: Vec<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
     #[serde(skip_serializing_if = "Location::is_empty")]
     pub location: Location,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bookmarks: Vec<String>,
     /// Ids of `annotations.footnotes` / `endnotes` / `comments` anchored here.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footnotes: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub endnotes: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub control: Option<Control>,
+    /// Id of an earlier block from the SAME source paragraph: a picture or a
+    /// break that sits in a paragraph with text (or with another picture)
+    /// rather than in a paragraph of its own. Absent on a paragraph's first
+    /// block. Word only; it is what lets the document be chunked exactly as
+    /// the file is (`chunk_document`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paragraph: Option<usize>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cell {
     pub text: String,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<Span>,
-    #[serde(skip_serializing_if = "is_one")]
+    #[serde(default = "one", skip_serializing_if = "is_one")]
     pub colspan: u32,
-    #[serde(skip_serializing_if = "is_one")]
+    #[serde(default = "one", skip_serializing_if = "is_one")]
     pub rowspan: u32,
     /// Blocks nested inside the cell (tables within tables), in order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<Block>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Row {
     pub cells: Vec<Cell>,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub header: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListItem {
     pub level: u32,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marker: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<Span>,
     #[serde(flatten)]
     pub common: Common,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Block {
     Heading {
@@ -228,7 +265,7 @@ pub enum Block {
         common: Common,
         level: u32,
         text: String,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         spans: Vec<Span>,
         #[serde(skip_serializing_if = "Option::is_none")]
         numbering: Option<String>,
@@ -237,7 +274,7 @@ pub enum Block {
         #[serde(flatten)]
         common: Common,
         text: String,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
         spans: Vec<Span>,
     },
     List {
@@ -258,6 +295,14 @@ pub enum Block {
         alt: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+    },
+    /// A drawing with no picture behind it — a chart, a shape, SmartArt —
+    /// with its author-given description.
+    Drawing {
+        #[serde(flatten)]
+        common: Common,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        alt: Option<String>,
     },
     Code {
         #[serde(flatten)]
@@ -282,7 +327,7 @@ pub enum Block {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Note {
     pub id: String,
     pub text: String,
@@ -291,7 +336,8 @@ pub struct Note {
     pub block: Option<usize>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Comment {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -302,17 +348,17 @@ pub struct Comment {
     pub date: Option<String>,
     pub text: String,
     /// Blocks the comment's range covers, in document order.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<usize>,
     /// Id of the comment this replies to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub resolved: bool,
 }
 
 /// A running header or footer. `kind` is `default`, `first` or `even`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeaderFooter {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -322,21 +368,22 @@ pub struct HeaderFooter {
     /// displayed — e.g. an `even` header in a document that never enables
     /// odd/even pages. Reported rather than dropped (the text is real), but
     /// flagged so it is not mistaken for something a reader sees.
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub unused: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Annotations {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footnotes: Vec<Note>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub endnotes: Vec<Note>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<Comment>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<HeaderFooter>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footers: Vec<HeaderFooter>,
 }
 
@@ -351,6 +398,12 @@ impl Annotations {
 }
 
 impl Document {
+    /// Read a document back from its JSON. Fails on anything that is not a
+    /// `chunk-engine/document@1` document, and on an unknown block type.
+    pub fn from_json(json: &str) -> Result<Document, String> {
+        serde_json::from_str(json).map_err(|e| format!("not a {SCHEMA} document: {e}"))
+    }
+
     /// Compact JSON. Field order is fixed by these structs, so the output is
     /// byte-identical for the same input on every platform and binding.
     pub fn to_json(&self) -> String {
