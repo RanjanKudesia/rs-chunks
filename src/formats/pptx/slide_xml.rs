@@ -1,8 +1,7 @@
 //! The slide XML parser and whole-deck slide reading.
 
-use super::archive::{find_notes_for_slide, parse_notes_xml, read_zip_entry, PptxArchive};
 use super::slide_model::SlideContent;
-use super::slide_walk::Item;
+use super::slide_walk::{Item, Walked};
 
 // ── Slide content for the chunk modes ──────────────────────────────────────────
 
@@ -11,21 +10,24 @@ use super::slide_walk::Item;
 /// one body paragraph (the first title shape's into the title); a table's rows
 /// as `cell | cell` lines, a row that is blank once joined dropped.
 pub fn parse_slide_xml(xml_bytes: &[u8]) -> Result<SlideContent, String> {
-    let w = super::slide_walk::walk(xml_bytes)?;
+    Ok(content_of(&super::slide_walk::walk(xml_bytes)?))
+}
+
+pub(super) fn content_of(w: &Walked) -> SlideContent {
     let mut slide = SlideContent {
         has_table: w.has_table,
-        diagram_rids: w.diagram_rids,
-        chart_rids: w.chart_rids,
+        diagram_rids: w.diagram_rids.clone(),
+        chart_rids: w.chart_rids.clone(),
         ..SlideContent::default()
     };
-    for item in w.items {
+    for item in &w.items {
         match item {
             Item::Shape { is_title, paras } => {
                 let combined = paras.iter().map(|p| p.plain()).collect::<Vec<_>>().join("\n").trim().to_string();
                 if combined.is_empty() {
                     continue;
                 }
-                if is_title && slide.title.is_none() {
+                if *is_title && slide.title.is_none() {
                     slide.title = Some(combined);
                 } else {
                     slide.body_paragraphs.push(combined);
@@ -48,51 +50,7 @@ pub fn parse_slide_xml(xml_bytes: &[u8]) -> Result<SlideContent, String> {
             Item::Picture { .. } | Item::Background { .. } => {}
         }
     }
-    Ok(slide)
-}
-
-/// Read and parse all slides from the archive. Returns (slide_number, SlideContent) pairs
-/// in sorted order; does not filter out empty slides — callers decide what to skip.
-pub fn read_all_slides(
-    archive: &mut PptxArchive,
-    slide_names: &[(usize, String)],
-) -> Result<Vec<(usize, SlideContent)>, String> {
-    let mut slides = Vec::with_capacity(slide_names.len());
-    for (slide_num, name) in slide_names {
-        let xml_bytes = read_zip_entry(archive, name)?;
-        let mut slide = parse_slide_xml(&xml_bytes)?;
-        // SmartArt keeps its text in a sibling part, so pull it in and append it
-        // to the body — otherwise every diagram label is silently dropped.
-        // Best-effort: a broken diagram must not fail the slide.
-        for part in super::diagram::resolve_diagram_parts(archive, name, &slide.diagram_rids) {
-            if let Ok(bytes) = read_zip_entry(archive, &part) {
-                slide
-                    .body_paragraphs
-                    .extend(super::diagram::parse_diagram_xml(&bytes));
-            }
-        }
-        // Charts, same shape. The rows are pushed as body paragraphs so every
-        // chunking mode picks them up through `all_text()`.
-        for part in super::chart::resolve_chart_parts(archive, name, &slide.chart_rids) {
-            if let Ok(bytes) = read_zip_entry(archive, &part) {
-                let rows = super::chart::parse_chart_xml(&bytes);
-                if !rows.is_empty() {
-                    slide.body_paragraphs.push("Chart".to_string());
-                    for row in rows {
-                        slide.body_paragraphs.push(row.join(" | "));
-                    }
-                }
-            }
-        }
-        // Load speaker notes via the slide's .rels file (best-effort; ignore failures).
-        if let Some(notes_path) = find_notes_for_slide(archive, name) {
-            if let Ok(notes_bytes) = read_zip_entry(archive, &notes_path) {
-                slide.notes_text = parse_notes_xml(&notes_bytes);
-            }
-        }
-        slides.push((*slide_num, slide));
-    }
-    Ok(slides)
+    slide
 }
 
 #[cfg(test)]

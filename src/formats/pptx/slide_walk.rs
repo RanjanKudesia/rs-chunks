@@ -432,7 +432,7 @@ mod tests {
     /// Markdown merges adjacent runs with the same emphasis before marking.
     #[test]
     fn emphasis_wraps_merged_runs() {
-        let md = super::super::md_slide_parse::parse_slide_for_markdown(SLIDE, &HashMap::new()).unwrap();
+        let md = super::super::md_slide_parse::markdown_of(&super::walk(SLIDE).unwrap(), &HashMap::new());
         let texts: Vec<&str> = md.blocks.iter().map(|b| b.text.as_str()).collect();
         assert_eq!(texts, ["**Ki-Yung** Ahn, Barry", "line one line two"]);
     }

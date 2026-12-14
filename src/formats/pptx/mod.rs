@@ -18,6 +18,7 @@ mod sentence;
 mod slide_images;
 mod slide_model;
 mod slide_walk;
+mod source;
 mod slide_xml;
 mod sliding_window;
 mod structural;

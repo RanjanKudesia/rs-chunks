@@ -1,10 +1,4 @@
-//! Block model and small text/diagram/chart helpers for PPTX markdown.
-
-use std::io::Cursor;
-
-use zip::ZipArchive;
-
-use super::common::read_zip_entry;
+//! The block model for PPTX markdown.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum BlockKind {
@@ -90,48 +84,6 @@ pub(super) struct SlideMarkdownContent {
     pub title: Option<String>,
     pub blocks: Vec<SlideBlock>,
     pub notes: Option<String>,
-    /// `r:dm` ids of SmartArt diagrams; their text lives in `ppt/diagrams/`.
-    pub diagram_rids: Vec<String>,
-    /// `r:id` ids of charts; their data lives in `ppt/charts/`.
-    pub chart_rids: Vec<String>,
-}
-
-/// Append a slide's SmartArt text as paragraph blocks. Shared by both markdown
-/// entry points so `get_markdown` and `get_markdown_with_images` agree.
-pub(super) fn append_diagram_blocks(
-    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
-    slide_name: &str,
-    slide: &mut SlideMarkdownContent,
-) {
-    let parts = super::diagram::resolve_diagram_parts(archive, slide_name, &slide.diagram_rids);
-    for part in parts {
-        if let Ok(bytes) = read_zip_entry(archive, &part) {
-            for text in super::diagram::parse_diagram_xml(&bytes) {
-                slide.blocks.push(SlideBlock::paragraph(text));
-            }
-        }
-    }
-}
-
-/// Append a slide's chart data as a real markdown table. The block renderer
-/// already knows how to draw one, so a chart costs no new rendering code.
-pub(super) fn append_chart_blocks(
-    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
-    slide_name: &str,
-    slide: &mut SlideMarkdownContent,
-) {
-    let parts = super::chart::resolve_chart_parts(archive, slide_name, &slide.chart_rids);
-    for part in parts {
-        if let Ok(bytes) = read_zip_entry(archive, &part) {
-            let rows = super::chart::parse_chart_xml(&bytes);
-            if !rows.is_empty() {
-                slide
-                    .blocks
-                    .push(SlideBlock::paragraph("Chart".to_string()));
-                slide.blocks.push(SlideBlock::table(rows, true));
-            }
-        }
-    }
 }
 
 /// Squash any run of whitespace (including the newlines `&#xA;` decodes to)

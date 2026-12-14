@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::common::{
-    collect_slide_names, open_pptx, read_all_slides, split_sentences, ChunkRecordInput, ContentType,
+    split_sentences, ChunkRecordInput, ContentType,
 };
 
 pub fn build_sentence_chunks(
@@ -11,18 +11,17 @@ pub fn build_sentence_chunks(
     if sentences_per_chunk == 0 {
         return Err("sentences_per_chunk must be > 0".to_string());
     }
-    let mut archive = open_pptx(bytes)?;
-    let slide_names = collect_slide_names(&archive);
-    if slide_names.is_empty() {
+    let src = super::source::Source::from_bytes(bytes, super::source::Needs::Chunks)?;
+    if src.slides.is_empty() {
         return Err("No slides found".to_string());
     }
-    let total_slides = slide_names.len();
+    let total_slides = src.slides.len();
 
     // Collect all sentences with their source slide number.
     // Title and body are split separately so a title ending with ':' cannot
     // fuse with the first body bullet.
     let mut all_sentences: Vec<(String, usize)> = Vec::new();
-    for (slide_num, slide) in read_all_slides(&mut archive, &slide_names)? {
+    for (slide_num, slide) in src.slide_contents() {
         // Treat the slide title as one standalone sentence unit.
         if let Some(ref title) = slide.title {
             let t = title.trim().to_string();

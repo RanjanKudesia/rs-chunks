@@ -1,21 +1,19 @@
 use super::common::{
-    classify_chunk, collect_slide_names, open_pptx, pptx_metadata, read_all_slides,
-    split_large_text, ChunkRecordInput, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
+    classify_chunk, pptx_metadata, split_large_text, ChunkRecordInput, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
 };
 
 // ── Core build function ───────────────────────────────────────────────────────
 
 pub fn build_structural_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    let mut archive = open_pptx(bytes)?;
-    let slide_names = collect_slide_names(&archive);
-    if slide_names.is_empty() {
+    let src = super::source::Source::from_bytes(bytes, super::source::Needs::Chunks)?;
+    if src.slides.is_empty() {
         return Err("No slides found in PPTX archive".to_string());
     }
-    let total_slides = slide_names.len();
+    let total_slides = src.slides.len();
 
     // (content, slide_num, slide_title)
     let mut raw: Vec<(String, usize, Option<String>)> = Vec::new();
-    for (slide_num, slide) in read_all_slides(&mut archive, &slide_names)? {
+    for (slide_num, slide) in src.slide_contents() {
         let full_text = slide.all_text();
         if full_text.is_empty() {
             continue;

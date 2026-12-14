@@ -9,8 +9,6 @@ use quick_xml::Reader as XmlReader;
 use zip::ZipArchive;
 
 use super::common::read_zip_entry;
-use super::md_blocks::BlockKind;
-use super::md_slide_parse::parse_slide_for_markdown;
 
 /// Extract the presentation title from docProps/core.xml (Dublin Core metadata).
 pub(super) fn extract_presentation_title(
@@ -164,48 +162,4 @@ pub(super) fn resolve_relative_path(base_dir: &str, relative: &str) -> String {
         }
     }
     parts.join("/")
-}
-
-pub(super) fn extract_notes_text(
-    archive: &mut ZipArchive<Cursor<Vec<u8>>>,
-    slide_name: &str,
-) -> Option<String> {
-    // 1. Find notes slide path from <slide_name>.rels
-    let last_slash = slide_name.rfind('/')?;
-    let dir = &slide_name[..last_slash];
-    let file = &slide_name[last_slash + 1..];
-    let rels_path = format!("{}/_rels/{}.rels", dir, file);
-
-    let rels_bytes = read_zip_entry(archive, &rels_path).ok()?;
-    let content = std::str::from_utf8(&rels_bytes).ok()?;
-
-    // 2. Find Target for notesSlide (not notesSlideLayout)
-    let notes_path = content
-        .split("<Relationship ")
-        .find(|chunk| chunk.contains("notesSlide") && !chunk.contains("notesSlideLayout"))
-        .and_then(|chunk| {
-            let start = chunk.find("Target=\"")? + 8;
-            let rest = &chunk[start..];
-            let end = rest.find('"')?;
-            let target = crate::entities::decode_attr_value(&rest.as_bytes()[..end]);
-            Some(resolve_relative_path(dir, &target))
-        })?;
-
-    // 3. Parse notes XML: collect body text (not title which is an image placeholder)
-    let notes_buf = read_zip_entry(archive, &notes_path).ok()?;
-    let notes_slide = parse_slide_for_markdown(&notes_buf, &HashMap::new()).ok()?;
-    let text: String = notes_slide
-        .blocks
-        .iter()
-        .filter(|b| matches!(b.kind, BlockKind::Paragraph | BlockKind::ListItem))
-        .map(|b| b.text.as_str())
-        .filter(|t| !t.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
-    }
 }

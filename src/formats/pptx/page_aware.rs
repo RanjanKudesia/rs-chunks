@@ -4,7 +4,7 @@
 use serde_json::json;
 
 use super::common::{
-    collect_slide_names, open_pptx, read_all_slides, ChunkRecordInput, ContentType,
+    ChunkRecordInput, ContentType,
 };
 
 pub fn build_page_aware_chunks(
@@ -14,15 +14,14 @@ pub fn build_page_aware_chunks(
     if slides_per_chunk == 0 {
         return Err("slides_per_chunk must be > 0".to_string());
     }
-    let mut archive = open_pptx(bytes)?;
-    let slide_names = collect_slide_names(&archive);
-    if slide_names.is_empty() {
+    let src = super::source::Source::from_bytes(bytes, super::source::Needs::Chunks)?;
+    if src.slides.is_empty() {
         return Err("No slides found".to_string());
     }
-    let total_slides = slide_names.len();
+    let total_slides = src.slides.len();
 
     let mut units: Vec<(usize, String, Option<String>)> = Vec::new();
-    for (slide_num, slide) in read_all_slides(&mut archive, &slide_names)? {
+    for (slide_num, slide) in src.slide_contents() {
         let text = slide.all_text();
         if text.is_empty() {
             continue;

@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use super::md_blocks::{SlideBlock, SlideMarkdownContent};
-use super::slide_walk::{walk, Item, Para};
+use super::slide_walk::{Item, Para, Walked};
 
 /// A paragraph's markdown. Adjacent runs with the same emphasis and link are
 /// merged, then each group's non-whitespace core is wrapped in its emphasis
@@ -43,17 +43,9 @@ fn md_text(p: &Para, rels: &HashMap<String, String>) -> String {
     plain(&out)
 }
 
-pub(super) fn parse_slide_for_markdown(
-    xml_bytes: &[u8],
-    rels: &HashMap<String, String>,
-) -> Result<SlideMarkdownContent, String> {
-    let w = walk(xml_bytes)?;
-    let mut slide = SlideMarkdownContent {
-        diagram_rids: w.diagram_rids,
-        chart_rids: w.chart_rids,
-        ..SlideMarkdownContent::default()
-    };
-    for item in w.items {
+pub(super) fn markdown_of(w: &Walked, rels: &HashMap<String, String>) -> SlideMarkdownContent {
+    let mut slide = SlideMarkdownContent::default();
+    for item in w.items.iter().cloned() {
         match item {
             Item::Shape { is_title, paras } => {
                 let blocks: Vec<SlideBlock> = paras
@@ -87,11 +79,12 @@ pub(super) fn parse_slide_for_markdown(
             Item::Background { rid } => slide.blocks.push(SlideBlock::image(None, Some(rid))),
         }
     }
-    Ok(slide)
+    slide
 }
 
 #[cfg(test)]
 mod graphic_pointer_tests {
+    // These pin the one slide walker (`slide_walk`), which records the pointers.
     /// `<c:chart>` and `<dgm:relIds>` are almost always self-closing, but a
     /// producer may write them in start/end form — and the arms existed only
     /// under `Empty`, so such a slide lost its chart and SmartArt text through
@@ -110,8 +103,7 @@ mod graphic_pointer_tests {
   </a:graphicData></a:graphic></p:graphicFrame>
  </p:spTree></p:cSld></p:sld>"#;
 
-        let slide =
-            super::parse_slide_for_markdown(xml, &Default::default()).expect("slide must parse");
+        let slide = super::super::slide_walk::walk(xml).expect("slide must parse");
         assert_eq!(
             slide.chart_rids,
             vec!["rId9".to_string()],
@@ -132,8 +124,7 @@ mod graphic_pointer_tests {
  <p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData>
    <c:chart r:id="rId3"/>
  </a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"#;
-        let slide =
-            super::parse_slide_for_markdown(xml, &Default::default()).expect("slide must parse");
+        let slide = super::super::slide_walk::walk(xml).expect("slide must parse");
         assert_eq!(slide.chart_rids, vec!["rId3".to_string()]);
     }
 }

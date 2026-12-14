@@ -3,13 +3,10 @@
 
 use std::collections::HashMap;
 
-use super::common::{parse_presentation_sections, read_zip_entry};
-use super::md_blocks::{append_chart_blocks, append_diagram_blocks, SlideMarkdownContent};
-use super::md_rels::{
-    extract_notes_text, extract_presentation_title, parse_slide_rels, parse_slide_rels_with_images,
-};
+use super::archive::open_pptx;
+use super::md_blocks::SlideMarkdownContent;
 use super::md_render::{slide_to_markdown, slide_to_markdown_with_images};
-use super::md_slide_parse::parse_slide_for_markdown;
+use super::source::{Needs, Source};
 
 fn presentation_to_markdown(
     pres_title: Option<String>,
@@ -46,50 +43,20 @@ fn presentation_to_markdown(
 }
 
 pub(super) fn to_markdown(bytes: &[u8]) -> Result<String, String> {
-    use super::common::{collect_slide_names, open_pptx};
     let mut archive = open_pptx(bytes).map_err(|e| format!("Not a valid PPTX zip: {e}"))?;
-
-    let pres_title = extract_presentation_title(&mut archive);
-    let sections = parse_presentation_sections(&mut archive).unwrap_or_default();
-    let slide_names = collect_slide_names(&archive);
-
-    let mut slides: Vec<(usize, SlideMarkdownContent)> = Vec::new();
-    for (slide_num, slide_name) in &slide_names {
-        let xml_bytes = read_zip_entry(&mut archive, slide_name)?;
-        let slide_rels = parse_slide_rels(&mut archive, slide_name);
-        let mut slide = parse_slide_for_markdown(&xml_bytes, &slide_rels)?;
-        append_diagram_blocks(&mut archive, slide_name, &mut slide);
-        append_chart_blocks(&mut archive, slide_name, &mut slide);
-        slide.notes = extract_notes_text(&mut archive, slide_name);
-        slides.push((*slide_num, slide));
-    }
-    Ok(presentation_to_markdown(pres_title, slides, sections))
+    let src = Source::from_archive(&mut archive, Needs::Markdown)?;
+    Ok(presentation_to_markdown(src.title.clone(), src.markdown_slides(), src.sections))
 }
 
 pub(super) fn to_markdown_with_images(
     bytes: &[u8],
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
-    use super::common::{collect_slide_names, open_pptx};
     let mut archive = open_pptx(bytes).map_err(|e| format!("Not a valid PPTX zip: {e}"))?;
-    let pres_title = extract_presentation_title(&mut archive);
-    let sections = parse_presentation_sections(&mut archive).unwrap_or_default();
-    let slide_names = collect_slide_names(&archive);
-
-    let mut slides: Vec<(usize, SlideMarkdownContent)> = Vec::new();
-    let mut slide_image_rids: std::collections::HashMap<
-        usize,
-        std::collections::HashMap<String, String>,
-    > = std::collections::HashMap::new();
-    for (slide_num, slide_name) in &slide_names {
-        let xml_bytes = read_zip_entry(&mut archive, slide_name)?;
-        let (slide_rels, image_rids) = parse_slide_rels_with_images(&mut archive, slide_name);
-        let mut slide = parse_slide_for_markdown(&xml_bytes, &slide_rels)?;
-        append_diagram_blocks(&mut archive, slide_name, &mut slide);
-        append_chart_blocks(&mut archive, slide_name, &mut slide);
-        slide.notes = extract_notes_text(&mut archive, slide_name);
-        slides.push((*slide_num, slide));
-        slide_image_rids.insert(*slide_num, image_rids);
-    }
+    let src = Source::from_archive(&mut archive, Needs::MarkdownImages)?;
+    let slide_image_rids: HashMap<usize, HashMap<String, String>> =
+        src.slides.iter().map(|s| (s.number, s.images.clone())).collect();
+    let slides = src.markdown_slides();
+    let (pres_title, sections) = (src.title, src.sections);
 
     let mut parts: Vec<String> = Vec::new();
     if let Some(ref t) = pres_title {
