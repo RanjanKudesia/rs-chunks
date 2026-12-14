@@ -129,6 +129,9 @@ pub struct Location {
     pub section: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slide: Option<u32>,
+    /// The chapter (an EPUB spine document), from 1 in reading order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chapter: Option<u32>,
     /// The shape on the slide whose text frame the block came from, from 1
     /// in drawing order: blocks with the same slide and shape are one frame.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -343,6 +346,24 @@ pub enum Block {
     },
 }
 
+impl Block {
+    /// The fields every block kind carries.
+    pub fn common(&self) -> &Common {
+        match self {
+            Block::Heading { common, .. }
+            | Block::Paragraph { common, .. }
+            | Block::List { common, .. }
+            | Block::Table { common, .. }
+            | Block::Image { common, .. }
+            | Block::Drawing { common, .. }
+            | Block::Code { common, .. }
+            | Block::TextBox { common, .. }
+            | Block::PageBreak { common }
+            | Block::SectionBreak { common } => common,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Note {
     pub id: String,
@@ -408,6 +429,18 @@ pub struct NamedRange {
     pub range: String,
 }
 
+/// One content document of a book (an EPUB spine item), in reading order.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Chapter {
+    pub number: u32,
+    /// Its path inside the package.
+    pub href: String,
+    /// The book's own table of contents, not content.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub navigation: bool,
+}
+
 /// A worksheet's own facts, one per sheet of the workbook, in order.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -461,6 +494,9 @@ pub struct Annotations {
     /// One record per worksheet, in order, empty and unreadable ones included.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sheets: Vec<Sheet>,
+    /// One record per chapter, in reading order, empty ones included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chapters: Vec<Chapter>,
 }
 
 impl Annotations {
@@ -472,6 +508,7 @@ impl Annotations {
             && self.footers.is_empty()
             && self.slides.is_empty()
             && self.sheets.is_empty()
+            && self.chapters.is_empty()
     }
 }
 

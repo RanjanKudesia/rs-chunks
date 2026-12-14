@@ -787,7 +787,7 @@ mod tests {
 /// the structure this output exists to keep.
 pub const JSON_FORMATS: &[&str] = &[
     "docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "xlsx", "xls", "xlsm", "xlsb", "ods",
-    "xltx", "xltm", "csv", "tsv",
+    "xltx", "xltm", "csv", "tsv", "html", "htm", "epub",
 ];
 
 /// The structured document for a file's bytes, as compact JSON
@@ -802,6 +802,8 @@ pub fn get_json_from_bytes(data: &[u8], filename: &str) -> Result<String> {
             "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => formats::xlsx::to_document_from_bytes(data, &ext)?,
             "csv" => formats::csv::to_document_from_bytes(data, None)?,
             "tsv" => formats::csv::to_document_from_bytes(data, Some(b'\t'))?,
+            "html" | "htm" => formats::html::to_document_from_bytes(data)?,
+            "epub" => formats::epub::to_document_from_bytes(data)?,
             other => {
                 return Err(ChunkError::Unsupported(format!(
                     "get_json does not support '.{other}' yet (supported: {})",
@@ -856,6 +858,8 @@ pub fn chunk_document(
                 let (csv_mode, rows) = csv_params(mode, sentences_per_chunk, paragraphs_per_page);
                 formats::csv::chunk_document(&doc, csv_mode, rows, window_size, overlap)
             }
+            "html" | "htm" => formats::html::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "epub" => formats::epub::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
             other => Err(unsupported_document(other)),
         }
     })
@@ -872,6 +876,8 @@ pub fn render_markdown(json: &str) -> Result<String> {
             "pptx" | "potx" | "potm" | "ppsx" | "ppsm" => Ok(formats::pptx::markdown_from_document(&doc)),
             "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => formats::xlsx::markdown_from_document(&doc),
             "csv" | "tsv" => Ok(formats::csv::markdown_from_document(&doc)),
+            "html" | "htm" => Ok(formats::html::markdown_from_document(&doc)),
+            "epub" => Ok(formats::epub::markdown_from_document(&doc)),
             other => Err(unsupported_document(other)),
         }
     })

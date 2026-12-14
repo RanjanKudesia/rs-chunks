@@ -4,7 +4,7 @@ fn escape_pipe(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
-fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String {
+pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String {
     let mut parts: Vec<String> = Vec::new();
 
     for block in blocks {

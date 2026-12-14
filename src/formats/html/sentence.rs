@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::common::{
-    current_section_heading, heading_path_strings, parse_html_blocks, remove_comments,
+    current_section_heading, heading_path_strings,
     split_sentences, update_heading_stack, ChunkRecordInput, ContentType, HtmlBlockType,
 };
 
@@ -13,21 +13,12 @@ struct IndexedSentence {
 }
 
 pub fn build_sentence_chunks(
-    bytes: &[u8],
+    blocks: Vec<super::common::HtmlBlock>,
     sentences_per_chunk: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
     if sentences_per_chunk == 0 {
         return Err("sentences_per_chunk must be > 0".to_string());
     }
-    let text = super::encoding::decode_html(bytes);
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let blocks = parse_html_blocks(&remove_comments(&text));
     let total = blocks.len();
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();

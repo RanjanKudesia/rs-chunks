@@ -1,0 +1,30 @@
+//! Document blocks -> the parser's [`HtmlBlock`]s, the inverse of
+//! `json::Builder` (list items and table rows joined on `"\n"`, cells on
+//! `" | "`). Shared with EPUB, one chapter at a time.
+
+use crate::document::Block;
+
+use super::common::{HtmlBlock, HtmlBlockType};
+
+pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<HtmlBlock> {
+    let block = |block_type, content: String, heading_level: u8, is_ordered| HtmlBlock { block_type, content, heading_level, is_ordered };
+    blocks
+        .into_iter()
+        .filter_map(|b| match b {
+            Block::Heading { level, text, .. } => Some(block(HtmlBlockType::Heading, text.clone(), (*level).min(u8::MAX as u32) as u8, false)),
+            Block::Paragraph { text, .. } => Some(block(HtmlBlockType::Paragraph, text.clone(), 0, false)),
+            Block::Code { text, .. } => Some(block(HtmlBlockType::Code, text.clone(), 0, false)),
+            Block::List { ordered, items, .. } => {
+                Some(block(HtmlBlockType::List, items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>().join("\n"), 0, *ordered))
+            }
+            Block::Table { rows, .. } => Some(block(
+                HtmlBlockType::Table,
+                rows.iter().map(|r| r.cells.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" | ")).collect::<Vec<_>>().join("\n"),
+                0,
+                false,
+            )),
+            // ponytail: kinds an HTML document never holds are skipped.
+            _ => None,
+        })
+        .collect()
+}

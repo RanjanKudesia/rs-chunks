@@ -22,7 +22,7 @@ pub(super) fn source(doc: &Document) -> Source {
     let mut current = order.first().copied().unwrap_or(1);
     let mut per_slide: HashMap<usize, Vec<&Block>> = HashMap::new();
     for b in &doc.blocks {
-        if let Some(n) = common(b).location.slide {
+        if let Some(n) = b.common().location.slide {
             current = n as usize;
         }
         if !order.contains(&current) {
@@ -51,21 +51,6 @@ pub(super) fn source(doc: &Document) -> Source {
         slides.push(s);
     }
     Source { slides, sections, title: doc.metadata.title.clone() }
-}
-
-fn common(b: &Block) -> &crate::document::Common {
-    match b {
-        Block::Heading { common, .. }
-        | Block::Paragraph { common, .. }
-        | Block::List { common, .. }
-        | Block::Table { common, .. }
-        | Block::Image { common, .. }
-        | Block::Drawing { common, .. }
-        | Block::Code { common, .. }
-        | Block::TextBox { common, .. }
-        | Block::PageBreak { common }
-        | Block::SectionBreak { common } => common,
-    }
 }
 
 fn plain_para(text: &str) -> Para {
@@ -105,7 +90,7 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
     }
 
     for b in blocks {
-        let at = common(b).location.shape;
+        let at = b.common().location.shape;
         let push_para = |p: Para, shape: &mut Option<(Option<u32>, Vec<Para>)>, w: &mut Walked| {
             match shape {
                 Some((k, paras)) if at.is_some() && *k == at => paras.push(p),

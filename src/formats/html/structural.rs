@@ -1,5 +1,5 @@
 use super::common::{
-    classify_prose, html_metadata, parse_html_blocks, remove_comments, split_at_sentences,
+    classify_prose, html_metadata, split_at_sentences,
     ChunkRecordInput, ContentType, HtmlBlockType, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
 };
 
@@ -61,17 +61,7 @@ fn merge_short_prose(chunks: Vec<ChunkRecordInput>, min_chars: usize) -> Vec<Chu
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_chunks_from_html_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    let text = super::encoding::decode_html(bytes);
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let blocks = parse_html_blocks(&remove_comments(&text));
+pub fn build_chunks_from_html_bytes(blocks: Vec<super::common::HtmlBlock>) -> Result<Vec<ChunkRecordInput>, String> {
     let mut chunks = Vec::new();
     let mut current_heading: Option<String> = None;
     let mut prose_parts: Vec<String> = Vec::new();

@@ -67,6 +67,14 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
   - For an unedited file, `chunk_document` / `render_markdown` give exactly
     what `get_chunks` / `get_markdown` give, in every spreadsheet and
     delimited mode (all 148 test files, no exceptions).
+- **Structured JSON for HTML and EPUB** (`.html` `.htm` `.epub`).
+  - Headings, paragraphs, code, lists and tables, as the engine's HTML reader
+    finds them. HTML properties come from `<head>`.
+  - An EPUB's blocks carry `location.chapter`, and `annotations.chapters`
+    records each spine document's `href` and whether it is the book's
+    navigation. The package's Dublin Core metadata fills `metadata`.
+  - Chunks and markdown from the JSON equal the file's in every mode (all 68
+    test files).
 
 ### Fixed
 - **PowerPoint image chunks: alt text is decoded.** `alt_text` came through
