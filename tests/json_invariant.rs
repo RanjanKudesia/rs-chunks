@@ -242,3 +242,39 @@ fn a_pdf_edit_is_chunked_as_edited() {
     assert!(chunks.iter().any(|c| c.content.contains("The dominant sequence transduction models")));
     assert!(chunks.iter().all(|c| c.metadata.get("section_heading").and_then(|h| h.as_str()) != Some("Abstract")));
 }
+
+fn pptx_fixtures() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("test_files");
+    let mut out: Vec<PathBuf> = ["pptx", "potx", "potm", "ppsx", "ppsm"]
+        .iter()
+        .flat_map(|e| std::fs::read_dir(root.join(e)).unwrap().flatten().map(|d| d.path()).filter(move |p| p.extension().is_some_and(|x| x == *e)))
+        .collect();
+    out.sort();
+    assert_eq!(out.len(), 64, "PowerPoint fixtures missing");
+    out
+}
+
+/// PowerPoint: every deck reads back byte-identical, and the slide-level facts
+/// the JSON adds (one record per slide, hidden, sections, merged cells) are
+/// what the files say.
+#[test]
+fn pptx_documents_read_back_and_keep_slide_facts() {
+    for f in pptx_fixtures() {
+        let json = chunks_rs::get_json(f.to_str().unwrap()).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        assert_eq!(chunks_rs::Document::from_json(&json).unwrap().to_json(), json, "{}", f.display());
+    }
+    let doc = |name: &str| -> serde_json::Value {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("test_files/pptx").join(name);
+        serde_json::from_str(&chunks_rs::get_json(p.to_str().unwrap()).unwrap()).unwrap()
+    };
+    let d = doc("poi_2411-Performance_Up.pptx");
+    let hidden: Vec<u64> = d["annotations"]["slides"].as_array().unwrap().iter().filter(|s| s["hidden"] == true).map(|s| s["number"].as_u64().unwrap()).collect();
+    assert_eq!(hidden, [13, 48]);
+    let d = doc("corpus_sections.pptx");
+    let sections: Vec<&str> = d["annotations"]["slides"].as_array().unwrap().iter().map(|s| s["section"].as_str().unwrap()).collect();
+    assert_eq!(sections, ["Introduction", "Introduction", "Main Body", "Main Body"]);
+    // Three rows whose last two cells are one merged cell: one cell, colspan 2.
+    let d = doc("poi_shapes.pptx");
+    let spans = d["blocks"].as_array().unwrap().iter().filter(|b| b["type"] == "table").flat_map(|b| b["rows"].as_array().unwrap()).filter(|r| r["cells"].as_array().unwrap().iter().any(|c| c["colspan"] == 2)).count();
+    assert_eq!(spans, 3);
+}

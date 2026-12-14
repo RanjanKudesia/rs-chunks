@@ -240,6 +240,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             target.push(Block::Drawing {
                 common: Common { paragraph: joined(id), ..place(id, section, page, &path, ctx) },
                 alt: b.image_alt.clone().filter(|a| !a.trim().is_empty()),
+                blocks: Vec::new(),
             });
         }
         // Breaks sit between pages, so they carry no page of their own.

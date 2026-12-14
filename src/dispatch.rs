@@ -802,7 +802,7 @@ mod tests {
 /// each format gains a native builder; everything else is `Unsupported`
 /// rather than a JSON wrapper around its markdown, which would lose exactly
 /// the structure this output exists to keep.
-pub const JSON_FORMATS: &[&str] = &["docx", "docm", "dotx", "dotm", "pdf"];
+pub const JSON_FORMATS: &[&str] = &["docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm"];
 
 /// The structured document for a file's bytes, as compact JSON
 /// (`chunk-engine/document@1`). Byte-identical across runs and bindings.
@@ -812,6 +812,7 @@ pub fn get_json_from_bytes(data: &[u8], filename: &str) -> Result<String> {
         let mut doc = match ext.as_str() {
             "docx" | "docm" | "dotx" | "dotm" => formats::docx::to_document_from_bytes(data)?,
             "pdf" => formats::pdf::to_document_from_bytes(data)?,
+            "pptx" | "potx" | "potm" | "ppsx" | "ppsm" => formats::pptx::to_document_from_bytes(data)?,
             other => {
                 return Err(ChunkError::Unsupported(format!(
                     "get_json does not support '.{other}' yet (supported: {})",

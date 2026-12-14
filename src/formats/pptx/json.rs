@@ -1,0 +1,216 @@
+//! PPTX -> the structured document (`crate::document`).
+//!
+//! Built from the one slide walker through `Source`, the same input the chunk
+//! modes and markdown read — never from that markdown. Per slide: its title
+//! (the first title placeholder with text) as a level-1 heading, then the rest
+//! of the slide in drawing order, then its SmartArt and charts as `drawing`
+//! blocks, as both outputs append them. Slide-level facts (hidden, section,
+//! notes) are `annotations.slides`.
+//!
+//! A paragraph is a list item exactly when markdown lists it: it has a bullet,
+//! or sits outside a title and does not turn its bullet off. Spans are runs
+//! merged by (bold, italic, link) — what markdown wraps — and kept only when
+//! one carries formatting or a link.
+
+use std::collections::HashMap;
+
+use crate::document::{Block, Cell, Common, Document, ListItem, Location, Row, Slide as SlideRecord, Span, SCHEMA};
+
+use super::archive::{open_pptx, PptxArchive};
+use super::slide_walk::{Item, Para};
+use super::source::{Needs, Slide, Source};
+
+pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
+    let mut archive = open_pptx(bytes).map_err(|e| format!("Not a valid PPTX zip: {e}"))?;
+    let src = Source::from_archive(&mut archive, Needs::MarkdownImages)?;
+    let metadata = crate::formats::opc_props::read(&mut archive);
+    let mut section_of: HashMap<usize, &str> = HashMap::new();
+    for (name, numbers) in &src.sections {
+        for n in numbers {
+            section_of.entry(*n).or_insert(name.trim());
+        }
+    }
+    let contents = src.slide_contents();
+    let mut b = Builder { out: Vec::new(), next: 0 };
+    let mut slides = Vec::with_capacity(src.slides.len());
+    for (s, (_, content)) in src.slides.iter().zip(contents) {
+        b.slide(s, &mut archive);
+        slides.push(SlideRecord {
+            number: s.number as u32,
+            title: content.title,
+            hidden: s.walked.hidden,
+            section: section_of.get(&s.number).map(|n| n.to_string()),
+            notes: content.notes_text,
+        });
+    }
+    let mut doc = Document {
+        schema: SCHEMA.into(),
+        format: "pptx".into(),
+        metadata,
+        pagination: None,
+        blocks: b.out,
+        annotations: Default::default(),
+    };
+    doc.annotations.slides = slides;
+    Ok(doc)
+}
+
+struct Builder {
+    out: Vec<Block>,
+    next: usize,
+}
+
+/// Runs merged by (bold, italic, link URL), kept only when one is formatted.
+fn spans_of(p: &Para, links: &HashMap<String, String>) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::new();
+    for r in &p.runs {
+        let link = r.link_rid.as_ref().and_then(|id| links.get(id)).cloned();
+        match out.last_mut() {
+            Some(l) if (l.bold, l.italic, &l.link) == (r.bold, r.italic, &link) => l.text.push_str(&r.text),
+            _ => out.push(Span { text: r.text.clone(), bold: r.bold, italic: r.italic, link, ..Span::default() }),
+        }
+    }
+    if out.iter().all(Span::is_plain) {
+        out.clear();
+    }
+    out
+}
+
+impl Builder {
+    fn common(&mut self, slide: usize, shape: Option<u32>, path: &[usize]) -> Common {
+        let id = self.next;
+        self.next += 1;
+        Common {
+            id,
+            heading_path: path.to_vec(),
+            location: Location { slide: Some(slide as u32), shape, ..Location::default() },
+            ..Common::default()
+        }
+    }
+
+    fn slide(&mut self, s: &Slide, archive: &mut PptxArchive) {
+        let n = s.number;
+        let title_at = s.walked.items.iter().position(|it| matches!(it, Item::Shape { is_title: true, paras } if !paras.is_empty()));
+        let mut path = Vec::new();
+        if let Some(Item::Shape { paras, .. }) = title_at.map(|i| &s.walked.items[i]) {
+            let shape = s.walked.items[..=title_at.unwrap()].iter().filter(|it| matches!(it, Item::Shape { .. })).count();
+            let common = self.common(n, Some(shape as u32), &[]);
+            path.push(common.id);
+            // One heading for the title's paragraphs: one line each, and a
+            // "\n" span between their spans.
+            let text = paras.iter().map(Para::plain).collect::<Vec<_>>().join("\n");
+            let mut spans: Vec<Span> = Vec::new();
+            for (i, p) in paras.iter().enumerate() {
+                if i > 0 {
+                    spans.push(Span { text: "\n".into(), ..Span::default() });
+                }
+                let mut own = spans_of(p, &s.links);
+                if own.is_empty() {
+                    own.push(Span { text: p.runs.iter().map(|r| r.text.as_str()).collect(), ..Span::default() });
+                }
+                spans.extend(own);
+            }
+            if spans.iter().all(Span::is_plain) {
+                spans.clear();
+            }
+            self.out.push(Block::Heading { common, level: 1, text, spans, numbering: None });
+        }
+
+        let mut shape = 0u32;
+        for (i, item) in s.walked.items.iter().enumerate() {
+            match item {
+                Item::Shape { is_title, paras } => {
+                    shape += 1;
+                    if Some(i) != title_at {
+                        self.shape(n, shape, *is_title, paras, &s.links, &path);
+                    }
+                }
+                Item::Table { rows, first_row } if !rows.is_empty() => {
+                    let common = self.common(n, None, &path);
+                    let rows = rows
+                        .iter()
+                        .enumerate()
+                        .map(|(r, cells)| Row {
+                            cells: cells
+                                .iter()
+                                .filter(|c| !c.h_merge && !c.v_merge)
+                                .map(|c| Cell {
+                                    text: c.text.clone(),
+                                    spans: Vec::new(),
+                                    colspan: c.grid_span.max(1),
+                                    rowspan: c.row_span.max(1),
+                                    blocks: Vec::new(),
+                                })
+                                .collect(),
+                            header: r == 0 && *first_row,
+                        })
+                        .collect();
+                    self.out.push(Block::Table { common, rows });
+                }
+                Item::Table { .. } => {}
+                Item::Picture { alt, rid } => {
+                    let name = rid.as_deref().and_then(|r| Source::image_of(archive, s, r)).map(|(n, _)| n);
+                    let common = self.common(n, None, &path);
+                    self.out.push(Block::Image { common, alt: alt.clone(), name });
+                }
+                Item::Background { rid } => {
+                    let name = Source::image_of(archive, s, rid).map(|(n, _)| n);
+                    let common = self.common(n, None, &path);
+                    self.out.push(Block::Image { common, alt: None, name });
+                }
+            }
+        }
+
+        for paras in s.diagrams.iter().filter(|d| !d.is_empty()) {
+            let common = self.common(n, None, &path);
+            let blocks = paras
+                .iter()
+                .map(|t| Block::Paragraph { common: self.common(n, None, &path), text: t.clone(), spans: Vec::new() })
+                .collect();
+            self.out.push(Block::Drawing { common, alt: None, blocks });
+        }
+        for rows in &s.charts {
+            let common = self.common(n, None, &path);
+            let table = Block::Table {
+                common: self.common(n, None, &path),
+                rows: rows
+                    .iter()
+                    .enumerate()
+                    .map(|(r, cells)| Row {
+                        cells: cells
+                            .iter()
+                            .map(|t| Cell { text: t.clone(), spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() })
+                            .collect(),
+                        header: r == 0,
+                    })
+                    .collect(),
+            };
+            self.out.push(Block::Drawing { common, alt: None, blocks: vec![table] });
+        }
+    }
+
+    /// A shape's paragraphs: consecutive list items of one kind form a list.
+    fn shape(&mut self, n: usize, shape: u32, is_title: bool, paras: &[Para], links: &HashMap<String, String>, path: &[usize]) {
+        let mut open_list = false;
+        for p in paras {
+            let text = p.plain();
+            let spans = spans_of(p, links);
+            if !(p.has_bullet || (!is_title && !p.explicit_none)) {
+                open_list = false;
+                let common = self.common(n, Some(shape), path);
+                self.out.push(Block::Paragraph { common, text, spans });
+                continue;
+            }
+            let ordered = p.numbered;
+            if !(open_list && matches!(self.out.last(), Some(Block::List { ordered: o, .. }) if *o == ordered)) {
+                let common = self.common(n, Some(shape), path);
+                self.out.push(Block::List { common, ordered, items: Vec::new() });
+            }
+            open_list = true;
+            let common = self.common(n, Some(shape), path);
+            if let Some(Block::List { items, .. }) = self.out.last_mut() {
+                items.push(ListItem { level: p.level as u32, text, marker: None, spans, common });
+            }
+        }
+    }
+}

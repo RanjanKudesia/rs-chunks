@@ -6,6 +6,7 @@ mod chart;
 mod classify;
 pub mod common;
 mod diagram;
+mod json;
 mod md_blocks;
 mod md_rels;
 mod md_render;
@@ -15,7 +16,6 @@ mod presentation;
 mod section;
 mod semantic;
 mod sentence;
-mod slide_images;
 mod slide_model;
 mod slide_walk;
 mod source;
@@ -122,6 +122,11 @@ pub fn chunk_from_bytes(
     res.map(to_chunks).map_err(ChunkError::Parse)
 }
 
+/// The structured document for a PowerPoint file (`get_json`).
+pub fn to_document_from_bytes(bytes: &[u8]) -> Result<crate::document::Document> {
+    json::document_from_bytes(bytes).map_err(ChunkError::Parse)
+}
+
 /// No-filesystem Markdown (wasm/browser).
 pub fn to_markdown_from_bytes(bytes: &[u8]) -> Result<String> {
     to_markdown::to_markdown(bytes).map_err(ChunkError::Parse)
@@ -185,27 +190,35 @@ pub fn chunk_with_images_from_bytes(
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
     let mut archive = common::open_pptx(bytes).map_err(ChunkError::Parse)?;
-    let slide_names = common::collect_slide_names(&archive);
-    let total_slides = slide_names.len();
+    let src = source::Source::from_archive(&mut archive, source::Needs::MarkdownImages).map_err(ChunkError::Parse)?;
+    let total_slides = src.slides.len();
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
-    let image_infos =
-        common::collect_all_slide_images(&mut archive, &slide_names, total_slides, &mut image_out);
-
-    let mut chunks: Vec<Chunk> = image_infos
-        .into_iter()
-        .map(|info| {
-            Chunk::new(
-                info.hash_name.clone(),
+    let mut chunks: Vec<Chunk> = Vec::new();
+    // The walker's pictures, as markdown and the JSON see them, so every
+    // output names and describes the same images.
+    for s in &src.slides {
+        for item in &s.walked.items {
+            let (alt, rid) = match item {
+                slide_walk::Item::Picture { alt, rid: Some(rid) } => (alt.clone(), rid),
+                slide_walk::Item::Background { rid } => (None, rid),
+                _ => continue,
+            };
+            let Some((name, data)) = source::Source::image_of(&mut archive, s, rid) else { continue };
+            if !image_out.iter().any(|(n, _)| n == &name) {
+                image_out.push((name.clone(), data));
+            }
+            chunks.push(Chunk::new(
+                name.clone(),
                 "image",
                 serde_json::json!({
-                    "slide_number": info.slide_num,
-                    "image_name": info.hash_name,
-                    "alt_text": info.alt_text,
+                    "slide_number": s.number,
+                    "image_name": name,
+                    "alt_text": alt,
                     "document_metadata": { "source_type": "pptx", "total_slides": total_slides }
                 }),
-            )
-        })
-        .collect();
+            ));
+        }
+    }
     chunks.extend(chunk_from_bytes(
         bytes,
         mode,

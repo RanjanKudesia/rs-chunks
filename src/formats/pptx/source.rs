@@ -17,8 +17,8 @@ use super::slide_walk::{walk, Walked};
 pub(super) struct Slide {
     pub number: usize,
     pub walked: Walked,
-    /// SmartArt paragraphs, in diagram order.
-    pub diagrams: Vec<String>,
+    /// Each SmartArt diagram's paragraphs, in diagram order.
+    pub diagrams: Vec<Vec<String>>,
     /// Each chart's data rows (header first); charts with no rows are absent.
     pub charts: Vec<Vec<Vec<String>>>,
     /// The notes slide, walked like a slide.
@@ -68,7 +68,7 @@ impl Source {
             let mut diagrams = Vec::new();
             for part in super::diagram::resolve_diagram_parts(archive, name, &walked.diagram_rids) {
                 if let Ok(bytes) = read_zip_entry(archive, &part) {
-                    diagrams.extend(super::diagram::parse_diagram_xml(&bytes));
+                    diagrams.push(super::diagram::parse_diagram_xml(&bytes));
                 }
             }
             let mut charts = Vec::new();
@@ -98,6 +98,16 @@ impl Source {
         Ok(Source { slides, sections, title })
     }
 
+    /// A picture's image as `list_images` names it, with its bytes: `None`
+    /// when the relationship or part is missing, or the type is not one we
+    /// extract. Needs `Needs::MarkdownImages`.
+    pub fn image_of(archive: &mut PptxArchive, slide: &Slide, rid: &str) -> Option<(String, Vec<u8>)> {
+        let path = slide.images.get(rid)?;
+        let bytes = read_zip_entry(archive, path).ok()?;
+        let name = super::md_rels::image_hash_name(&bytes, path)?;
+        Some((name, bytes))
+    }
+
     /// The chunk modes' slides: plain text, SmartArt then chart rows appended
     /// to the body, notes as the body paragraphs of the notes slide.
     pub fn slide_contents(&self) -> Vec<(usize, SlideContent)> {
@@ -105,7 +115,7 @@ impl Source {
             .iter()
             .map(|s| {
                 let mut c = super::slide_xml::content_of(&s.walked);
-                c.body_paragraphs.extend(s.diagrams.iter().cloned());
+                c.body_paragraphs.extend(s.diagrams.iter().flatten().cloned());
                 for rows in &s.charts {
                     c.body_paragraphs.push("Chart".to_string());
                     c.body_paragraphs.extend(rows.iter().map(|r| r.join(" | ")));
@@ -133,7 +143,7 @@ impl Source {
             .iter()
             .map(|s| {
                 let mut m = super::md_slide_parse::markdown_of(&s.walked, &s.links);
-                m.blocks.extend(s.diagrams.iter().map(|t| SlideBlock::paragraph(t.clone())));
+                m.blocks.extend(s.diagrams.iter().flatten().map(|t| SlideBlock::paragraph(t.clone())));
                 for rows in &s.charts {
                     m.blocks.push(SlideBlock::paragraph("Chart".to_string()));
                     m.blocks.push(SlideBlock::table(rows.clone(), true));

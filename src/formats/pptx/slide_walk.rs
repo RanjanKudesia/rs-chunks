@@ -52,8 +52,6 @@ impl Para {
 }
 
 #[derive(Debug, Clone, Default)]
-// ponytail: the merge marks are read by the JSON builder (phase 6.2.5) only.
-#[allow(dead_code)]
 pub(super) struct Cell {
     /// The cell's paragraphs (each its text verbatim, collapsed and trimmed),
     /// joined by one space.
@@ -85,6 +83,8 @@ pub(super) struct Walked {
     pub has_table: bool,
     pub diagram_rids: Vec<String>,
     pub chart_rids: Vec<String>,
+    /// `<p:sld show="0">`: hidden from the slide show.
+    pub hidden: bool,
 }
 
 fn local(name: &[u8]) -> &[u8] {
@@ -104,7 +104,7 @@ fn truthy(v: &str) -> bool {
 }
 
 /// The picture's alt text: `descr`, else a `name` that is not a generic
-/// "Picture 3" / "Image 2" / "Graphic 1" / "Chart 4".
+/// "Picture 3" / "Image 2" / "Graphic 1" / "Chart 4" / "Content Placeholder 6".
 fn picture_alt(e: &BytesStart) -> Option<String> {
     let mut descr = None;
     let mut name = None;
@@ -122,7 +122,7 @@ fn picture_alt(e: &BytesStart) -> Option<String> {
     descr.or_else(|| {
         name.filter(|n| {
             let l = n.to_ascii_lowercase();
-            !["picture ", "image ", "graphic ", "chart "].iter().any(|g| l.starts_with(g))
+            !["picture ", "image ", "graphic ", "chart ", "content placeholder"].iter().any(|g| l.starts_with(g))
         })
     })
 }
@@ -162,6 +162,7 @@ impl State {
     /// attributes.
     fn attributes(&mut self, name: &[u8], e: &BytesStart, w: &mut Walked) {
         match name {
+            b"sld" => w.hidden = attr(e, b"show").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false")),
             b"chart" => w.chart_rids.extend(attr(e, b"id").filter(|v| !v.is_empty())),
             b"relIds" => w.diagram_rids.extend(attr(e, b"dm").filter(|v| !v.is_empty())),
             b"ph" if self.sp_depth > 0 && !self.sp_ph_checked => {

@@ -129,6 +129,10 @@ pub struct Location {
     pub section: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slide: Option<u32>,
+    /// The shape on the slide whose text frame the block came from, from 1
+    /// in drawing order: blocks with the same slide and shape are one frame.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shape: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sheet: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -303,6 +307,10 @@ pub enum Block {
         common: Common,
         #[serde(skip_serializing_if = "Option::is_none")]
         alt: Option<String>,
+        /// What the drawing holds as content: a chart's data table,
+        /// SmartArt's text.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        blocks: Vec<Block>,
     },
     Code {
         #[serde(flatten)]
@@ -372,6 +380,23 @@ pub struct HeaderFooter {
     pub unused: bool,
 }
 
+/// A slide's own facts: what belongs to the slide rather than to a block.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Slide {
+    pub number: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Hidden from the slide show; its content is still in `blocks`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+    /// Speaker notes, one line per paragraph.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Annotations {
@@ -385,6 +410,9 @@ pub struct Annotations {
     pub headers: Vec<HeaderFooter>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footers: Vec<HeaderFooter>,
+    /// One record per slide, in order, empty slides included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub slides: Vec<Slide>,
 }
 
 impl Annotations {
@@ -394,6 +422,7 @@ impl Annotations {
             && self.comments.is_empty()
             && self.headers.is_empty()
             && self.footers.is_empty()
+            && self.slides.is_empty()
     }
 }
 

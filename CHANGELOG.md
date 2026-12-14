@@ -41,8 +41,24 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
   ISO 32000-1 §14.3.2; `/Lang`). Chunks and markdown from a PDF
   document equal the file's in every mode except `default`, which ranks
   headings per page on the file path (23 of 48 test PDFs differ there).
+- **Structured JSON for PowerPoint** (`.pptx` `.potx` `.potm` `.ppsx`
+  `.ppsm`). Each slide's title is a level-1 heading, followed by its text
+  (paragraphs and lists, with bold / italic / link spans), tables with real
+  merged cells (`colspan` / `rowspan`), pictures by their published name,
+  and SmartArt and charts as `drawing` blocks holding their text or data
+  table. Every block carries `location.slide`, and text also carries
+  `location.shape`. `annotations.slides` holds one record per slide:
+  `number`, `title`, `hidden`, `section`, `notes`. The schema adds
+  `location.shape`, `drawing.blocks` and `annotations.slides`, all optional.
 
 ### Fixed
+- **PowerPoint image chunks: alt text is decoded.** `alt_text` came through
+  with escapes such as `&#xA;` still in it. It is now decoded, with whitespace
+  collapsed, as markdown already did (11 images, one test deck).
+- **PowerPoint: "Content Placeholder N" is not alt text.** Markdown showed
+  `[Image: Content Placeholder 6]` for a picture whose only name is
+  PowerPoint's generic one. It now shows `[Image]`, as image chunks already
+  did (3 test decks).
 - **PowerPoint: no phantom spaces inside words.** A word split across
   formatting runs (`Ki` + `-Yung`) came out with a space inside it
   (`Ki -Yung`), and repeated spaces were kept. Runs are now joined as written;

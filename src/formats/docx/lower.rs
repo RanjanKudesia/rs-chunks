@@ -245,7 +245,7 @@ impl Lower {
                 p.images.push((name.clone().unwrap_or_default(), alt.clone()));
                 p.pictures += 1;
             }
-            Block::Drawing { common, alt } => {
+            Block::Drawing { common, alt, .. } => {
                 let p = self.holder(common);
                 p.has_drawing = true;
                 if p.image_alt.is_none() {
