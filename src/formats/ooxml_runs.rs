@@ -1,8 +1,10 @@
 //! One paragraph's runs, and the ONE function that turns them into chunk text.
 //!
-//! Both producers of the chunkers' input use this: the fast walker (from the
-//! XML) and, later, `lower()` (from the JSON document's spans). Text that is
-//! rendered by the same function from the same runs cannot drift.
+//! Shared by the OOXML formats that split text into formatting runs: DOCX (as
+//! `docx::runs`) and PPTX. Within a format, both producers of the chunkers'
+//! input use it: the fast walker (from the XML) and `lower()` (from the JSON
+//! document's spans). Text rendered by the same function from the same runs
+//! cannot drift.
 //!
 //! What it replaced: each run was trimmed, emphasis-wrapped and space-joined
 //! onto the paragraph (`push_text`). A word split across formatting runs got
@@ -11,8 +13,8 @@
 //! runs with the same emphasis are merged before marking, and markers wrap
 //! only a run's non-whitespace core — `** x**` is not emphasis in CommonMark.
 
-const BOLD: u8 = 1;
-const ITALIC: u8 = 2;
+pub(super) const BOLD: u8 = 1;
+pub(super) const ITALIC: u8 = 2;
 
 /// A paragraph's text, verbatim, plus where each formatting run ends.
 /// One buffer instead of a String per run: the walker builds one of these for
@@ -85,7 +87,7 @@ fn start_of_tail(marks: &[(usize, u8)]) -> usize {
 /// Append one run fragment, wrapping its non-whitespace core in markers.
 /// A whitespace-only fragment is never wrapped (`**\t**` is literal
 /// asterisks).
-fn emit(seg: &mut String, s: &str, bits: u8) {
+pub(super) fn emit(seg: &mut String, s: &str, bits: u8) {
     let core = s.trim();
     if bits == 0 || core.is_empty() {
         seg.push_str(s);

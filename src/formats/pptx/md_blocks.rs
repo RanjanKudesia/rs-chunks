@@ -134,41 +134,6 @@ pub(super) fn append_chart_blocks(
     }
 }
 
-pub(super) fn push_text(dst: &mut String, text: &str) {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return;
-    }
-    if !dst.is_empty() {
-        dst.push(' ');
-    }
-    dst.push_str(trimmed);
-}
-
-/// Append text that came from an entity reference, with no separator.
-///
-/// A reference splits one element's text into several events: `AT&amp;T`
-/// arrives as `"AT"`, `"&"`, `"T"`. [`push_text`] space-joins successive events,
-/// which is right when each event *was* a whole element and wrong here — it
-/// produced `AT & T` in `get_markdown` while `get_chunks` (which does not use
-/// this walker) correctly produced `AT&T` (TECH_DEBT L6).
-///
-/// The text is appended verbatim: no trim, no separator. Trimming would eat the
-/// spacing of an entity like `&nbsp;`, and a separator is the bug itself.
-pub(super) fn attr_local_name(key: &[u8]) -> &[u8] {
-    key.rsplit(|b| *b == b':').next().unwrap_or(key)
-}
-
-/// Resolve XML entities in an attribute value.
-///
-/// Delegates to the shared resolver so an attribute gets the same entity table
-/// element text does — quick-xml's own `unescape_value` knows only the five
-/// predefined names, and errored (falling back to the raw, still-escaped bytes)
-/// on anything else.
-pub(super) fn decode_attr(attr: &quick_xml::events::attributes::Attribute<'_>) -> String {
-    crate::entities::decode_attr(attr)
-}
-
 /// Squash any run of whitespace (including the newlines `&#xA;` decodes to)
 /// into single spaces, so the text can be rendered on one line.
 pub(super) fn collapse_ws(s: &str) -> String {

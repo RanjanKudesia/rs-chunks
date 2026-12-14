@@ -43,6 +43,11 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
   headings per page on the file path (23 of 48 test PDFs differ there).
 
 ### Fixed
+- **PowerPoint: no phantom spaces inside words.** A word split across
+  formatting runs (`Ki` + `-Yung`) came out with a space inside it
+  (`Ki -Yung`), and repeated spaces were kept. Runs are now joined as written;
+  a line break is still one space. Markdown wraps emphasis around merged runs
+  (`**Ki-Yung**`, not `**Ki** **-Yung**`). Affects 13 of 64 test decks.
 - **Every image in a paragraph is returned.** Markdown, `section` and
   `semantic` looked only at a paragraph's first drawing, so a paragraph whose
   first picture was a `.wmf`/`.emf` returned no images at all, and later

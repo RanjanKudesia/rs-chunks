@@ -30,7 +30,7 @@ mod table_render;
 mod image_list;
 mod md_list;
 mod numbering;
-mod runs;
+use crate::formats::ooxml_runs as runs;
 mod sections;
 mod source;
 mod to_markdown;
