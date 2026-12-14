@@ -7,7 +7,25 @@
 use std::path::{Path, PathBuf};
 
 const MODES: &[&str] = &["default", "structural", "section", "semantic", "sentence", "page_aware", "sliding_window"];
-const DIRS: &[&str] = &["docx", "docm", "dotx", "dotm", "docx_synthetic", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm"];
+const DIRS: &[&str] = &[
+    "docx", "docm", "dotx", "dotm", "docx_synthetic", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "excel", "xlsb", "xlsm",
+    "xltx_xltm", "ods", "csv", "tsv",
+];
+const EXTS: &[&str] = &[
+    "docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "xlsx", "xls", "xlsm", "xlsb", "ods", "xltx",
+    "xltm", "csv", "tsv",
+];
+const SHEET_MODES: &[&str] = &["default", "row", "table", "sheet", "semantic", "page_aware", "sliding_window"];
+const DELIM_MODES: &[&str] = &["default", "row", "sliding_window", "page_aware"];
+
+/// Each family is checked in its own modes.
+fn modes_for(name: &str) -> &'static [&'static str] {
+    match name.rsplit('.').next().unwrap_or("") {
+        "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => SHEET_MODES,
+        "csv" | "tsv" => DELIM_MODES,
+        _ => MODES,
+    }
+}
 
 /// Checks that differ for a reason the JSON cannot yet express, each tracked
 /// in TECH_DEBT.md. Anything not listed here fails; so does a listed check
@@ -71,7 +89,7 @@ fn fixtures() -> Vec<PathBuf> {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| ["docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm"].contains(&e.to_str().unwrap_or(""))))
+        .filter(|p| p.extension().is_some_and(|e| EXTS.contains(&e.to_str().unwrap_or(""))))
         .collect();
     out.sort();
     assert!(out.len() >= 100, "fixtures missing: found {}", out.len());
@@ -122,14 +140,15 @@ fn chunks_and_markdown_from_json_equal_the_file() {
         if md_file == md_json && known(&name, "markdown") && !KNOWN.iter().any(|(f, c, _)| *f == name && *c == "*") {
             failures.push(format!("{name} markdown: listed as known but now equal"));
         }
-        for m in MODES {
-            let a = chunks_rs::get_chunks(p, m, 3, 1, 3, 15).map(|c| serde_json::to_string(&c).unwrap());
-            let b = chunks_rs::chunk_document(&json, m, 3, 1, 3, 15).map(|c| serde_json::to_string(&c).unwrap());
+        for m in modes_for(&name) {
+            // An error is an outcome too: both paths must fail the same way.
+            let a = chunks_rs::get_chunks(p, m, 3, 1, 3, 15).map(|c| serde_json::to_string(&c).unwrap()).map_err(|e| e.to_string());
+            let b = chunks_rs::chunk_document(&json, m, 3, 1, 3, 15).map(|c| serde_json::to_string(&c).unwrap()).map_err(|e| e.to_string());
             let listed = KNOWN.iter().any(|(f, c, _)| *f == name && *c == *m)
                 || (*m == "default" && name.strip_prefix("pdf/").is_some_and(|n| G38_PDF_DEFAULT.contains(&n)));
             match (a, b) {
-                (Ok(a), Ok(b)) if a == b && listed => failures.push(format!("{name} {m}: listed as known but now equal")),
-                (Ok(a), Ok(b)) if a == b => {}
+                (a, b) if a == b && listed => failures.push(format!("{name} {m}: listed as known but now equal")),
+                (a, b) if a == b => {}
                 _ if known(&name, m) => {}
                 (Ok(a), Ok(b)) => failures.push(format!("{name} {m}: {}", first_diff(&a, &b))),
                 (a, b) => failures.push(format!("{name} {m}: file {:?} / json {:?}", a.err(), b.err())),
@@ -161,8 +180,8 @@ fn malformed_documents_are_refused_clearly() {
         .contains("unknown variant `poem`"));
     assert!(err(r#"{"schema":"chunk-engine/document@1","format":"docx","metadata":{},"blocks":[{"type":"paragraph","id":0}]}"#)
         .contains("missing field `text`"));
-    assert!(err(r#"{"schema":"chunk-engine/document@1","format":"xlsx","metadata":{},"blocks":[]}"#)
-        .contains("chunking a 'xlsx' document is not supported yet"));
+    assert!(err(r#"{"schema":"chunk-engine/document@1","format":"xyz","metadata":{},"blocks":[]}"#)
+        .contains("chunking a 'xyz' document is not supported yet"));
     assert!(chunks_rs::render_markdown(r#"{"schema":"chunk-engine/document@1","format":"docx","metadata":{},"blocks":[]}"#)
         .unwrap()
         .is_empty());

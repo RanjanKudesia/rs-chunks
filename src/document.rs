@@ -135,6 +135,9 @@ pub struct Location {
     pub shape: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sheet: Option<String>,
+    /// The cells a spreadsheet block covers, A1-style (`"B5:K200"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<u32>,
 }
@@ -231,6 +234,11 @@ pub struct Common {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Cell {
     pub text: String,
+    /// What the cell holds when `text` does not say it: `number`, `boolean`,
+    /// `date`, `duration`, `error`, or `string` for an empty string. Absent
+    /// on a non-empty string and on an empty cell. Spreadsheets only.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<Span>,
     #[serde(default = "one", skip_serializing_if = "is_one")]
@@ -380,6 +388,43 @@ pub struct HeaderFooter {
     pub unused: bool,
 }
 
+/// A named table in a sheet (an OOXML table part).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SheetTable {
+    pub name: String,
+    /// A1-style, e.g. `"A1:D20"`.
+    pub range: String,
+    /// The column names the table declares.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
+}
+
+/// A named cell range (ODS).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NamedRange {
+    pub name: String,
+    pub range: String,
+}
+
+/// A worksheet's own facts, one per sheet of the workbook, in order.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sheet {
+    pub name: String,
+    /// Why the sheet could not be read (a chart sheet, a macro sheet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tables: Vec<SheetTable>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_ranges: Vec<NamedRange>,
+    /// A1-style ranges set as the print area.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub print_areas: Vec<String>,
+}
+
 /// A slide's own facts: what belongs to the slide rather than to a block.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -413,6 +458,9 @@ pub struct Annotations {
     /// One record per slide, in order, empty slides included.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slides: Vec<Slide>,
+    /// One record per worksheet, in order, empty and unreadable ones included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sheets: Vec<Sheet>,
 }
 
 impl Annotations {
@@ -423,6 +471,7 @@ impl Annotations {
             && self.headers.is_empty()
             && self.footers.is_empty()
             && self.slides.is_empty()
+            && self.sheets.is_empty()
     }
 }
 

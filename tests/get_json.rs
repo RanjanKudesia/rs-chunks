@@ -84,8 +84,8 @@ fn bytes_and_path_agree_and_output_is_deterministic() {
 
 #[test]
 fn unsupported_formats_say_so_instead_of_guessing() {
-    let e = chunks_rs::get_json_from_bytes(b"a,b\n1,2\n", "t.csv").unwrap_err().to_string();
-    assert!(e.contains("get_json does not support '.csv'"), "{e}");
+    let e = chunks_rs::get_json_from_bytes(b"a,b\n1,2\n", "t.xyz").unwrap_err().to_string();
+    assert!(e.contains("get_json does not support '.xyz'"), "{e}");
     assert!(chunks_rs::get_json_from_bytes(b"not a zip", "t.docx").is_err());
 }
 

@@ -995,17 +995,14 @@ pub fn stamp_skipped_sheets(chunks: &mut [XlsxChunkRecord], skipped: &[String]) 
     }
 }
 
-pub fn build_row_chunks(
-    data: &[u8],
-    ext: &str,
+pub(crate) fn build_row_chunks(
+    book: &super::book::Book,
     rows_per_chunk: usize,
     include_headers: bool,
     sheet_names: Vec<String>,
     skip_empty_rows: bool,
 ) -> Result<Vec<XlsxChunkRecord>, String> {
-    let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
-
-    let workbook_sheet_names = workbook.sheet_names().to_vec();
+    let workbook_sheet_names = book.sheet_names();
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {
@@ -1029,7 +1026,7 @@ pub fn build_row_chunks(
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match read_worksheet_range(&mut workbook, &sheet_name) {
+        let range = match book.range(&sheet_name) {
             Ok(range) => {
                 readable_sheets += 1;
                 range

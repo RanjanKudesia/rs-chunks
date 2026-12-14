@@ -71,12 +71,7 @@ fn get_chunks_from_bytes_inner(
     let ext = ext_of(filename);
     match ext.as_str() {
         "csv" | "tsv" => {
-            let csv_mode = if mode == "default" { "row" } else { mode };
-            let rows_per_chunk = if csv_mode == "page_aware" {
-                paragraphs_per_page
-            } else {
-                csv_rows_per_chunk(sentences_per_chunk)
-            };
+            let (csv_mode, rows_per_chunk) = csv_params(mode, sentences_per_chunk, paragraphs_per_page);
             let delimiter = if ext == "tsv" { Some(b'\t') } else { None };
             formats::csv::chunk_from_bytes(
                 data,
@@ -91,15 +86,7 @@ fn get_chunks_from_bytes_inner(
             )
         }
         "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => {
-            let xmode = if mode == "default" { "row" } else { mode };
-            check_spreadsheet_page_arg(xmode, paragraphs_per_page)?;
-            // Sentinel (parity with the Python default): 3 == "caller left the
-            // default", mapped to rows_per_chunk = 1. See `get_chunks`.
-            let rows_per_chunk = if sentences_per_chunk == 3 {
-                1
-            } else {
-                sentences_per_chunk
-            };
+            let (xmode, rows_per_chunk) = sheet_params(mode, sentences_per_chunk, paragraphs_per_page)?;
             formats::xlsx::chunk_from_bytes(
                 data,
                 &ext,
@@ -317,15 +304,7 @@ fn get_chunks_with_images_from_bytes_inner(
     let ext = ext_of(filename);
     match ext.as_str() {
         "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => {
-            let xmode = if mode == "default" { "row" } else { mode };
-            check_spreadsheet_page_arg(xmode, paragraphs_per_page)?;
-            // Sentinel (parity with the Python default): 3 == "caller left the
-            // default", mapped to rows_per_chunk = 1. See `get_chunks`.
-            let rows_per_chunk = if sentences_per_chunk == 3 {
-                1
-            } else {
-                sentences_per_chunk
-            };
+            let (xmode, rows_per_chunk) = sheet_params(mode, sentences_per_chunk, paragraphs_per_page)?;
             formats::xlsx::chunk_with_images_from_bytes(
                 data,
                 &ext,
@@ -491,6 +470,24 @@ fn ext_of(file_path: &str) -> String {
         .unwrap_or_default()
 }
 
+/// `get_chunks`' mode and row count for CSV/TSV: `default` is `row`;
+/// `page_aware` pages by `paragraphs_per_page`, the rest by
+/// `sentences_per_chunk`.
+fn csv_params(mode: &str, sentences_per_chunk: usize, paragraphs_per_page: usize) -> (&str, usize) {
+    let csv_mode = if mode == "default" { "row" } else { mode };
+    let rows = if csv_mode == "page_aware" { paragraphs_per_page } else { csv_rows_per_chunk(sentences_per_chunk) };
+    (csv_mode, rows)
+}
+
+/// `get_chunks`' mode and row count for spreadsheets: `default` is `row`;
+/// `sentences_per_chunk == 3` is the Python default and means one row (a
+/// deliberate 3 is unreachable — see the doc comment on `get_chunks`).
+fn sheet_params(mode: &str, sentences_per_chunk: usize, paragraphs_per_page: usize) -> Result<(&str, usize)> {
+    let xmode = if mode == "default" { "row" } else { mode };
+    check_spreadsheet_page_arg(xmode, paragraphs_per_page)?;
+    Ok((xmode, if sentences_per_chunk == 3 { 1 } else { sentences_per_chunk }))
+}
+
 fn csv_rows_per_chunk(sentences_per_chunk: usize) -> usize {
     sentences_per_chunk.max(1)
 }
@@ -562,12 +559,7 @@ fn get_chunks_inner(
     match ext.as_str() {
         // ── Delimited text ──────────────────────────────────────────────
         "csv" | "tsv" => {
-            let csv_mode = if mode == "default" { "row" } else { mode };
-            let rows_per_chunk = if csv_mode == "page_aware" {
-                paragraphs_per_page
-            } else {
-                csv_rows_per_chunk(sentences_per_chunk)
-            };
+            let (csv_mode, rows_per_chunk) = csv_params(mode, sentences_per_chunk, paragraphs_per_page);
             let delimiter = if ext == "tsv" { Some(b'\t') } else { None };
             formats::csv::chunk(
                 file_path,
@@ -583,16 +575,7 @@ fn get_chunks_inner(
         }
         // ── Spreadsheets (calamine) ─────────────────────────────────────
         "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => {
-            let xmode = if mode == "default" { "row" } else { mode };
-            check_spreadsheet_page_arg(xmode, paragraphs_per_page)?;
-            // Sentinel (parity with the Python default): 3 == "caller left the
-            // default", mapped to rows_per_chunk = 1. A deliberate 3 is
-            // unreachable here — see the doc comment on `get_chunks`.
-            let rows_per_chunk = if sentences_per_chunk == 3 {
-                1
-            } else {
-                sentences_per_chunk
-            };
+            let (xmode, rows_per_chunk) = sheet_params(mode, sentences_per_chunk, paragraphs_per_page)?;
             formats::xlsx::chunk(
                 file_path,
                 xmode,
@@ -802,7 +785,10 @@ mod tests {
 /// each format gains a native builder; everything else is `Unsupported`
 /// rather than a JSON wrapper around its markdown, which would lose exactly
 /// the structure this output exists to keep.
-pub const JSON_FORMATS: &[&str] = &["docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm"];
+pub const JSON_FORMATS: &[&str] = &[
+    "docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "xlsx", "xls", "xlsm", "xlsb", "ods",
+    "xltx", "xltm", "csv", "tsv",
+];
 
 /// The structured document for a file's bytes, as compact JSON
 /// (`chunk-engine/document@1`). Byte-identical across runs and bindings.
@@ -813,6 +799,9 @@ pub fn get_json_from_bytes(data: &[u8], filename: &str) -> Result<String> {
             "docx" | "docm" | "dotx" | "dotm" => formats::docx::to_document_from_bytes(data)?,
             "pdf" => formats::pdf::to_document_from_bytes(data)?,
             "pptx" | "potx" | "potm" | "ppsx" | "ppsm" => formats::pptx::to_document_from_bytes(data)?,
+            "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => formats::xlsx::to_document_from_bytes(data, &ext)?,
+            "csv" => formats::csv::to_document_from_bytes(data, None)?,
+            "tsv" => formats::csv::to_document_from_bytes(data, Some(b'\t'))?,
             other => {
                 return Err(ChunkError::Unsupported(format!(
                     "get_json does not support '.{other}' yet (supported: {})",
@@ -859,6 +848,14 @@ pub fn chunk_document(
             "pptx" | "potx" | "potm" | "ppsx" | "ppsm" => {
                 formats::pptx::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
             }
+            "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => {
+                let (xmode, rows) = sheet_params(mode, sentences_per_chunk, paragraphs_per_page)?;
+                formats::xlsx::chunk_document(&doc, xmode, rows, window_size, overlap)
+            }
+            "csv" | "tsv" => {
+                let (csv_mode, rows) = csv_params(mode, sentences_per_chunk, paragraphs_per_page);
+                formats::csv::chunk_document(&doc, csv_mode, rows, window_size, overlap)
+            }
             other => Err(unsupported_document(other)),
         }
     })
@@ -873,6 +870,8 @@ pub fn render_markdown(json: &str) -> Result<String> {
             "pdf" => Ok(formats::pdf::markdown_from_document(&doc)),
             "docx" | "docm" | "dotx" | "dotm" => formats::docx::markdown_from_document(&doc),
             "pptx" | "potx" | "potm" | "ppsx" | "ppsm" => Ok(formats::pptx::markdown_from_document(&doc)),
+            "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => formats::xlsx::markdown_from_document(&doc),
+            "csv" | "tsv" => Ok(formats::csv::markdown_from_document(&doc)),
             other => Err(unsupported_document(other)),
         }
     })

@@ -88,7 +88,7 @@ fn is_comment_or_empty_line(line: &str) -> bool {
     trimmed.is_empty() || trimmed.starts_with('#')
 }
 
-fn first_data_line(text: &str) -> Option<&str> {
+pub(crate) fn first_data_line(text: &str) -> Option<&str> {
     text.lines().find(|line| !is_comment_or_empty_line(line))
 }
 

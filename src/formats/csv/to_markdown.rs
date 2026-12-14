@@ -1,10 +1,8 @@
 //! CSV/TSV → Markdown pipe table (native).
 
 use super::chunker::{first_row_is_header, synthetic_headers};
-use csv::{ReaderBuilder, Trim};
 
 use super::chunker::{is_empty_row, normalize_headers};
-use super::common::detect_delimiter;
 use crate::error::{ChunkError, Result};
 
 pub fn csv_to_markdown(file_path: &str, delimiter: Option<u8>, encoding: &str) -> Result<String> {
@@ -25,51 +23,24 @@ pub fn csv_to_markdown_from_bytes(
     delimiter: Option<u8>,
     encoding: &str,
 ) -> Result<String> {
-    use super::common::{decode_to_utf8, first_data_line_of};
-    let delim_byte = match delimiter {
-        Some(b) => b,
-        None => {
-            let first_line = first_data_line_of(data, encoding).map_err(ChunkError::Parse)?;
-            match first_line {
-                Some(line) => detect_delimiter(&line),
-                None => return Ok(String::new()),
-            }
-        }
+    let table = super::table::Table::from_bytes(data, delimiter, encoding).map_err(ChunkError::Parse)?;
+    Ok(markdown_from_table(&table))
+}
+
+/// The markdown pipe table for a [`super::table::Table`].
+pub(crate) fn markdown_from_table(table: &super::table::Table) -> String {
+    if table.no_data_line {
+        return String::new();
+    }
+    let Some((header_record, rest)) = table.records.split_first() else {
+        return String::new();
     };
-
-    let text = decode_to_utf8(data, encoding).map_err(ChunkError::Parse)?;
-
-    let mut reader = ReaderBuilder::new()
-        .delimiter(delim_byte)
-        .trim(Trim::None)
-        .flexible(true)
-        .has_headers(false)
-        // No `.comment(...)`: RFC 4180 defines no comment convention, and neither
-        // does the `text/tab-separated-values` registration. `#` is ordinary
-        // TEXTDATA. Treating a leading `#` as a comment silently DELETED whole
-        // records — measured, a row `#4,legacy sku,archived` vanished with no
-        // error and no metadata trace, while the same character mid-field
-        // survived. Any file whose first column holds issue numbers, SKUs, hex
-        // colours or hashtags lost exactly those rows. A `#` preamble now
-        // arrives as data, which is the honest reading: it IS in the file.
-        .from_reader(text.as_bytes());
-
-    let mut records = reader.records();
-
-    let header_record = match records.next() {
-        Some(Ok(r)) => r,
-        Some(Err(e)) => return Err(ChunkError::Parse(format!("Failed to read CSV header: {e}"))),
-        None => return Ok(String::new()),
-    };
-
-    let mut headers: Vec<String> = header_record.iter().map(|v| v.to_string()).collect();
+    let mut headers: Vec<String> = header_record.clone();
     let mut data_rows: Vec<Vec<String>> = Vec::new();
     let mut max_width = headers.len();
 
-    for result in records {
-        let record =
-            result.map_err(|e| ChunkError::Parse(format!("Failed to read CSV row: {e}")))?;
-        let row: Vec<String> = record.iter().map(|v| v.to_string()).collect();
+    for row in rest {
+        let row = row.clone();
         if is_empty_row(&row) {
             continue;
         }
@@ -98,7 +69,7 @@ pub fn csv_to_markdown_from_bytes(
     }
 
     if max_width == 0 {
-        return Ok(String::new());
+        return String::new();
     }
 
     let escape = |s: &str| s.replace('|', "\\|");
@@ -125,5 +96,5 @@ pub fn csv_to_markdown_from_bytes(
         lines.push(cell_line);
     }
 
-    Ok(lines.join("\n"))
+    lines.join("\n")
 }

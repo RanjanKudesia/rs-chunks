@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use calamine::{Data, Reader};
+use calamine::Data;
 use serde_json::json;
 
 use super::common::{
@@ -138,8 +138,7 @@ fn join_run(rows: &[(usize, String)]) -> String {
 }
 
 pub fn build_semantic_chunks(
-    data: &[u8],
-    ext: &str,
+    book: &super::book::Book,
     rows_per_chunk: usize,
     include_headers: bool,
     sheet_names: Vec<String>,
@@ -149,9 +148,7 @@ pub fn build_semantic_chunks(
         return Err("rows_per_chunk must be > 0".to_string());
     }
 
-    let mut workbook = super::common::open_spreadsheet_from_bytes(data, ext)?;
-
-    let workbook_sheet_names = workbook.sheet_names().to_vec();
+    let workbook_sheet_names = book.sheet_names();
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {
@@ -177,7 +174,7 @@ pub fn build_semantic_chunks(
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match super::common::read_worksheet_range(&mut workbook, &sheet_name) {
+        let range = match book.range(&sheet_name) {
             Ok(range) => {
                 readable_sheets += 1;
                 range

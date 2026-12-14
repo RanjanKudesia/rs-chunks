@@ -53,6 +53,20 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
   For an unedited deck, `chunk_document` / `render_markdown` give exactly what
   `get_chunks` / `get_markdown` give on the file, in every mode (all 64 test
   decks, no exceptions).
+- **Structured JSON for spreadsheets and delimited text** (`.xlsx` `.xls`
+  `.xlsm` `.xlsb` `.ods` `.xltx` `.xltm` `.csv` `.tsv`).
+  - Each sheet is one `table` block with `location.sheet` and
+    `location.range` (`"B5:K200"`), followed by its pictures.
+  - Cells carry the text chunks show, plus a `type` (`number`, `boolean`,
+    `date`, `duration`, `error`, or `string` for an empty string) where the
+    text does not say it.
+  - `annotations.sheets` holds one record per worksheet: `name`, `error`,
+    named `tables`, ODS `named_ranges`, `print_areas`.
+  - A CSV/TSV file is one `table` of its records, with the detected
+    delimiter in `metadata.custom.delimiter`.
+  - For an unedited file, `chunk_document` / `render_markdown` give exactly
+    what `get_chunks` / `get_markdown` give, in every spreadsheet and
+    delimited mode (all 148 test files, no exceptions).
 
 ### Fixed
 - **PowerPoint image chunks: alt text is decoded.** `alt_text` came through

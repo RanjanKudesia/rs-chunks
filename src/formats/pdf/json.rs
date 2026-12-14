@@ -134,7 +134,7 @@ impl Builder {
                     .map(|r| Row {
                         cells: r
                             .into_iter()
-                            .map(|c| Cell { text: c.trim().to_string(), spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() })
+                            .map(|c| Cell { text: c.trim().to_string(), kind: None, spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() })
                             .collect(),
                         header: false,
                     })

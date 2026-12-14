@@ -47,6 +47,7 @@ pub(super) fn build(t: &RichTable, next_id: &mut usize, image_names: &HashMap<St
             }
             cells.push(Cell {
                 text: c.text.clone(),
+                kind: None,
                 spans: Vec::new(),
                 colspan: c.colspan.max(1),
                 rowspan,

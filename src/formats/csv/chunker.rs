@@ -1,35 +1,12 @@
 //! CSV/TSV row + page-aware chunk builders (pure logic, ported verbatim from the
 //! Python engine minus the PyO3 boundary).
 
-use csv::{ReaderBuilder, Trim};
 use serde_json::json;
 
 use super::common::{
-    decode_to_utf8, detect_delimiter, first_data_line_of, serialize_row_kv, serialize_row_values,
+    serialize_row_kv, serialize_row_values,
     CsvChunkRecord, CT_ROW_GROUP,
 };
-
-pub(crate) fn delimiter_byte(
-    delimiter: Option<u8>,
-    data: &[u8],
-    encoding: &str,
-) -> Result<u8, String> {
-    match delimiter {
-        Some(byte) => Ok(byte),
-        None => {
-            // No data line to sniff (empty, or comments only). Nothing to
-            // detect and nothing to chunk, so default to comma and let the
-            // empty row set produce `[]` (TECH_DEBT T6). This used to raise
-            // "CSV file is empty" — a *delimiter-detection* failure wearing an
-            // emptiness message, which is why `.csv` and `.tsv` disagreed:
-            // `.tsv` supplies `Some(b'\t')` and never reached this arm at all.
-            match first_data_line_of(data, encoding)? {
-                Some(line) => Ok(detect_delimiter(&line)),
-                None => Ok(b','),
-            }
-        }
-    }
-}
 
 pub(crate) fn normalize_headers(mut headers: Vec<String>, width: usize) -> Vec<String> {
     if headers.len() < width {
@@ -160,66 +137,19 @@ pub(crate) fn read_header_with_lookahead<R: std::io::Read>(
 /// treated as a header.
 pub(crate) type ParsedCsv = (Vec<String>, Vec<Vec<String>>, u8, bool);
 
-pub(crate) fn parse_csv_to_rows(
-    data: &[u8],
-    delimiter: Option<u8>,
-    encoding: &str,
-    skip_empty_rows: bool,
-) -> Result<ParsedCsv, String> {
-    let text = decode_to_utf8(data, encoding)?;
-
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    //
-    // This must precede delimiter detection. `.csv` passes `None` and the
-    // auto-detect raised; `.tsv` passes `Some(b'\t')` and skipped the check, so
-    // identical bytes gave an error for one extension and a chunk for the
-    // other. Guarding on the decoded text settles both, and stops a
-    // whitespace-only line being resurrected as a header row below.
-    if text.trim().is_empty() {
-        return Ok((Vec::new(), Vec::new(), delimiter.unwrap_or(b','), false));
-    }
-
-    let delimiter = delimiter_byte(delimiter, data, encoding)?;
-    let mut reader = ReaderBuilder::new()
-        .delimiter(delimiter)
-        .trim(Trim::None)
-        .flexible(true)
-        .has_headers(false)
-        // No `.comment(...)`: RFC 4180 defines no comment convention, and neither
-        // does the `text/tab-separated-values` registration. `#` is ordinary
-        // TEXTDATA. Treating a leading `#` as a comment silently DELETED whole
-        // records — measured, a row `#4,legacy sku,archived` vanished with no
-        // error and no metadata trace, while the same character mid-field
-        // survived. Any file whose first column holds issue numbers, SKUs, hex
-        // colours or hashtags lost exactly those rows. A `#` preamble now
-        // arrives as data, which is the honest reading: it IS in the file.
-        .from_reader(text.as_bytes());
-
-    let mut records = reader.records();
-    let header_record = match records.next() {
-        Some(Ok(record)) => record,
-        Some(Err(err)) => return Err(format!("Failed to read CSV header: {err}")),
-        None => return Ok((Vec::new(), Vec::new(), delimiter, false)),
+pub(crate) fn parse_csv_to_rows(table: &super::table::Table, skip_empty_rows: bool) -> ParsedCsv {
+    let delimiter = table.delimiter;
+    let Some((header_record, rest)) = table.records.split_first() else {
+        return (Vec::new(), Vec::new(), delimiter, false);
     };
-
-    let mut headers: Vec<String> = header_record
-        .iter()
-        .map(|value| value.to_string())
-        .collect();
+    let mut headers: Vec<String> = header_record.clone();
     let mut data_rows: Vec<Vec<String>> = Vec::new();
-    let mut max_width = headers.len();
 
-    for record in records {
-        let record = record.map_err(|err| format!("Failed to read CSV row: {err}"))?;
-        let row: Vec<String> = record.iter().map(|value| value.to_string()).collect();
-        if skip_empty_rows && is_empty_row(&row) {
+    for row in rest {
+        if skip_empty_rows && is_empty_row(row) {
             continue;
         }
-        max_width = max_width.max(row.len());
-        data_rows.push(row);
+        data_rows.push(row.clone());
     }
 
     // CSV cannot say whether row 1 is a header. Assuming it always is deletes
@@ -239,9 +169,7 @@ pub(crate) fn parse_csv_to_rows(
         data_rows.insert(0, std::mem::take(&mut headers));
         headers = synthetic_headers(width);
     }
-    let _ = max_width;
-
-    Ok((headers, data_rows, delimiter, has_header))
+    (headers, data_rows, delimiter, has_header)
 }
 
 fn build_content(headers: &[String], rows: &[Vec<String>], include_headers: bool) -> String {
@@ -261,20 +189,18 @@ fn delimiter_str(delimiter: u8) -> String {
     char::from(delimiter).to_string()
 }
 
-pub fn build_row_chunks(
-    data: &[u8],
+pub(crate) fn build_row_chunks(
+    table: &super::table::Table,
     rows_per_chunk: usize,
     include_headers: bool,
-    delimiter: Option<u8>,
-    encoding: &str,
     skip_empty_rows: bool,
 ) -> Result<Vec<CsvChunkRecord>, String> {
     if rows_per_chunk == 0 {
         return Err("rows_per_chunk must be greater than 0".to_string());
     }
 
-    let (headers, data_rows, delimiter, has_header) =
-        parse_csv_to_rows(data, delimiter, encoding, skip_empty_rows)?;
+    let (headers, data_rows, delimiter, has_header) = parse_csv_to_rows(table, skip_empty_rows);
+    let encoding = table.encoding.as_str();
 
     let mut chunks = Vec::new();
     let mut row_start = 1usize;
@@ -310,20 +236,11 @@ pub fn build_row_chunks(
     Ok(chunks)
 }
 
-pub fn build_page_aware_chunks(
-    data: &[u8],
+pub(crate) fn build_page_aware_chunks(
+    table: &super::table::Table,
     rows_per_page: usize,
     include_headers: bool,
-    delimiter: Option<u8>,
-    encoding: &str,
     skip_empty_rows: bool,
 ) -> Result<Vec<CsvChunkRecord>, String> {
-    build_row_chunks(
-        data,
-        rows_per_page,
-        include_headers,
-        delimiter,
-        encoding,
-        skip_empty_rows,
-    )
+    build_row_chunks(table, rows_per_page, include_headers, skip_empty_rows)
 }

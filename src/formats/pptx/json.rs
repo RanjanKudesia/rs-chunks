@@ -136,6 +136,7 @@ impl Builder {
                                 .filter(|c| !c.h_merge && !c.v_merge)
                                 .map(|c| Cell {
                                     text: c.text.clone(),
+                                    kind: None,
                                     spans: Vec::new(),
                                     colspan: c.grid_span.max(1),
                                     rowspan: c.row_span.max(1),
@@ -179,7 +180,7 @@ impl Builder {
                     .map(|(r, cells)| Row {
                         cells: cells
                             .iter()
-                            .map(|t| Cell { text: t.clone(), spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() })
+                            .map(|t| Cell { text: t.clone(), kind: None, spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() })
                             .collect(),
                         header: r == 0,
                     })

@@ -117,7 +117,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
         metadata,
         pagination: pager.pagination(),
         blocks: out,
-        annotations: Annotations { footnotes, endnotes, comments, headers, footers, slides: Vec::new() },
+        annotations: Annotations { footnotes, endnotes, comments, headers, footers, ..Annotations::default() },
     })
 }
 

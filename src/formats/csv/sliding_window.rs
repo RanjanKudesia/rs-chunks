@@ -22,13 +22,11 @@ fn delimiter_str(delimiter: u8) -> String {
     char::from(delimiter).to_string()
 }
 
-pub fn build_sliding_window_chunks(
-    data: &[u8],
+pub(crate) fn build_sliding_window_chunks(
+    table: &super::table::Table,
     window_size: usize,
     overlap: usize,
     include_headers: bool,
-    delimiter: Option<u8>,
-    encoding: &str,
     skip_empty_rows: bool,
 ) -> Result<Vec<CsvChunkRecord>, String> {
     if window_size == 0 {
@@ -38,8 +36,8 @@ pub fn build_sliding_window_chunks(
         return Err("overlap must be less than window_size".to_string());
     }
 
-    let (headers, data_rows, delimiter, has_header) =
-        parse_csv_to_rows(data, delimiter, encoding, skip_empty_rows)?;
+    let (headers, data_rows, delimiter, has_header) = parse_csv_to_rows(table, skip_empty_rows);
+    let encoding = table.encoding.as_str();
 
     let mut chunks = Vec::new();
     let mut row_start = 1usize;

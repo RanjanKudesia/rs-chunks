@@ -1,8 +1,8 @@
-use calamine::{Data, Reader};
+use calamine::Data;
 use serde_json::json;
 
 use super::common::{
-    cell_to_string, detect_header_row, get_named_table_names_for_sheet, row_is_empty_public,
+    cell_to_string, detect_header_row, row_is_empty_public,
     serialize_row_kv, serialize_row_values_public, split_content_lines, XlsxChunkRecord, CT_SHEET,
 };
 
@@ -34,8 +34,7 @@ fn build_headers(
 }
 
 pub fn build_sheet_chunks(
-    data: &[u8],
-    ext: &str,
+    book: &super::book::Book,
     include_headers: bool,
     sheet_names: Vec<String>,
     skip_empty_rows: bool,
@@ -45,9 +44,7 @@ pub fn build_sheet_chunks(
         return Err("max_chunk_chars must be > 0".to_string());
     }
 
-    let mut workbook = super::common::open_spreadsheet_from_bytes(data, ext)?;
-
-    let workbook_sheet_names = workbook.sheet_names().to_vec();
+    let workbook_sheet_names = book.sheet_names();
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {
@@ -73,7 +70,7 @@ pub fn build_sheet_chunks(
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match super::common::read_worksheet_range(&mut workbook, &sheet_name) {
+        let range = match book.range(&sheet_name) {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -127,7 +124,7 @@ pub fn build_sheet_chunks(
             }
         }
 
-        let table_names = get_named_table_names_for_sheet(data, ext, sheet_index + 1, &sheet_name)?;
+        let table_names = book.sheet(&sheet_name).table_names.clone()?;
         let split_parts = split_content_lines(data_lines, max_chunk_chars);
         let is_split = split_parts.len() > 1;
 
