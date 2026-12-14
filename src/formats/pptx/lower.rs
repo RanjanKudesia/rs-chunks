@@ -1,0 +1,211 @@
+//! A PowerPoint structured document -> the `Source` every chunk mode and the
+//! markdown renderer read: the inverse of `json.rs`, so `chunk_document` and
+//! `render_markdown` on an unedited document equal the file's output.
+//!
+//! Per slide (`annotations.slides`, then any other slide a block names):
+//! a heading becomes a title shape (one paragraph per line); paragraphs and
+//! lists with the same `location.shape` become one shape again, which is what
+//! the chunk modes join; a list item has a bullet, a paragraph refuses one, so
+//! markdown classifies each as it did; tables get their covered cells back;
+//! a `drawing` holding a table is a chart, one holding paragraphs SmartArt.
+//! Links get relationship ids of their own, resolved through `links`.
+
+use std::collections::HashMap;
+
+use crate::document::{Block, Document, Row, Span};
+
+use super::slide_walk::{Cell, Item, Para, Run, Walked};
+use super::source::{Slide, Source};
+
+pub(super) fn source(doc: &Document) -> Source {
+    let mut order: Vec<usize> = doc.annotations.slides.iter().map(|s| s.number as usize).collect();
+    let mut current = order.first().copied().unwrap_or(1);
+    let mut per_slide: HashMap<usize, Vec<&Block>> = HashMap::new();
+    for b in &doc.blocks {
+        if let Some(n) = common(b).location.slide {
+            current = n as usize;
+        }
+        if !order.contains(&current) {
+            order.push(current);
+        }
+        per_slide.entry(current).or_default().push(b);
+    }
+
+    let records: HashMap<usize, &crate::document::Slide> = doc.annotations.slides.iter().map(|s| (s.number as usize, s)).collect();
+    let mut sections: Vec<(String, Vec<usize>)> = Vec::new();
+    let mut slides = Vec::with_capacity(order.len());
+    for n in order {
+        let rec = records.get(&n);
+        if let Some(name) = rec.and_then(|r| r.section.clone()) {
+            match sections.last_mut() {
+                Some((last, nums)) if *last == name => nums.push(n),
+                _ => sections.push((name, vec![n])),
+            }
+        }
+        let mut s = slide(n, per_slide.get(&n).map(Vec::as_slice).unwrap_or_default());
+        s.walked.hidden = rec.is_some_and(|r| r.hidden);
+        s.notes = rec.and_then(|r| r.notes.as_deref()).map(|text| Walked {
+            items: vec![Item::Shape { is_title: false, paras: text.lines().filter(|l| !l.trim().is_empty()).map(|l| plain_para(l)).collect() }],
+            ..Walked::default()
+        });
+        slides.push(s);
+    }
+    Source { slides, sections, title: doc.metadata.title.clone() }
+}
+
+fn common(b: &Block) -> &crate::document::Common {
+    match b {
+        Block::Heading { common, .. }
+        | Block::Paragraph { common, .. }
+        | Block::List { common, .. }
+        | Block::Table { common, .. }
+        | Block::Image { common, .. }
+        | Block::Drawing { common, .. }
+        | Block::Code { common, .. }
+        | Block::TextBox { common, .. }
+        | Block::PageBreak { common }
+        | Block::SectionBreak { common } => common,
+    }
+}
+
+fn plain_para(text: &str) -> Para {
+    Para { runs: vec![Run { text: text.into(), ..Run::default() }], ..Para::default() }
+}
+
+/// A paragraph's runs: its spans, links given an id in `links`; else its text.
+fn runs(text: &str, spans: &[Span], links: &mut HashMap<String, String>) -> Vec<Run> {
+    if spans.is_empty() {
+        return vec![Run { text: text.into(), ..Run::default() }];
+    }
+    spans
+        .iter()
+        .map(|s| {
+            let link_rid = s.link.as_ref().map(|url| {
+                let id = format!("rId{}", links.len() + 1);
+                links.insert(id.clone(), url.clone());
+                id
+            });
+            Run { text: s.text.clone(), bold: s.bold, italic: s.italic, link_rid }
+        })
+        .collect()
+}
+
+fn slide(number: usize, blocks: &[&Block]) -> Slide {
+    let mut links = HashMap::new();
+    let mut w = Walked::default();
+    let (mut diagrams, mut charts) = (Vec::new(), Vec::new());
+    // The shape being rebuilt: (its number, its paragraphs).
+    let mut shape: Option<(Option<u32>, Vec<Para>)> = None;
+    let mut titles: Vec<Item> = Vec::new();
+
+    fn flush(shape: &mut Option<(Option<u32>, Vec<Para>)>, w: &mut Walked) {
+        if let Some((_, paras)) = shape.take() {
+            w.items.push(Item::Shape { is_title: false, paras });
+        }
+    }
+
+    for b in blocks {
+        let at = common(b).location.shape;
+        let push_para = |p: Para, shape: &mut Option<(Option<u32>, Vec<Para>)>, w: &mut Walked| {
+            match shape {
+                Some((k, paras)) if at.is_some() && *k == at => paras.push(p),
+                _ => {
+                    flush(shape, w);
+                    *shape = Some((at, vec![p]));
+                }
+            }
+        };
+        match b {
+            Block::Heading { text, spans, .. } => titles.push(Item::Shape { is_title: true, paras: title_paras(text, spans, &mut links) }),
+            Block::Paragraph { text, spans, .. } => {
+                let p = Para { runs: runs(text, spans, &mut links), explicit_none: true, ..Para::default() };
+                push_para(p, &mut shape, &mut w);
+            }
+            Block::List { ordered, items, .. } => {
+                for it in items {
+                    let p = Para {
+                        runs: runs(&it.text, &it.spans, &mut links),
+                        level: it.level.min(u8::MAX as u32) as u8,
+                        has_bullet: true,
+                        numbered: *ordered,
+                        explicit_none: false,
+                    };
+                    push_para(p, &mut shape, &mut w);
+                }
+            }
+            Block::Table { rows, .. } => {
+                flush(&mut shape, &mut w);
+                w.has_table = true;
+                w.items.push(Item::Table { rows: grid(rows), first_row: rows.first().is_some_and(|r| r.header) });
+            }
+            Block::Image { alt, name, .. } => {
+                flush(&mut shape, &mut w);
+                w.items.push(Item::Picture { alt: alt.clone(), rid: name.clone() });
+            }
+            Block::Drawing { blocks, .. } => {
+                flush(&mut shape, &mut w);
+                for inner in blocks {
+                    if let Block::Table { rows, .. } = inner {
+                        charts.push(rows.iter().map(|r| r.cells.iter().map(|c| c.text.clone()).collect()).collect());
+                    }
+                }
+                let texts: Vec<String> = blocks.iter().filter_map(|b| match b {
+                    Block::Paragraph { text, .. } => Some(text.clone()),
+                    _ => None,
+                }).collect();
+                if !texts.is_empty() {
+                    diagrams.push(texts);
+                }
+            }
+            // ponytail: kinds a PowerPoint document never holds are skipped.
+            _ => {}
+        }
+    }
+    flush(&mut shape, &mut w);
+    titles.append(&mut w.items);
+    w.items = titles;
+    Slide { number, walked: w, diagrams, charts, notes: None, links, images: HashMap::new() }
+}
+
+/// A heading's lines, each a paragraph; its spans split at the "\n" spans the
+/// builder put between them.
+fn title_paras(text: &str, spans: &[Span], links: &mut HashMap<String, String>) -> Vec<Para> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let groups: Vec<&[Span]> = spans.split(|s| s.text == "\n" && s.is_plain()).collect();
+    if spans.is_empty() || groups.len() != lines.len() {
+        return lines.into_iter().map(plain_para).collect();
+    }
+    groups.into_iter().map(|g| Para { runs: runs("", g, links), ..Para::default() }).collect()
+}
+
+/// The table grid back: each anchor's `colspan - 1` cells to its right and
+/// `rowspan - 1` cells below are covered (`hMerge` / `vMerge`) and empty.
+fn grid(rows: &[Row]) -> Vec<Vec<Cell>> {
+    let covered = |h: bool| Cell { h_merge: h, v_merge: !h, grid_span: 1, row_span: 1, ..Cell::default() };
+    let mut below: Vec<u32> = Vec::new();
+    rows.iter()
+        .map(|row| {
+            let mut out = Vec::new();
+            let mut cells = row.cells.iter();
+            let mut col = 0;
+            loop {
+                if below.get(col).is_some_and(|&n| n > 0) {
+                    below[col] -= 1;
+                    out.push(covered(false));
+                    col += 1;
+                    continue;
+                }
+                let Some(c) = cells.next() else { break };
+                let span = c.colspan.max(1) as usize;
+                if below.len() < col + span {
+                    below.resize(col + span, 0);
+                }
+                out.push(Cell { text: c.text.clone(), grid_span: c.colspan.max(1), row_span: c.rowspan.max(1), ..Cell::default() });
+                out.extend((1..span).map(|_| covered(true)));
+                below[col..col + span].fill(c.rowspan.max(1) - 1);
+                col += span;
+            }
+            out
+        })
+        .collect()
+}

@@ -1,4 +1,4 @@
-//! The JSON-first contract, on every Word-family and PDF fixture:
+//! The JSON-first contract, on every Word-family, PDF and PowerPoint fixture:
 //!   I1  chunk_document(get_json(f), m) == get_chunks(f, m)   for all 7 modes
 //!   I2  render_markdown(get_json(f)) == get_markdown(f)
 //! Byte-identical, compared as serialised JSON. A fixture neither path can
@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 const MODES: &[&str] = &["default", "structural", "section", "semantic", "sentence", "page_aware", "sliding_window"];
-const DIRS: &[&str] = &["docx", "docm", "dotx", "dotm", "docx_synthetic", "pdf"];
+const DIRS: &[&str] = &["docx", "docm", "dotx", "dotm", "docx_synthetic", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm"];
 
 /// Checks that differ for a reason the JSON cannot yet express, each tracked
 /// in TECH_DEBT.md. Anything not listed here fails; so does a listed check
@@ -71,7 +71,7 @@ fn fixtures() -> Vec<PathBuf> {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| ["docx", "docm", "dotx", "dotm", "pdf"].contains(&e.to_str().unwrap_or(""))))
+        .filter(|p| p.extension().is_some_and(|e| ["docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm"].contains(&e.to_str().unwrap_or(""))))
         .collect();
     out.sort();
     assert!(out.len() >= 100, "fixtures missing: found {}", out.len());
@@ -277,4 +277,24 @@ fn pptx_documents_read_back_and_keep_slide_facts() {
     let d = doc("poi_shapes.pptx");
     let spans = d["blocks"].as_array().unwrap().iter().filter(|b| b["type"] == "table").flat_map(|b| b["rows"].as_array().unwrap()).filter(|r| r["cells"].as_array().unwrap().iter().any(|c| c["colspan"] == 2)).count();
     assert_eq!(spans, 3);
+}
+
+/// PowerPoint: a renamed title and a renamed section reach both outputs.
+#[test]
+fn a_pptx_edit_is_chunked_as_edited() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("test_files/pptx/corpus_sections.pptx");
+    let mut doc: serde_json::Value = serde_json::from_str(&chunks_rs::get_json(p.to_str().unwrap()).unwrap()).unwrap();
+    let h = doc["blocks"].as_array_mut().unwrap().iter_mut().find(|b| b["type"] == "heading" && b["text"] == "Body A").unwrap();
+    h["text"] = "Body Renamed".into();
+    for s in doc["annotations"]["slides"].as_array_mut().unwrap() {
+        if s["section"] == "Main Body" {
+            s["section"] = "Results".into();
+        }
+    }
+    let json = doc.to_string();
+    let md = chunks_rs::render_markdown(&json).unwrap();
+    assert!(md.contains("## Slide 3: Body Renamed") && md.contains("# Results") && !md.contains("Main Body"), "{md}");
+    let chunks = chunks_rs::chunk_document(&json, "section", 3, 1, 3, 15).unwrap();
+    assert!(chunks.iter().any(|c| c.metadata["section_heading"] == "Results"));
+    assert!(chunks.iter().all(|c| c.metadata["section_heading"] != "Main Body"));
 }

@@ -8,7 +8,7 @@ use super::common::{
 const MAX_WINDOW_CONTENT_CHARS: usize = MAX_CHUNK_CHARS * 5; // 6000
 
 pub fn build_sliding_window_chunks(
-    bytes: &[u8],
+    src: &super::source::Source,
     window_size: usize,
     overlap: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
@@ -19,7 +19,6 @@ pub fn build_sliding_window_chunks(
         return Err("overlap must be < window_size".to_string());
     }
 
-    let src = super::source::Source::from_bytes(bytes, super::source::Needs::Chunks)?;
     if src.slides.is_empty() {
         return Err("No slides found".to_string());
     }

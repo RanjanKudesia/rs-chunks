@@ -44,8 +44,11 @@ fn presentation_to_markdown(
 
 pub(super) fn to_markdown(bytes: &[u8]) -> Result<String, String> {
     let mut archive = open_pptx(bytes).map_err(|e| format!("Not a valid PPTX zip: {e}"))?;
-    let src = Source::from_archive(&mut archive, Needs::Markdown)?;
-    Ok(presentation_to_markdown(src.title.clone(), src.markdown_slides(), src.sections))
+    Ok(markdown_from_source(Source::from_archive(&mut archive, Needs::Markdown)?))
+}
+
+pub(super) fn markdown_from_source(src: Source) -> String {
+    presentation_to_markdown(src.title.clone(), src.markdown_slides(), src.sections)
 }
 
 pub(super) fn to_markdown_with_images(

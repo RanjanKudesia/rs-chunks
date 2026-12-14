@@ -4,8 +4,7 @@ use super::common::{
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_structural_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    let src = super::source::Source::from_bytes(bytes, super::source::Needs::Chunks)?;
+pub fn build_structural_chunks(src: &super::source::Source) -> Result<Vec<ChunkRecordInput>, String> {
     if src.slides.is_empty() {
         return Err("No slides found in PPTX archive".to_string());
     }

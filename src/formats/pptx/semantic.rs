@@ -206,8 +206,7 @@ fn build_section_map(sections: &[(String, Vec<usize>)], total_slides: usize) -> 
     map
 }
 
-pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    let src = super::source::Source::from_bytes(bytes, super::source::Needs::Chunks)?;
+pub fn build_semantic_chunks(src: &super::source::Source) -> Result<Vec<ChunkRecordInput>, String> {
     if src.slides.is_empty() {
         return Err("No slides found".to_string());
     }
@@ -296,6 +295,10 @@ pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
+        super::build_semantic_chunks(&super::super::source::Source::from_bytes(bytes, super::super::source::Needs::Chunks)?)
+    }
     use std::io::{Cursor, Write};
 
     fn slide_xml(title: &str, body: &str) -> String {

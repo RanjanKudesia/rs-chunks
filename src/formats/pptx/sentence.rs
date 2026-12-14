@@ -5,13 +5,12 @@ use super::common::{
 };
 
 pub fn build_sentence_chunks(
-    bytes: &[u8],
+    src: &super::source::Source,
     sentences_per_chunk: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
     if sentences_per_chunk == 0 {
         return Err("sentences_per_chunk must be > 0".to_string());
     }
-    let src = super::source::Source::from_bytes(bytes, super::source::Needs::Chunks)?;
     if src.slides.is_empty() {
         return Err("No slides found".to_string());
     }

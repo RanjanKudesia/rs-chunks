@@ -856,6 +856,9 @@ pub fn chunk_document(
             "docx" | "docm" | "dotx" | "dotm" => {
                 formats::docx::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
             }
+            "pptx" | "potx" | "potm" | "ppsx" | "ppsm" => {
+                formats::pptx::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+            }
             other => Err(unsupported_document(other)),
         }
     })
@@ -869,6 +872,7 @@ pub fn render_markdown(json: &str) -> Result<String> {
         match doc.format.as_str() {
             "pdf" => Ok(formats::pdf::markdown_from_document(&doc)),
             "docx" | "docm" | "dotx" | "dotm" => formats::docx::markdown_from_document(&doc),
+            "pptx" | "potx" | "potm" | "ppsx" | "ppsm" => Ok(formats::pptx::markdown_from_document(&doc)),
             other => Err(unsupported_document(other)),
         }
     })

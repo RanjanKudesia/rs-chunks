@@ -7,6 +7,7 @@ mod classify;
 pub mod common;
 mod diagram;
 mod json;
+mod lower;
 mod md_blocks;
 mod md_rels;
 mod md_render;
@@ -80,44 +81,62 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
+    check_mode(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    let src = source::Source::from_bytes(bytes, source::Needs::Chunks).map_err(ChunkError::Parse)?;
+    chunk_source(&src, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+}
+
+/// Chunk a PowerPoint structured document as [`chunk_from_bytes`] chunks the
+/// file it came from.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    check_mode(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    chunk_source(&lower::source(doc), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+}
+
+/// Markdown for a PowerPoint structured document, as [`to_markdown_from_bytes`]
+/// renders the file it came from.
+pub fn markdown_from_document(doc: &crate::document::Document) -> String {
+    to_markdown::markdown_from_source(lower::source(doc))
+}
+
+/// The mode and its parameters, checked before the file is read.
+fn check_mode(mode: &str, window_size: usize, overlap: usize, sentences_per_chunk: usize, paragraphs_per_page: usize) -> Result<()> {
+    let bad = |m: &str| Err(ChunkError::InvalidArg(m.into()));
+    match mode {
+        "default" | "structural" | "section" | "semantic" => Ok(()),
+        "sentence" if sentences_per_chunk == 0 => bad("sentences_per_chunk must be greater than 0"),
+        "page_aware" if paragraphs_per_page == 0 => bad("paragraphs_per_page must be greater than 0"),
+        "sliding_window" if window_size == 0 => bad("window_size must be greater than 0"),
+        "sliding_window" if overlap >= window_size => bad("overlap must be less than window_size"),
+        "sentence" | "page_aware" | "sliding_window" => Ok(()),
+        other => Err(ChunkError::InvalidArg(format!("Unknown PPTX mode: {other}"))),
+    }
+}
+
+/// Chunk a [`source::Source`] — the one dispatch whether it was read from the
+/// file or built from a JSON document.
+fn chunk_source(
+    src: &source::Source,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
     let res = match mode {
-        "default" | "structural" => structural::build_structural_chunks(bytes),
-        "section" => section::build_section_chunks(bytes),
-        "semantic" => semantic::build_semantic_chunks(bytes),
-        "sentence" => {
-            if sentences_per_chunk == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "sentences_per_chunk must be greater than 0".into(),
-                ));
-            }
-            sentence::build_sentence_chunks(bytes, sentences_per_chunk)
-        }
-        "page_aware" => {
-            if paragraphs_per_page == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "paragraphs_per_page must be greater than 0".into(),
-                ));
-            }
-            page_aware::build_page_aware_chunks(bytes, paragraphs_per_page)
-        }
-        "sliding_window" => {
-            if window_size == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "window_size must be greater than 0".into(),
-                ));
-            }
-            if overlap >= window_size {
-                return Err(ChunkError::InvalidArg(
-                    "overlap must be less than window_size".into(),
-                ));
-            }
-            sliding_window::build_sliding_window_chunks(bytes, window_size, overlap)
-        }
-        other => {
-            return Err(ChunkError::InvalidArg(format!(
-                "Unknown PPTX mode: {other}"
-            )))
-        }
+        "section" => section::build_section_chunks(src),
+        "semantic" => semantic::build_semantic_chunks(src),
+        "sentence" => sentence::build_sentence_chunks(src, sentences_per_chunk),
+        "page_aware" => page_aware::build_page_aware_chunks(src, paragraphs_per_page),
+        "sliding_window" => sliding_window::build_sliding_window_chunks(src, window_size, overlap),
+        _ => structural::build_structural_chunks(src),
     };
     res.map(to_chunks).map_err(ChunkError::Parse)
 }
