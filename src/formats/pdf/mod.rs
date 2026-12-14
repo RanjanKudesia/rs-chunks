@@ -24,10 +24,13 @@ pub(crate) mod font;
 pub(crate) mod geom;
 pub(crate) mod glyph_names;
 pub(crate) mod images;
+pub(crate) mod json;
 pub(crate) mod lines;
+pub(crate) mod lower;
 pub(crate) mod markdown;
 pub(crate) mod page_render;
 pub(crate) mod parse;
+pub(crate) mod properties;
 #[cfg(feature = "pdf-native")]
 pub(crate) mod pdfium_render;
 pub(crate) mod regions;
@@ -338,4 +341,27 @@ pub fn stream_from_bytes(
         sentences_per_chunk,
         paragraphs_per_page,
     )
+}
+
+/// The structured document for a PDF (`get_json`).
+pub fn to_document_from_bytes(bytes: &[u8]) -> Result<crate::document::Document> {
+    json::document_from_bytes(bytes).map_err(ChunkError::Parse)
+}
+
+/// Chunk a PDF structured document as [`chunk_from_bytes`] chunks the file —
+/// except `default`, which ranks headings document-wide here (TECH_DEBT G38).
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    pipeline::chunk(&lower::loaded(doc), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+}
+
+/// Markdown for a PDF structured document; equals `get_markdown` on the file.
+pub fn markdown_from_document(doc: &crate::document::Document) -> String {
+    lower::loaded(doc).markdown
 }

@@ -20,6 +20,9 @@ const MIN_BOLD_RUN: usize = 3;
 pub(crate) enum Item {
     Block(Block),
     Image(String),
+    /// Text placed as-is: a byline the JSON already holds one line per
+    /// author (`author_block`), rebuilt by `lower`.
+    Text(String),
 }
 
 /// Render one page. `items` must already be in reading order.
@@ -28,6 +31,7 @@ pub(crate) fn page(items: &[Item]) -> String {
     for item in items {
         let text = match item {
             Item::Image(name) => format!("![]({name})"),
+            Item::Text(text) => text.clone(),
             Item::Block(block) => render(block),
         };
         if !text.trim().is_empty() {
@@ -137,7 +141,7 @@ fn collapse(text: &str) -> String {
     out
 }
 
-fn table(rows: &[Vec<String>]) -> String {
+pub(crate) fn table(rows: &[Vec<String>]) -> String {
     let Some(width) = rows.iter().map(Vec::len).max() else {
         return String::new();
     };

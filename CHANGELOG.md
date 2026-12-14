@@ -33,6 +33,14 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
   with no picture behind it is a `drawing` block with its alt text (it was
   missing). Pictures, drawings and breaks that share a paragraph with an
   earlier block carry `paragraph: <id>`.
+- **Structured JSON for PDF.** `.pdf` joins the structured document: headings
+  (inferred from type size, ranked across the document), paragraphs with
+  bold / italic / link spans, lists, tables, images by their published name,
+  each with its real page (`pagination.basis: "physical"`), plus the file's
+  properties (`/Info` and XMP, XMP winning unless `/Info` is newer —
+  ISO 32000-1 §14.3.2; `/Lang`). Chunks and markdown from a PDF
+  document equal the file's in every mode except `default`, which ranks
+  headings per page on the file path (23 of 48 test PDFs differ there).
 
 ### Fixed
 - **Every image in a paragraph is returned.** Markdown, `section` and

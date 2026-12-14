@@ -802,7 +802,7 @@ mod tests {
 /// each format gains a native builder; everything else is `Unsupported`
 /// rather than a JSON wrapper around its markdown, which would lose exactly
 /// the structure this output exists to keep.
-pub const JSON_FORMATS: &[&str] = &["docx", "docm", "dotx", "dotm"];
+pub const JSON_FORMATS: &[&str] = &["docx", "docm", "dotx", "dotm", "pdf"];
 
 /// The structured document for a file's bytes, as compact JSON
 /// (`chunk-engine/document@1`). Byte-identical across runs and bindings.
@@ -811,6 +811,7 @@ pub fn get_json_from_bytes(data: &[u8], filename: &str) -> Result<String> {
         let ext = ext_of(filename);
         let mut doc = match ext.as_str() {
             "docx" | "docm" | "dotx" | "dotm" => formats::docx::to_document_from_bytes(data)?,
+            "pdf" => formats::pdf::to_document_from_bytes(data)?,
             other => {
                 return Err(ChunkError::Unsupported(format!(
                     "get_json does not support '.{other}' yet (supported: {})",
@@ -849,7 +850,13 @@ pub fn chunk_document(
 ) -> Result<Vec<Chunk>> {
     catch_parser_panics(|| {
         let doc = crate::document::Document::from_json(json).map_err(ChunkError::Parse)?;
-        formats::docx::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+        match doc.format.as_str() {
+            "pdf" => formats::pdf::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "docx" | "docm" | "dotx" | "dotm" => {
+                formats::docx::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+            }
+            other => Err(unsupported_document(other)),
+        }
     })
 }
 
@@ -858,6 +865,17 @@ pub fn chunk_document(
 pub fn render_markdown(json: &str) -> Result<String> {
     catch_parser_panics(|| {
         let doc = crate::document::Document::from_json(json).map_err(ChunkError::Parse)?;
-        formats::docx::markdown_from_document(&doc)
+        match doc.format.as_str() {
+            "pdf" => Ok(formats::pdf::markdown_from_document(&doc)),
+            "docx" | "docm" | "dotx" | "dotm" => formats::docx::markdown_from_document(&doc),
+            other => Err(unsupported_document(other)),
+        }
     })
+}
+
+fn unsupported_document(format: &str) -> ChunkError {
+    ChunkError::Unsupported(format!(
+        "chunking a '{format}' document is not supported yet (supported: {})",
+        JSON_FORMATS.join(", ")
+    ))
 }

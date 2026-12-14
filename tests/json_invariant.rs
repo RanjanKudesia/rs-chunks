@@ -1,4 +1,4 @@
-//! The JSON-first contract, on every Word-family fixture:
+//! The JSON-first contract, on every Word-family and PDF fixture:
 //!   I1  chunk_document(get_json(f), m) == get_chunks(f, m)   for all 7 modes
 //!   I2  render_markdown(get_json(f)) == get_markdown(f)
 //! Byte-identical, compared as serialised JSON. A fixture neither path can
@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 const MODES: &[&str] = &["default", "structural", "section", "semantic", "sentence", "page_aware", "sliding_window"];
-const DIRS: &[&str] = &["docx", "docm", "dotx", "dotm", "docx_synthetic"];
+const DIRS: &[&str] = &["docx", "docm", "dotx", "dotm", "docx_synthetic", "pdf"];
 
 /// Checks that differ for a reason the JSON cannot yet express, each tracked
 /// in TECH_DEBT.md. Anything not listed here fails; so does a listed check
@@ -28,8 +28,39 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("docx/poi_chartex.docx", "structural", "chart-only list paragraph"),
 ];
 
+/// G38: PDF `default` ranks heading sizes per page on the file path and
+/// document-wide from the JSON; on these files the two rankings disagree.
+/// Measured 2026-12-14: exactly the files whose per-page and ranked markdown
+/// differ.
+const G38_PDF_DEFAULT: &[&str] = &[
+    "arxiv_1301.3781_word2vec.pdf",
+    "arxiv_1406.2661_gan.pdf",
+    "arxiv_1409.1556_vgg.pdf",
+    "arxiv_1412.6980_adam.pdf",
+    "arxiv_1502.03167_batchnorm.pdf",
+    "arxiv_1506.02640_yolo.pdf",
+    "arxiv_1512.00567_inception.pdf",
+    "arxiv_1512.03385_resnet.pdf",
+    "arxiv_1608.06993_densenet.pdf",
+    "arxiv_1706.03762_attention.pdf",
+    "arxiv_1810.04805_bert.pdf",
+    "arxiv_2005.14165_gpt3.pdf",
+    "crs_if12215.pdf",
+    "crs_r43434_legislative_research.pdf",
+    "federalregister_2020-17221.pdf",
+    "irs_f1040nr.pdf",
+    "irs_i1040nr.pdf",
+    "nasa_sti_open_api_documentation.pdf",
+    "pdfjs_TAMReview.pdf",
+    "pdfjs_comments.pdf",
+    "pdfjs_freeculture.pdf",
+    "pdfjs_highlights.pdf",
+    "sample-pdf.pdf",
+];
+
 fn known(name: &str, check: &str) -> bool {
     KNOWN.iter().any(|(f, c, _)| *f == name && (*c == "*" || *c == check))
+        || (check == "default" && name.strip_prefix("pdf/").is_some_and(|n| G38_PDF_DEFAULT.contains(&n)))
 }
 
 fn fixtures() -> Vec<PathBuf> {
@@ -40,10 +71,10 @@ fn fixtures() -> Vec<PathBuf> {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| ["docx", "docm", "dotx", "dotm"].contains(&e.to_str().unwrap_or(""))))
+        .filter(|p| p.extension().is_some_and(|e| ["docx", "docm", "dotx", "dotm", "pdf"].contains(&e.to_str().unwrap_or(""))))
         .collect();
     out.sort();
-    assert!(out.len() >= 60, "Word fixtures missing: found {}", out.len());
+    assert!(out.len() >= 100, "fixtures missing: found {}", out.len());
     out
 }
 
@@ -94,7 +125,8 @@ fn chunks_and_markdown_from_json_equal_the_file() {
         for m in MODES {
             let a = chunks_rs::get_chunks(p, m, 3, 1, 3, 15).map(|c| serde_json::to_string(&c).unwrap());
             let b = chunks_rs::chunk_document(&json, m, 3, 1, 3, 15).map(|c| serde_json::to_string(&c).unwrap());
-            let listed = KNOWN.iter().any(|(f, c, _)| *f == name && *c == *m);
+            let listed = KNOWN.iter().any(|(f, c, _)| *f == name && *c == *m)
+                || (*m == "default" && name.strip_prefix("pdf/").is_some_and(|n| G38_PDF_DEFAULT.contains(&n)));
             match (a, b) {
                 (Ok(a), Ok(b)) if a == b && listed => failures.push(format!("{name} {m}: listed as known but now equal")),
                 (Ok(a), Ok(b)) if a == b => {}
@@ -129,8 +161,8 @@ fn malformed_documents_are_refused_clearly() {
         .contains("unknown variant `poem`"));
     assert!(err(r#"{"schema":"chunk-engine/document@1","format":"docx","metadata":{},"blocks":[{"type":"paragraph","id":0}]}"#)
         .contains("missing field `text`"));
-    assert!(err(r#"{"schema":"chunk-engine/document@1","format":"pdf","metadata":{},"blocks":[]}"#)
-        .contains("Word documents only"));
+    assert!(err(r#"{"schema":"chunk-engine/document@1","format":"xlsx","metadata":{},"blocks":[]}"#)
+        .contains("chunking a 'xlsx' document is not supported yet"));
     assert!(chunks_rs::render_markdown(r#"{"schema":"chunk-engine/document@1","format":"docx","metadata":{},"blocks":[]}"#)
         .unwrap()
         .is_empty());
@@ -192,4 +224,21 @@ fn a_picture_outlives_its_deleted_paragraph() {
     blocks.retain(|b| b["id"].as_u64() != Some(owner));
     let chunks = chunks_rs::chunk_document(&doc.to_string(), "default", 3, 1, 3, 15).unwrap();
     assert!(chunks.iter().any(|c| c.content.starts_with("[Image")), "{chunks:?}");
+}
+
+#[test]
+fn a_pdf_edit_is_chunked_as_edited() {
+    let pdf = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("test_files/pdf/arxiv_1706.03762_attention.pdf");
+    let json = chunks_rs::get_json(pdf.to_str().unwrap()).unwrap();
+    let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let blocks = doc["blocks"].as_array_mut().unwrap();
+    let i = blocks.iter().position(|b| b["type"] == "heading" && b["text"] == "Abstract").unwrap();
+    blocks.remove(i);
+    let md = chunks_rs::render_markdown(&doc.to_string()).unwrap();
+    assert!(!md.contains("## Abstract"));
+    assert!(chunks_rs::render_markdown(&json).unwrap().contains("## Abstract"));
+    // Its section's text is still there, now under the previous heading.
+    let chunks = chunks_rs::chunk_document(&doc.to_string(), "section", 3, 1, 3, 15).unwrap();
+    assert!(chunks.iter().any(|c| c.content.contains("The dominant sequence transduction models")));
+    assert!(chunks.iter().all(|c| c.metadata.get("section_heading").and_then(|h| h.as_str()) != Some("Abstract")));
 }

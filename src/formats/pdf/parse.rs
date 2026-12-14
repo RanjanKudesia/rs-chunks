@@ -129,6 +129,11 @@ impl Reader {
         })
     }
 
+    /// The parsed file, for what lives outside the pages (properties).
+    pub fn document(&self) -> &Document {
+        &self.document
+    }
+
     pub fn total_pages(&self) -> usize {
         self.page_ids.len()
     }
@@ -148,6 +153,14 @@ impl Reader {
     /// page yields an empty string rather than being skipped, so the caller
     /// decides what an empty page means.
     pub fn next_page(&mut self) -> Option<String> {
+        self.next_page_items().map(|(_, items)| markdown::page(&items))
+    }
+
+    /// The next page's content in reading order — blocks and placed images —
+    /// with its 1-based page number, before any rendering. Markdown and the
+    /// JSON document are both built from this, so they cannot disagree about
+    /// what a page holds.
+    pub fn next_page_items(&mut self) -> Option<(usize, Vec<Item>)> {
         if self.next_to_render >= self.page_ids.len() {
             return None;
         }
@@ -198,9 +211,7 @@ impl Reader {
             &mut self.names,
             &mut self.skipped,
         );
-        Some(markdown::page(
-            &items.into_iter().map(|(_, item)| item).collect::<Vec<_>>(),
-        ))
+        Some((page_number, items.into_iter().map(|(_, item)| item).collect()))
     }
 
     /// Decode every image the markdown referenced. Only meaningful once the

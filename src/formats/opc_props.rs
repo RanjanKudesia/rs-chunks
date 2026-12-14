@@ -82,7 +82,7 @@ fn leaves(xml: &str, skip: &[&str]) -> Vec<(String, String)> {
 /// `cp:keywords` is one free-text string. Split only on the delimiters people
 /// actually type between keywords; never on spaces, which would break
 /// "machine learning" into two.
-fn split_keywords(raw: &str) -> Vec<String> {
+pub(crate) fn split_keywords(raw: &str) -> Vec<String> {
     raw.split([',', ';'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
