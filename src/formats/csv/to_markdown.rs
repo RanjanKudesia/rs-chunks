@@ -24,23 +24,23 @@ pub fn csv_to_markdown_from_bytes(
     encoding: &str,
 ) -> Result<String> {
     let table = super::table::Table::from_bytes(data, delimiter, encoding).map_err(ChunkError::Parse)?;
-    Ok(markdown_from_table(&table))
+    Ok(markdown_from_table(table))
 }
 
 /// The markdown pipe table for a [`super::table::Table`].
-pub(crate) fn markdown_from_table(table: &super::table::Table) -> String {
+pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
     if table.no_data_line {
         return String::new();
     }
-    let Some((header_record, rest)) = table.records.split_first() else {
+    let mut records = table.records.into_iter();
+    let Some(header_record) = records.next() else {
         return String::new();
     };
-    let mut headers: Vec<String> = header_record.clone();
+    let mut headers: Vec<String> = header_record;
     let mut data_rows: Vec<Vec<String>> = Vec::new();
     let mut max_width = headers.len();
 
-    for row in rest {
-        let row = row.clone();
+    for row in records {
         if is_empty_row(&row) {
             continue;
         }

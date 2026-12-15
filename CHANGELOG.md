@@ -103,6 +103,41 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
   - Chunks and markdown from the JSON equal the file's in every mode (all 56
     test files). Every format the engine reads now has structured JSON.
 
+### Changed — chunk output (0.7.0)
+
+Measured against 0.6.4 on every test file, in every mode and markdown: only
+the Word family (`.docx` `.docm` `.dotx` `.dotm`) and the PowerPoint family
+(`.pptx` `.potx` `.potm` `.ppsx` `.ppsm`) changed. No other format's output
+changed. In the Word family no text was lost or added; it moved, lost stray
+spaces, or gained structure.
+
+- **Word: no phantom spaces inside words or before punctuation.** Runs are
+  joined as written, not with a space. `Hope this works .` → `Hope this
+  works.`; `[ править ]` → `[править]`.
+- **Word: a page break inside a paragraph separates the text on either side.**
+  `BLA BLA` → `BLA` / `BLA` (`poi_saut_page.docx`).
+- **Word: headings defined through styles are headings.** A paragraph whose
+  style is based on a heading style, or is named like one, is now a heading
+  in markdown and in chunk metadata: markdown `Test` → `# Test`, and
+  `section_heading` `null` → `"Репортажи"`.
+- **Word: list nesting and numbering.** Nested bullets indent in markdown
+  (`- Text-based formats` → `  - Text-based formats`). Numbered lists use
+  Word's own numbers, and `semantic` writes Word's marker.
+- **Word: page numbers come from Word's saved layout.** When the file
+  records where Word broke its pages, `page_number` follows Word
+  (`all_round.docx`: 3 → 2) and `page_aware` groups by Word's pages.
+  `page_break_type` is now `explicit`, `rendered` or `estimated`. Files
+  without that record behave as before.
+- **Word `document_metadata`.** The header/footer is the first section's
+  default one (was the first `header*.xml` in the zip), and `image_count`
+  counts the pictures the document uses (was every file under
+  `word/media/`).
+- **PowerPoint** — see the phantom-space, alt-text and placeholder entries
+  under Fixed. `slide_title` and `section_heading` lose the same stray
+  spaces, and `keyword_density` is recomputed from the corrected text.
+- Where a change moves chunk boundaries, `chunk_index`, `total_chunks` and
+  `paragraph_count` follow.
+
 ### Fixed
 - **PowerPoint image chunks: alt text is decoded.** `alt_text` came through
   with escapes such as `&#xA;` still in it. It is now decoded, with whitespace

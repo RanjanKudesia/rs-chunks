@@ -125,13 +125,13 @@ pub fn chunk_from_bytes(
 /// came from (headers included, empty rows skipped).
 pub fn chunk_document(doc: &crate::document::Document, mode: &str, rows_per_chunk: usize, window_size: usize, overlap: usize) -> Result<Vec<Chunk>> {
     check_args(mode, rows_per_chunk, window_size, overlap)?;
-    let records = records(&lower::table(doc), mode, rows_per_chunk, window_size, overlap, true, true).map_err(ChunkError::Parse)?;
+    let records = records(lower::table(doc), mode, rows_per_chunk, window_size, overlap, true, true).map_err(ChunkError::Parse)?;
     Ok(to_chunks(records))
 }
 
 /// Markdown for a CSV/TSV structured document.
 pub fn markdown_from_document(doc: &crate::document::Document) -> String {
-    to_markdown::markdown_from_table(&lower::table(doc))
+    to_markdown::markdown_from_table(lower::table(doc))
 }
 
 /// The mode and ranges, checked before anything is read.
@@ -180,7 +180,7 @@ fn build_chunks(
     skip_empty_rows: bool,
 ) -> Result<Vec<Chunk>> {
     let table = table::Table::from_bytes(data, delimiter, encoding).map_err(ChunkError::Parse)?;
-    let records = records(&table, mode, rows_per_chunk, window_size, overlap, include_headers, skip_empty_rows).map_err(ChunkError::Parse)?;
+    let records = records(table, mode, rows_per_chunk, window_size, overlap, include_headers, skip_empty_rows).map_err(ChunkError::Parse)?;
 
     Ok(to_chunks(records))
 }
@@ -193,7 +193,7 @@ pub fn to_document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<crat
 /// One dispatch over a [`table::Table`], read from the file or built from a
 /// JSON document.
 fn records(
-    table: &table::Table,
+    table: table::Table,
     mode: &str,
     rows_per_chunk: usize,
     window_size: usize,

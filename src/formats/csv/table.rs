@@ -7,6 +7,7 @@ use csv::{ReaderBuilder, Trim};
 
 use super::common::{decode_to_utf8, detect_delimiter, first_data_line};
 
+#[derive(Clone)]
 pub(crate) struct Table {
     /// Every record as parsed: ragged rows stay ragged, empty rows stay.
     pub records: Vec<Vec<String>>,

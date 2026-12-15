@@ -10,7 +10,7 @@ use super::table::Table;
 pub(crate) fn document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<Document, String> {
     let table = Table::from_bytes(data, delimiter, "auto")?;
     // The dispatch chunks with `skip_empty_rows = true`; the sniff sees what it sees.
-    let has_header = super::chunker::parse_csv_to_rows(&table, true).3;
+    let has_header = super::chunker::parse_csv_to_rows(table.clone(), true).3;
     let mut blocks = Vec::new();
     if !table.records.is_empty() {
         let rows = table

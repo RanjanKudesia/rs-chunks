@@ -40,8 +40,12 @@ let chunks = get_chunks_from_bytes(&bytes, "report.docx", "default", 3, 1, 3, 15
 // One-shot Markdown conversion
 let md = get_markdown("deck.pptx")?;
 
-// The document as structured JSON (.docx / .docm / .dotx / .dotm / .pdf)
+// The document as structured JSON (every supported format)
 let json = chunks_rs::get_json("report.docx")?;
+
+// …and back: chunks or markdown from a document, edited or not
+let from_doc = chunks_rs::chunk_document(&json, "section", 3, 1, 3, 15)?;
+let md_from_doc = chunks_rs::render_markdown(&json)?;
 ```
 
 Every chunk is

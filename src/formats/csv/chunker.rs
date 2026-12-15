@@ -137,19 +137,20 @@ pub(crate) fn read_header_with_lookahead<R: std::io::Read>(
 /// treated as a header.
 pub(crate) type ParsedCsv = (Vec<String>, Vec<Vec<String>>, u8, bool);
 
-pub(crate) fn parse_csv_to_rows(table: &super::table::Table, skip_empty_rows: bool) -> ParsedCsv {
+pub(crate) fn parse_csv_to_rows(table: super::table::Table, skip_empty_rows: bool) -> ParsedCsv {
     let delimiter = table.delimiter;
-    let Some((header_record, rest)) = table.records.split_first() else {
+    let mut records = table.records.into_iter();
+    let Some(header_record) = records.next() else {
         return (Vec::new(), Vec::new(), delimiter, false);
     };
-    let mut headers: Vec<String> = header_record.clone();
+    let mut headers: Vec<String> = header_record;
     let mut data_rows: Vec<Vec<String>> = Vec::new();
 
-    for row in rest {
-        if skip_empty_rows && is_empty_row(row) {
+    for row in records {
+        if skip_empty_rows && is_empty_row(&row) {
             continue;
         }
-        data_rows.push(row.clone());
+        data_rows.push(row);
     }
 
     // CSV cannot say whether row 1 is a header. Assuming it always is deletes
@@ -190,7 +191,7 @@ fn delimiter_str(delimiter: u8) -> String {
 }
 
 pub(crate) fn build_row_chunks(
-    table: &super::table::Table,
+    table: super::table::Table,
     rows_per_chunk: usize,
     include_headers: bool,
     skip_empty_rows: bool,
@@ -199,8 +200,9 @@ pub(crate) fn build_row_chunks(
         return Err("rows_per_chunk must be greater than 0".to_string());
     }
 
+    let encoding = table.encoding.clone();
+    let encoding = encoding.as_str();
     let (headers, data_rows, delimiter, has_header) = parse_csv_to_rows(table, skip_empty_rows);
-    let encoding = table.encoding.as_str();
 
     let mut chunks = Vec::new();
     let mut row_start = 1usize;
@@ -237,7 +239,7 @@ pub(crate) fn build_row_chunks(
 }
 
 pub(crate) fn build_page_aware_chunks(
-    table: &super::table::Table,
+    table: super::table::Table,
     rows_per_page: usize,
     include_headers: bool,
     skip_empty_rows: bool,
