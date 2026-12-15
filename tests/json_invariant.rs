@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 const MODES: &[&str] = &["default", "structural", "section", "semantic", "sentence", "page_aware", "sliding_window"];
 const DIRS: &[&str] = &[
     "docx", "docm", "dotx", "dotm", "docx_synthetic", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "excel", "xlsb", "xlsm",
-    "xltx_xltm", "ods", "csv", "tsv", "html", "epub",
+    "xltx_xltm", "ods", "csv", "tsv", "html", "epub", "md", "txt",
 ];
 const EXTS: &[&str] = &[
     "docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "xlsx", "xls", "xlsm", "xlsb", "ods", "xltx",
-    "xltm", "csv", "tsv", "html", "htm", "epub",
+    "xltm", "csv", "tsv", "html", "htm", "epub", "md", "txt",
 ];
 const SHEET_MODES: &[&str] = &["default", "row", "table", "sheet", "semantic", "page_aware", "sliding_window"];
 const DELIM_MODES: &[&str] = &["default", "row", "sliding_window", "page_aware"];
@@ -44,6 +44,9 @@ const KNOWN: &[(&str, &str, &str)] = &[
     // text, not an image); the JSON has the chart as a drawing block.
     ("docx/poi_chartex.docx", "default", "chart-only list paragraph"),
     ("docx/poi_chartex.docx", "structural", "chart-only list paragraph"),
+    // A text that is only whitespace has no blocks, so the JSON has nowhere to
+    // keep the whitespace its markdown is (G44).
+    ("txt/edge_whitespace_only.txt", "markdown", "whitespace-only text has no blocks"),
 ];
 
 /// G38: PDF `default` ranks heading sizes per page on the file path and
@@ -316,4 +319,21 @@ fn a_pptx_edit_is_chunked_as_edited() {
     let chunks = chunks_rs::chunk_document(&json, "section", 3, 1, 3, 15).unwrap();
     assert!(chunks.iter().any(|c| c.metadata["section_heading"] == "Results"));
     assert!(chunks.iter().all(|c| c.metadata["section_heading"] != "Main Body"));
+}
+
+/// Markdown and text: a block keeps its source as written; once a block is
+/// edited and its `source` removed, it is rendered from its fields.
+#[test]
+fn a_markdown_edit_is_rendered_from_its_fields() {
+    let json = chunks_rs::get_json_from_bytes(b"# Title\n\nHello   *world*.\n\n- a\n- b\n", "a.md").unwrap();
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), "# Title\n\nHello   *world*.\n\n- a\n- b\n");
+    let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(doc["blocks"][1]["text"], "Hello   world.");
+    let h = &mut doc["blocks"][0];
+    h["text"] = "Renamed".into();
+    h.as_object_mut().unwrap().remove("source");
+    let md = chunks_rs::render_markdown(&doc.to_string()).unwrap();
+    assert_eq!(md, "# Renamed\n\nHello   *world*.\n\n- a\n- b\n");
+    let chunks = chunks_rs::chunk_document(&doc.to_string(), "section", 3, 1, 3, 15).unwrap();
+    assert!(chunks.iter().any(|c| c.content.contains("Renamed")));
 }

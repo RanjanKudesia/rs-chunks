@@ -144,14 +144,13 @@ struct IndexedSentence {
 // ── Core algorithm ────────────────────────────────────────────────────────────
 
 pub fn build_sentence_chunks(
-    bytes: &[u8],
+    text: &str,
     sentences_per_chunk: usize,
 ) -> Result<Vec<SpannedRecord>, String> {
     if sentences_per_chunk == 0 {
         return Err("sentences_per_chunk must be greater than 0".to_string());
     }
 
-    let text = super::common::decode_body(bytes);
     // Empty input is not a failure. A blank or whitespace-only document parsed
     // perfectly well; it simply has nothing to chunk, so it returns `[]` like
     // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine

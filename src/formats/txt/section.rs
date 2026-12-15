@@ -142,8 +142,7 @@ fn block_type_str(ct: ContentType) -> &'static str {
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_section_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    let text = crate::text_encoding::decode_text(bytes).0;
+pub fn build_section_chunks(text: &str) -> Result<Vec<ChunkRecordInput>, String> {
     // Empty input is not a failure. A blank or whitespace-only document parsed
     // perfectly well; it simply has nothing to chunk, so it returns `[]` like
     // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine

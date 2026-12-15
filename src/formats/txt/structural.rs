@@ -61,11 +61,10 @@ fn merge_short_prose(chunks: Vec<ChunkRecordInput>, min_chars: usize) -> Vec<Chu
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_chunks_from_txt_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
+pub fn build_chunks_from_txt_bytes(text: &str) -> Result<Vec<ChunkRecordInput>, String> {
     // Detect the encoding instead of assuming UTF-8: a Notepad "Unicode" save is
     // UTF-16, "ANSI" is cp1252, and both used to come out as replacement
     // characters. Also strips a BOM, which otherwise leaks into the first chunk.
-    let (text, _encoding) = crate::text_encoding::decode_text(bytes);
 
     // Empty input is not a failure. A blank or whitespace-only document parsed
     // perfectly well; it simply has nothing to chunk, so it returns `[]` like

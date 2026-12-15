@@ -36,13 +36,12 @@ impl PageAccum {
 }
 
 pub fn build_page_aware_chunks(
-    bytes: &[u8],
+    text: &str,
     paragraphs_per_page: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
     if paragraphs_per_page == 0 {
         return Err("paragraphs_per_page must be greater than 0".to_string());
     }
-    let text = crate::text_encoding::decode_text(bytes).0;
     // Empty input is not a failure. A blank or whitespace-only document parsed
     // perfectly well; it simply has nothing to chunk, so it returns `[]` like
     // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine

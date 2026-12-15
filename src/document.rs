@@ -232,6 +232,13 @@ pub struct Common {
     /// the file is (`chunk_document`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paragraph: Option<usize>,
+    /// The block as written in a Markdown or plain-text file: the file's text
+    /// from where the block starts to where the next one starts. Joined in
+    /// order, the sources are the file's body. When present it is what
+    /// `chunk_document` / `render_markdown` read for the block, so remove it
+    /// after editing the block's other fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

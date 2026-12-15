@@ -34,7 +34,7 @@ struct BlockUnit {
 // ── Core algorithm ────────────────────────────────────────────────────────────
 
 pub fn build_sliding_window_chunks(
-    bytes: &[u8],
+    text: &str,
     window_size: usize,
     overlap: usize,
 ) -> Result<Vec<SpannedRecord>, String> {
@@ -45,7 +45,6 @@ pub fn build_sliding_window_chunks(
         return Err("overlap must be less than window_size".to_string());
     }
 
-    let text = super::common::decode_body(bytes);
     // Empty input is not a failure. A blank or whitespace-only document parsed
     // perfectly well; it simply has nothing to chunk, so it returns `[]` like
     // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine

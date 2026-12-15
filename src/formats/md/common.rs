@@ -404,7 +404,7 @@ pub(crate) fn parse_blocks_from(text: &str, first_index: usize) -> Vec<MdBlock> 
     blocks
 }
 
-fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
+pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
     let mut blocks: Vec<MdBlock> = Vec::new();
     let mut lines: Vec<&str> = text.lines().collect();
 
@@ -576,7 +576,7 @@ pub fn flush_list(blocks: &mut Vec<MdBlock>, list: &mut Vec<String>) {
 
 /// A GFM delimiter row: `| --- | :---: |`. Its presence is what makes the
 /// preceding line a table header rather than a sentence containing pipes.
-fn is_table_delimiter_row(line: &str) -> bool {
+pub(crate) fn is_table_delimiter_row(line: &str) -> bool {
     let cells: Vec<&str> = line
         .trim()
         .trim_start_matches('|')
@@ -692,7 +692,7 @@ pub fn is_list_item_line(line: &str) -> bool {
 const MAX_LIST_INDENT: usize = 24;
 
 /// Leading whitespace of `line`, in spaces, with a tab counted as four.
-fn indent_width(line: &str) -> usize {
+pub(crate) fn indent_width(line: &str) -> usize {
     line.chars()
         .take_while(|c| *c == ' ' || *c == '\t')
         .map(|c| if c == '\t' { 4 } else { 1 })

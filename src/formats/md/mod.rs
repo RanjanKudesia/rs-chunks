@@ -11,6 +11,8 @@
 
 pub(crate) mod block_stream;
 pub mod common;
+pub(crate) mod json;
+pub(crate) mod lower;
 pub(crate) mod page_aware;
 pub(crate) mod section;
 pub(crate) mod semantic;
@@ -73,18 +75,31 @@ pub(crate) fn build_records_from_bytes(
         sentences_per_chunk,
         paragraphs_per_page,
     )?;
-    let res = match mode {
-        "default" | "structural" => structural::build_chunks_from_md_bytes(bytes),
-        "section" => section::build_section_chunks(bytes),
-        "semantic" => semantic::build_semantic_chunks(bytes),
-        "sentence" => sentence::build_sentence_chunks(bytes, sentences_per_chunk),
-        "page_aware" => page_aware::build_page_aware_chunks(bytes, paragraphs_per_page),
-        "sliding_window" => {
-            sliding_window::build_sliding_window_chunks(bytes, window_size, overlap)
-        }
-        other => return Err(ChunkError::InvalidArg(format!("Unknown MD mode: {other}"))),
-    };
-    res.map_err(ChunkError::Parse)
+    if !VALID_MODES.contains(&mode) {
+        return Err(ChunkError::InvalidArg(format!("Unknown MD mode: {mode}")));
+    }
+    records_from_text(&common::decode_body(bytes), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+}
+
+/// One dispatch over a markdown body (decoded, front matter removed) — from
+/// the bytes, or rebuilt from a JSON document. `mode` is already checked.
+pub(crate) fn records_from_text(
+    text: &str,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<SpannedRecord>> {
+    match mode {
+        "section" => section::build_section_chunks(text),
+        "semantic" => semantic::build_semantic_chunks(text),
+        "sentence" => sentence::build_sentence_chunks(text, sentences_per_chunk),
+        "page_aware" => page_aware::build_page_aware_chunks(text, paragraphs_per_page),
+        "sliding_window" => sliding_window::build_sliding_window_chunks(text, window_size, overlap),
+        _ => structural::build_chunks_from_md_bytes(text),
+    }
+    .map_err(ChunkError::Parse)
 }
 
 const VALID_MODES: &[&str] = &[
@@ -153,6 +168,33 @@ pub fn chunk_from_bytes(
 }
 
 /// No-filesystem Markdown passthrough (a `.md` document is already Markdown).
+/// The structured document for a Markdown file (`get_json`).
+pub fn to_document_from_bytes(bytes: &[u8]) -> Result<crate::document::Document> {
+    Ok(json::document_from_bytes(bytes))
+}
+
+/// Chunk a Markdown structured document as [`chunk_from_bytes`] chunks the file.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    if !VALID_MODES.contains(&mode) {
+        return Err(ChunkError::InvalidArg(format!("mode must be one of {VALID_MODES:?} for MD, got: '{mode}'")));
+    }
+    crate::options::validate_mode_args(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    let records = records_from_text(&lower::body(&doc.blocks), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    Ok(records_to_chunks(records.into_iter().map(|r| r.record).collect()))
+}
+
+/// Markdown for a Markdown structured document: its body.
+pub fn markdown_from_document(doc: &crate::document::Document) -> String {
+    lower::body(&doc.blocks)
+}
+
 pub fn to_markdown_from_bytes(bytes: &[u8]) -> Result<String> {
     // Decoded, not validated. `get_markdown` and `get_chunks` must decode a
     // document identically (TECH_DEBT #75, #89, C7) and they did not: this

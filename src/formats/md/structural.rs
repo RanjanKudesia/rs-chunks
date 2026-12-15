@@ -224,8 +224,7 @@ impl StructuralBuilder {
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_chunks_from_md_bytes(bytes: &[u8]) -> Result<Vec<SpannedRecord>, String> {
-    let text = super::common::decode_body(bytes);
+pub fn build_chunks_from_md_bytes(text: &str) -> Result<Vec<SpannedRecord>, String> {
 
     // Empty input is not a failure. A blank or whitespace-only document parsed
     // perfectly well; it simply has nothing to chunk, so it returns `[]` like

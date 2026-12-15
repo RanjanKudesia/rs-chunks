@@ -1,0 +1,64 @@
+//! Plain text -> the structured document (`crate::document`).
+//!
+//! Blocks are the engine's plain-text reader's (paragraphs split on blank
+//! lines and at setext headings, before size bounding), typed as it
+//! classifies them: heading, list, table, code, else paragraph. As for
+//! Markdown, each block keeps `source` — the file's text from where it
+//! starts to where the next block starts — so the sources joined are the
+//! text, and `lower` gives back the file's chunks and markdown exactly.
+
+use crate::document::{Block, Cell, Common, Document, ListItem, Row, SCHEMA};
+use crate::formats::md::common::strip_list_prefix;
+
+use super::common::{classify_block, extract_heading_text, heading_level_txt, split_blocks, ContentType};
+
+pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
+    let text = crate::text_encoding::decode_text(bytes).0;
+    let blocks = split_blocks(&text);
+    let sources = crate::formats::md::json::sources(&text, &blocks.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut out = Vec::new();
+    let mut next = 0usize;
+    let mut outline: Vec<(u32, usize)> = Vec::new();
+    for (content, source) in blocks.iter().zip(sources) {
+        let kind = classify_block(content);
+        let level = heading_level_txt(content) as u32;
+        if kind == ContentType::HeadingSection {
+            while outline.last().is_some_and(|&(l, _)| l >= level) {
+                outline.pop();
+            }
+        }
+        let path: Vec<usize> = outline.iter().map(|&(_, id)| id).collect();
+        let mut common = |source: Option<String>| {
+            next += 1;
+            Common { id: next - 1, heading_path: path.clone(), source, ..Common::default() }
+        };
+        let block_common = common(Some(source));
+        out.push(match kind {
+            ContentType::HeadingSection => {
+                outline.push((level, block_common.id));
+                Block::Heading { common: block_common, level, text: extract_heading_text(content), spans: Vec::new(), numbering: None }
+            }
+            ContentType::BulletNumberedList => Block::List {
+                ordered: content.trim_start().starts_with(|c: char| c.is_ascii_digit()),
+                items: content
+                    .lines()
+                    .map(|l| ListItem { level: 0, text: strip_list_prefix(l.trim()).to_string(), marker: None, spans: Vec::new(), common: common(None) })
+                    .collect(),
+                common: block_common,
+            },
+            ContentType::Table => Block::Table {
+                common: block_common,
+                rows: content
+                    .lines()
+                    .map(|l| Row {
+                        cells: l.split('|').map(|c| Cell { text: c.trim().to_string(), kind: None, spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() }).collect(),
+                        header: false,
+                    })
+                    .collect(),
+            },
+            ContentType::CodeBlock => Block::Code { common: block_common, language: None, text: content.clone() },
+            _ => Block::Paragraph { common: block_common, text: content.clone(), spans: Vec::new() },
+        });
+    }
+    Document { schema: SCHEMA.into(), format: "txt".into(), metadata: Default::default(), pagination: None, blocks: out, annotations: Default::default() }
+}
