@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 const MODES: &[&str] = &["default", "structural", "section", "semantic", "sentence", "page_aware", "sliding_window"];
 const DIRS: &[&str] = &[
     "docx", "docm", "dotx", "dotm", "docx_synthetic", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "excel", "xlsb", "xlsm",
-    "xltx_xltm", "ods", "csv", "tsv", "html", "epub", "md", "txt", "eml", "mbox", "msg", "odt", "odp", "rtf", "ipynb", "json", "jsonl",
+    "xltx_xltm", "ods", "csv", "tsv", "html", "epub", "md", "txt", "eml", "mbox", "msg", "odt", "odp", "rtf", "ipynb", "json", "jsonl", "doc", "ppt",
 ];
 const EXTS: &[&str] = &[
     "docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "xlsx", "xls", "xlsm", "xlsb", "ods", "xltx",
-    "xltm", "csv", "tsv", "html", "htm", "epub", "md", "txt", "eml", "mbox", "msg", "odt", "odp", "rtf", "ipynb", "json", "jsonl", "ndjson",
+    "xltm", "csv", "tsv", "html", "htm", "epub", "md", "txt", "eml", "mbox", "msg", "odt", "odp", "rtf", "ipynb", "json", "jsonl", "ndjson", "doc", "ppt",
 ];
 const SHEET_MODES: &[&str] = &["default", "row", "table", "sheet", "semantic", "page_aware", "sliding_window"];
 const DELIM_MODES: &[&str] = &["default", "row", "sliding_window", "page_aware"];

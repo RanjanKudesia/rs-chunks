@@ -788,7 +788,7 @@ mod tests {
 pub const JSON_FORMATS: &[&str] = &[
     "docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "xlsx", "xls", "xlsm", "xlsb", "ods",
     "xltx", "xltm", "csv", "tsv", "html", "htm", "epub", "md", "txt", "eml", "mbox", "msg", "odt", "odp", "rtf", "ipynb",
-    "json", "jsonl", "ndjson",
+    "json", "jsonl", "ndjson", "doc", "ppt",
 ];
 
 /// The structured document for a file's bytes, as compact JSON
@@ -813,6 +813,8 @@ pub fn get_json_from_bytes(data: &[u8], filename: &str) -> Result<String> {
             "rtf" => formats::rtf::to_document_from_bytes(data)?,
             "ipynb" => formats::ipynb::to_document_from_bytes(data)?,
             "json" | "jsonl" | "ndjson" => formats::json::to_document_from_bytes(data, filename)?,
+            "doc" => formats::doc::to_document_from_bytes(data, filename)?,
+            "ppt" => formats::ppt::to_document_from_bytes(data, filename)?,
             other => {
                 return Err(ChunkError::Unsupported(format!(
                     "get_json does not support '.{other}' yet (supported: {})",
@@ -877,6 +879,8 @@ pub fn chunk_document(
             "rtf" => formats::rtf::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
             "ipynb" => formats::ipynb::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
             "json" | "jsonl" | "ndjson" => formats::json::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "doc" => formats::doc::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "ppt" => formats::ppt::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
             other => Err(unsupported_document(other)),
         }
     })
@@ -898,6 +902,7 @@ pub fn render_markdown(json: &str) -> Result<String> {
             "md" => Ok(formats::md::markdown_from_document(&doc)),
             "txt" => Ok(formats::txt::markdown_from_document(&doc)),
             "eml" | "mbox" | "msg" | "odt" | "odp" | "rtf" | "ipynb" | "json" | "jsonl" | "ndjson" => Ok(formats::md::lower::body(&doc.blocks)),
+            "doc" | "ppt" => Ok(formats::doc::markdown_from_document(&doc)),
             other => Err(unsupported_document(other)),
         }
     })

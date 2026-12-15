@@ -351,3 +351,24 @@ pub fn stream(
     .into_iter()
     .map(Ok))
 }
+
+/// The structured document (`get_json`); `source` is the name chunks report.
+pub fn to_document_from_bytes(data: &[u8], source: &str) -> Result<crate::document::Document> {
+    let (paragraphs, live_total) = structural::load_ppt_paragraphs_bytes(data).map_err(ChunkError::Parse)?;
+    Ok(crate::formats::doc::json::document(&paragraphs, source, "ppt", live_total))
+}
+
+/// Chunk a `.ppt` structured document as [`chunk_from_bytes`] chunks the file.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    validate_mode_args(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    let (paragraphs, live_total, source) = crate::formats::doc::json::paragraphs(doc);
+    let records = build_by_mode(paragraphs.clone(), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    Ok(ppt_records_to_chunks(&source, records, &paragraphs, live_total))
+}

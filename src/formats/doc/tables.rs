@@ -12,7 +12,7 @@
 
 /// One assembled table: rows of cell texts, in reading order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct DocTable {
+pub(crate) struct DocTable {
     pub rows: Vec<Vec<String>>,
 }
 
@@ -26,7 +26,7 @@ pub struct TableShape {
 
 /// How a Word paragraph inside a table run was terminated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum CellMark {
+pub(crate) enum CellMark {
     /// `\r` — a line break *within* the current cell.
     Line,
     /// `\x07` without `sprmPFTtp` — the cell ends here.

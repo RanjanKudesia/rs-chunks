@@ -32,6 +32,10 @@ pub struct DocParagraph {
     /// Row/column/cell counts of the table this paragraph renders. Set only on
     /// a `Table` paragraph, which holds a whole table (TECH_DEBT #12).
     pub table: Option<TableShape>,
+    /// The table's cells as read, each row its own length (the pipe table in
+    /// `content` pads them). Set only on a `Table` paragraph; the structured
+    /// JSON is built from it.
+    pub table_rows: Option<Vec<Vec<String>>>,
 }
 
 impl DocParagraph {
@@ -53,6 +57,7 @@ impl DocParagraph {
             page_index,
             list_level: None,
             table: None,
+            table_rows: None,
         }
     }
 }
@@ -207,6 +212,7 @@ pub fn extract_paragraphs_indexed(
                         page_index: declares_pages.then_some(page_index),
                         list_level: None,
                         table: Some(shape),
+                        table_rows: Some(table.rows.clone()),
                     },
                 ));
             }
@@ -315,6 +321,7 @@ fn classify_paragraph(
         page_index: None,
         list_level,
         table: None,
+        table_rows: None,
     })
 }
 
