@@ -143,6 +143,9 @@ pub struct Location {
     pub range: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<u32>,
+    /// The record of a JSON / JSON Lines file the block came from, from 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<u32>,
 }
 
 impl Location {
@@ -369,6 +372,21 @@ impl Block {
             | Block::SectionBreak { common } => common,
         }
     }
+
+    pub fn common_mut(&mut self) -> &mut Common {
+        match self {
+            Block::Heading { common, .. }
+            | Block::Paragraph { common, .. }
+            | Block::List { common, .. }
+            | Block::Table { common, .. }
+            | Block::Image { common, .. }
+            | Block::Drawing { common, .. }
+            | Block::Code { common, .. }
+            | Block::TextBox { common, .. }
+            | Block::PageBreak { common }
+            | Block::SectionBreak { common } => common,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -434,6 +452,26 @@ pub struct SheetTable {
 pub struct NamedRange {
     pub name: String,
     pub range: String,
+}
+
+/// One message of a mailbox (`.mbox`), in file order.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Message {
+    /// Its number in the mailbox, as the markdown's `Message N` heading.
+    pub number: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_reply_to: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<String>,
 }
 
 /// One content document of a book (an EPUB spine item), in reading order.
@@ -504,6 +542,9 @@ pub struct Annotations {
     /// One record per chapter, in reading order, empty ones included.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chapters: Vec<Chapter>,
+    /// One record per message of a mailbox, in file order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<Message>,
 }
 
 impl Annotations {
@@ -516,6 +557,7 @@ impl Annotations {
             && self.slides.is_empty()
             && self.sheets.is_empty()
             && self.chapters.is_empty()
+            && self.messages.is_empty()
     }
 }
 

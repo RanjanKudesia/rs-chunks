@@ -21,13 +21,19 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
     let raw = crate::text_encoding::decode_text(bytes).0;
     let body = strip_front_matter(&raw);
     let metadata = front_matter(&raw[..raw.len() - body.len()]);
-    let parsed = parse_markdown_blocks_unbounded(body);
-    let sources = sources(body, &parsed.iter().map(|b| b.content.as_str()).collect::<Vec<_>>());
+    Document { schema: SCHEMA.into(), format: "md".into(), metadata, pagination: None, blocks: blocks(body), annotations: Default::default() }
+}
+
+/// A markdown text's blocks (before size bounding), each with its `source`
+/// span: joined in order, the sources are `text`.
+pub(crate) fn blocks(text: &str) -> Vec<Block> {
+    let parsed = parse_markdown_blocks_unbounded(text);
+    let sources = sources(text, &parsed.iter().map(|b| b.content.as_str()).collect::<Vec<_>>());
     let mut b = Builder::default();
     for (block, source) in parsed.iter().zip(sources) {
         b.push(block, source);
     }
-    Document { schema: SCHEMA.into(), format: "md".into(), metadata, pagination: None, blocks: b.out, annotations: Default::default() }
+    b.out
 }
 
 /// Each block's span of `body`: from the line it starts on to the line the

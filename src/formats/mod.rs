@@ -5,6 +5,7 @@ pub(crate) mod odraw;
 pub(crate) mod ooxml_runs;
 pub(crate) mod opc_props;
 pub(crate) mod pipeline;
+pub(crate) mod pipeline_json;
 
 pub mod csv;
 pub mod doc;

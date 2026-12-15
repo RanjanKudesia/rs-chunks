@@ -787,7 +787,8 @@ mod tests {
 /// the structure this output exists to keep.
 pub const JSON_FORMATS: &[&str] = &[
     "docx", "docm", "dotx", "dotm", "pdf", "pptx", "potx", "potm", "ppsx", "ppsm", "xlsx", "xls", "xlsm", "xlsb", "ods",
-    "xltx", "xltm", "csv", "tsv", "html", "htm", "epub", "md", "txt",
+    "xltx", "xltm", "csv", "tsv", "html", "htm", "epub", "md", "txt", "eml", "mbox", "msg", "odt", "odp", "rtf", "ipynb",
+    "json", "jsonl", "ndjson",
 ];
 
 /// The structured document for a file's bytes, as compact JSON
@@ -806,6 +807,12 @@ pub fn get_json_from_bytes(data: &[u8], filename: &str) -> Result<String> {
             "epub" => formats::epub::to_document_from_bytes(data)?,
             "md" => formats::md::to_document_from_bytes(data)?,
             "txt" => formats::txt::to_document_from_bytes(data)?,
+            "eml" | "mbox" => formats::eml::to_document_from_bytes(data, filename)?,
+            "msg" => formats::msg::to_document_from_bytes(data)?,
+            "odt" | "odp" => formats::odf::to_document_from_bytes(data, filename)?,
+            "rtf" => formats::rtf::to_document_from_bytes(data)?,
+            "ipynb" => formats::ipynb::to_document_from_bytes(data)?,
+            "json" | "jsonl" | "ndjson" => formats::json::to_document_from_bytes(data, filename)?,
             other => {
                 return Err(ChunkError::Unsupported(format!(
                     "get_json does not support '.{other}' yet (supported: {})",
@@ -864,6 +871,12 @@ pub fn chunk_document(
             "epub" => formats::epub::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
             "md" => formats::md::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
             "txt" => formats::txt::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "eml" | "mbox" => formats::eml::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "msg" => formats::msg::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "odt" | "odp" => formats::odf::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "rtf" => formats::rtf::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "ipynb" => formats::ipynb::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
+            "json" | "jsonl" | "ndjson" => formats::json::chunk_document(&doc, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page),
             other => Err(unsupported_document(other)),
         }
     })
@@ -884,6 +897,7 @@ pub fn render_markdown(json: &str) -> Result<String> {
             "epub" => Ok(formats::epub::markdown_from_document(&doc)),
             "md" => Ok(formats::md::markdown_from_document(&doc)),
             "txt" => Ok(formats::txt::markdown_from_document(&doc)),
+            "eml" | "mbox" | "msg" | "odt" | "odp" | "rtf" | "ipynb" | "json" | "jsonl" | "ndjson" => Ok(formats::md::lower::body(&doc.blocks)),
             other => Err(unsupported_document(other)),
         }
     })
