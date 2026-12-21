@@ -29,6 +29,7 @@ pub(super) fn indexed_paragraphs(blocks: Vec<DocxBlock>) -> Vec<IndexedParagraph
             heading_level: ev.heading_level,
             is_list: ev.is_list,
             is_table: ev.is_table,
+            json_id: ev.json_id,
         })
         .collect()
 }
@@ -88,6 +89,7 @@ pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
                 heading_level,
                 is_list,
                 is_table,
+                json_id: block.json_id,
             });
         } else if !matches!(signal, PageBreakSignal::None) {
             // Paragraph is too short to emit, but it carries a page-break
@@ -170,6 +172,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                         heading_level,
                         is_list,
                         is_table: false,
+                        json_id: block.json_id,
                     }));
                 } else if !matches!(signal, PageBreakSignal::None) {
                     if let Some(ParaOrImage::Para(last)) = items.last_mut() {
@@ -212,6 +215,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                         heading_level: None,
                         is_list: false,
                         is_table: true,
+                        json_id: block.json_id,
                     }));
                 }
                 // Pictures inside table cells are content like any other. (#71)
@@ -302,12 +306,16 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     if !numbered {
         return Ok((blocks, pager, sections));
     }
-    let numbering = super::docx_aux::read_zip_entry(&mut archive, "word/numbering.xml", MAX_NUMBERING_BYTES)
+    let numbering = read_numbering(archive);
+    Ok((number_paragraphs(blocks, &numbering), pager, sections))
+}
+
+pub(super) fn read_numbering<R: std::io::Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> super::numbering::Numbering {
+    super::docx_aux::read_zip_entry(archive, "word/numbering.xml", MAX_NUMBERING_BYTES)
         .ok()
         .flatten()
         .map(|x| super::numbering::Numbering::parse(&x))
-        .unwrap_or_default();
-    Ok((number_paragraphs(blocks, &numbering), pager, sections))
+        .unwrap_or_default()
 }
 
 const MAX_NUMBERING_BYTES: u64 = 10 * 1024 * 1024;

@@ -12,6 +12,7 @@ mod json;
 mod lower;
 mod lower_table;
 mod para_state;
+mod provenance;
 mod rich;
 mod page_aware;
 mod section;

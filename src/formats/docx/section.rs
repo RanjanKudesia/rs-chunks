@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
 use super::common::{DocxBlock, DocxBlockKind};
+use super::provenance::{split_ids, Prov};
 use super::source::{Needs, Source};
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -21,6 +22,7 @@ struct DocumentBlock {
     block_type: BlockType,
     text: String,
     heading_level: Option<u32>,
+    prov: Prov,
     /// `(rid, alt)` per image, in order — every one, not just the first (#13).
     images: Vec<(Option<String>, Option<String>)>,
 }
@@ -30,7 +32,7 @@ struct SectionState {
     heading: String,
     level: u32,
     path: Vec<String>,
-    lines: Vec<String>,
+    lines: Vec<(Prov, String)>,
     /// Position of this section's heading in the document.
     ///
     /// Sections are *closed* in the reverse of the order they open — a nested
@@ -93,6 +95,7 @@ fn lower_blocks(raw: Vec<DocxBlock>) -> Vec<DocumentBlock> {
                         block_type: BlockType::Table,
                         text: table_text,
                         heading_level: None,
+                        prov: block.prov(),
                         images: super::image_list::image_slots(&block),
                     });
                 }
@@ -128,6 +131,7 @@ fn lower_blocks(raw: Vec<DocxBlock>) -> Vec<DocumentBlock> {
                     block_type,
                     text: normalized,
                     heading_level,
+                    prov: block.prov(),
                     images: super::image_list::image_slots(&block),
                 });
             }
@@ -174,7 +178,7 @@ fn parse_heading_level(style_val: Option<&str>, outline_level: Option<u32>) -> O
 }
 fn build_section_chunks(blocks: Vec<DocumentBlock>) -> Vec<ChunkRecordInput> {
     let mut chunks = Vec::new();
-    let mut preamble_lines: Vec<String> = Vec::new();
+    let mut preamble_lines: Vec<(Prov, String)> = Vec::new();
     let mut sections: Vec<SectionState> = Vec::new();
     let mut seen_heading = false;
     // Sections are collected as they close and sorted back into document order
@@ -206,7 +210,7 @@ fn build_section_chunks(blocks: Vec<DocumentBlock>) -> Vec<ChunkRecordInput> {
                 heading: heading.clone(),
                 level,
                 path,
-                lines: vec![heading],
+                lines: vec![(block.prov, heading)],
                 order: next_order,
             });
             next_order += 1;
@@ -219,9 +223,9 @@ fn build_section_chunks(blocks: Vec<DocumentBlock>) -> Vec<ChunkRecordInput> {
         }
 
         if let Some(current) = sections.last_mut() {
-            current.lines.push(line);
+            current.lines.push((block.prov, line));
         } else if !seen_heading {
-            preamble_lines.push(line);
+            preamble_lines.push((block.prov, line));
         }
     }
 
@@ -262,9 +266,9 @@ fn emit_section_chunks(
     heading: &str,
     level: u32,
     path: &[String],
-    lines: &[String],
+    lines: &[(Prov, String)],
 ) {
-    let full_content = lines.join("\n").trim().to_string();
+    let full_content = lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n").trim().to_string();
     if full_content.is_empty() {
         return;
     }
@@ -272,8 +276,10 @@ fn emit_section_chunks(
     let mut splits = split_text_by_max_chars(&full_content, MAX_SECTION_CHARS);
     super::runs::rebalance_emphasis(&mut splits);
     let total = splits.len();
+    let parts: Vec<(usize, &str)> = lines.iter().flat_map(|(p, l)| p.parts(l)).collect();
+    let ids = split_ids(&parts, &splits);
 
-    for (idx, content) in splits.into_iter().enumerate() {
+    for (idx, (content, ids)) in splits.into_iter().zip(ids).enumerate() {
         let mut metadata = json!({
             "section_heading": heading,
             "section_level": level,
@@ -291,6 +297,7 @@ fn emit_section_chunks(
             }
         }
 
+        crate::shared::put_blocks(&mut metadata, ids);
         out.push(ChunkRecordInput { content, metadata });
     }
 }

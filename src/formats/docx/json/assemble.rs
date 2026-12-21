@@ -68,6 +68,10 @@ fn text_and_spans(rich: Option<&Rich>, fallback: &str, ctx: &Ctx) -> (String, Ve
     }
     spans.retain(|s| !s.text.is_empty());
     let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+    if text.trim().is_empty() {
+        // Nothing but spaces in differing formats: no text, as in chunks.
+        return (fallback.trim().to_string(), Vec::new());
+    }
     if spans.iter().all(Span::is_plain) {
         spans.clear();
     }
@@ -129,10 +133,11 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
 
     for (idx, b) in blocks.iter().enumerate() {
         let rich = b.rich.as_deref();
-        if rich.is_some_and(|r| r.continuation) {
+        // Line 2+ of a soft-broken paragraph: its first block's spans hold it.
+        if b.continuation {
             continue;
         }
-        let in_box = rich.is_some_and(|r| r.in_text_box);
+        let in_box = b.in_text_box;
         if !in_box && !boxed.is_empty() {
             let (id, path, page) = box_id.take().expect("reserved when the box opened");
             out.push(Block::TextBox { common: place(id, section, page, &path, ctx), blocks: std::mem::take(&mut boxed) });
@@ -148,7 +153,12 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             DocxBlockKind::Table => {
                 if let Some(t) = rich.and_then(|r| r.table.as_ref()) {
                     anchors.insert(idx, next_id);
+                    // Ids for everything it could nest, used or not (a cell
+                    // covered by a merge nests nothing here), so the chunk
+                    // modes can count them without the grid (`provenance`).
+                    let reserved = next_id + 1 + (b.pictures + b.nested_tables) as usize;
                     let mut tb = table::build(t, &mut next_id, ctx.image_names);
+                    next_id = reserved;
                     if let Block::Table { common, .. } = &mut tb {
                         *common = Common { control: control_of(rich), ..place(common.id, section, page, &path_of(&outline), ctx) };
                     }

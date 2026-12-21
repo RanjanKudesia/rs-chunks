@@ -249,6 +249,8 @@ impl RowStreamState {
                     "actual_row_count": actual_row_count,
                     "chunk_index": chunk_index,
                     "skipped_sheets": self.skipped_sheets.clone(),
+                    // A sheet's table block is numbered by the sheet (`json`).
+                    "blocks": [sheet_index],
                 }),
             });
         }
@@ -350,6 +352,8 @@ impl SlidingWindowStreamState {
                     "col_count": col_count,
                     "chunk_index": chunk_index,
                     "skipped_sheets": self.skipped_sheets.clone(),
+                    // A sheet's table block is numbered by the sheet (`json`).
+                    "blocks": [sheet_index],
                 }),
             });
         }

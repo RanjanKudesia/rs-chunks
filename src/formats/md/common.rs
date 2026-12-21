@@ -16,7 +16,7 @@ pub use crate::shared::{has_keyword_overlap, split_at_sentences, tokenize_keywor
 /// Only a fence at the very start counts, and only `---`; a `---` later in the
 /// document is a horizontal rule or a setext underline and must stay one. An
 /// unterminated fence is left alone rather than swallowing the whole document.
-pub(super) fn decode_body(bytes: &[u8]) -> String {
+pub(crate) fn decode_body(bytes: &[u8]) -> String {
     let text = crate::text_encoding::decode_text(bytes).0;
     strip_front_matter(&text).to_string()
 }
@@ -219,6 +219,9 @@ pub struct MdBlock {
     /// wherever the block does, including through the builders that buffer
     /// blocks and flush them later.
     pub index: usize,
+    /// Position of the block this one came from before size bounding split
+    /// it, which `origins` turns into the structured document's ids.
+    pub source: usize,
 }
 
 // ── Chunk output ──────────────────────────────────────────────────────────────
@@ -378,6 +381,7 @@ fn bound_block_size(blocks: Vec<MdBlock>) -> Vec<MdBlock> {
                 block_type: block.block_type,
                 content: part,
                 index: 0,
+                source: block.source,
             });
         }
     }
@@ -395,7 +399,15 @@ pub fn parse_markdown_blocks(text: &str) -> Vec<MdBlock> {
 /// `Vec`, which is a whole-document operation and one of the three things that
 /// stopped a builder resuming mid-document ([#87](TECH_DEBT.md)).
 pub(crate) fn parse_blocks_from(text: &str, first_index: usize) -> Vec<MdBlock> {
-    let mut blocks = bound_block_size(parse_markdown_blocks_unbounded(text));
+    bounded(parse_markdown_blocks_unbounded(text), first_index)
+}
+
+/// Size-bound the reader's blocks and number the result from `first_index`.
+pub(super) fn bounded(mut unbounded: Vec<MdBlock>, first_index: usize) -> Vec<MdBlock> {
+    for (i, b) in unbounded.iter_mut().enumerate() {
+        b.source = i;
+    }
+    let mut blocks = bound_block_size(unbounded);
     // Numbered after bounding, because bounding is what splits an oversized
     // block into several and the builders see the result.
     for (offset, block) in blocks.iter_mut().enumerate() {
@@ -431,6 +443,7 @@ pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
                     block_type: MdBlockType::Code,
                     content: code.join("\n").trim().to_string(),
                     index: 0,
+                    source: 0,
                 });
                 code.clear();
                 in_code_fence = false;
@@ -466,6 +479,7 @@ pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
                 block_type: MdBlockType::Heading,
                 content: format!("{}\n{}", compact, lines[i + 1].trim()),
                 index: 0,
+                source: 0,
             });
             i += 2;
             continue;
@@ -477,6 +491,7 @@ pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
                 block_type: MdBlockType::Heading,
                 content: compact.to_string(),
                 index: 0,
+                source: 0,
             });
             i += 1;
             continue;
@@ -527,6 +542,7 @@ pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
             block_type: MdBlockType::Code,
             content: code.join("\n").trim().to_string(),
             index: 0,
+            source: 0,
         });
     }
 
@@ -558,6 +574,7 @@ pub fn flush_paragraph(blocks: &mut Vec<MdBlock>, paragraph: &mut Vec<String>) {
             block_type: MdBlockType::Paragraph,
             content,
             index: 0,
+            source: 0,
         });
     }
 }
@@ -570,6 +587,7 @@ pub fn flush_list(blocks: &mut Vec<MdBlock>, list: &mut Vec<String>) {
             block_type: MdBlockType::List,
             content,
             index: 0,
+            source: 0,
         });
     }
 }
@@ -625,6 +643,7 @@ pub fn flush_table(blocks: &mut Vec<MdBlock>, table: &mut Vec<String>) {
         },
         content,
         index: 0,
+        source: 0,
     });
 }
 
@@ -697,6 +716,33 @@ pub(crate) fn indent_width(line: &str) -> usize {
         .take_while(|c| *c == ' ' || *c == '\t')
         .map(|c| if c == '\t' { 4 } else { 1 })
         .sum()
+}
+
+/// Whether a block's text is all markup (`<br>`, `</div>`, a bare image), so
+/// a chunk whose span covers it holds nothing of it.
+pub(super) fn is_blank(b: &MdBlock) -> bool {
+    if !matches!(b.block_type, MdBlockType::Paragraph | MdBlockType::List) {
+        return false;
+    }
+    // Stripping is the slow, exact answer; text outside a tag, before
+    // anything that could swallow it (an image, an entity, a link with no
+    // words), is a quick no.
+    let list = b.block_type == MdBlockType::List;
+    'lines: for line in b.content.lines() {
+        let line = if list { strip_list_prefix(line.trim_start()) } else { line };
+        let mut in_tag = false;
+        for c in line.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                _ if in_tag => {}
+                '!' | '&' | '\\' | ']' => break 'lines,
+                c if c.is_alphanumeric() => return false,
+                _ => {}
+            }
+        }
+    }
+    strip_block_content(&b.content, list).trim().is_empty()
 }
 
 pub fn strip_block_content(text: &str, strip_bullets: bool) -> String {

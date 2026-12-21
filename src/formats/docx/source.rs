@@ -62,7 +62,18 @@ impl Source {
         let mut archive =
             ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
         let numbered = matches!(needs, Needs::BlocksNumbered | Needs::Markdown);
-        let (blocks, pager, section_refs) = super::block_api::blocks_from_archive(&mut archive, false, numbered)?;
+        let (mut blocks, pager, section_refs) = super::block_api::blocks_from_archive(&mut archive, false, numbered)?;
+        if needs != Needs::Markdown {
+            let mut numbering = None;
+            super::provenance::assign_ids(&mut blocks, |b| match &b.number {
+                Some(n) => n.ordered,
+                None => super::numbering::is_ordered(
+                    numbering.get_or_insert_with(|| super::block_api::read_numbering(&mut archive)),
+                    b.num_id.filter(|&id| id != 0),
+                    b.heading_style.as_deref(),
+                ),
+            });
+        }
         let mut aux = Aux::default();
         if matches!(needs, Needs::Structural | Needs::Markdown) {
             let notes = |archive: &mut ZipArchive<Cursor<&[u8]>>, part: &str, tag: &str| {

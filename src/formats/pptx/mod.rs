@@ -14,6 +14,7 @@ mod md_render;
 mod md_slide_parse;
 mod page_aware;
 mod presentation;
+mod provenance;
 mod section;
 mod semantic;
 mod sentence;
@@ -138,7 +139,11 @@ fn chunk_source(
         "sliding_window" => sliding_window::build_sliding_window_chunks(src, window_size, overlap),
         _ => structural::build_structural_chunks(src),
     };
-    res.map(to_chunks).map_err(ChunkError::Parse)
+    res.map(|mut records| {
+        provenance::stamp(src, mode, &mut records);
+        to_chunks(records)
+    })
+    .map_err(ChunkError::Parse)
 }
 
 /// The structured document for a PowerPoint file (`get_json`).

@@ -41,6 +41,8 @@ pub(crate) struct Loaded {
     /// ([#46](TECH_DEBT.md)). `None` for a format that has no records, and then
     /// no chunk gains a `record_range`.
     pub records: Option<Vec<usize>>,
+    /// The structured document's ids for `markdown`'s blocks.
+    pub ids: md::origins::BlockIds,
 }
 
 /// The records a span of markdown blocks came from, as an inclusive 0-based
@@ -86,13 +88,14 @@ fn build_records(
     if loaded.markdown.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let records = md::build_records_from_bytes(
-        loaded.markdown.as_bytes(),
+    let records = md::build_records(
+        &loaded.markdown,
         mode,
         window_size,
         overlap,
         sentences_per_chunk,
         paragraphs_per_page,
+        &loaded.ids,
     )?;
     let mut out = Vec::with_capacity(records.len());
     for spanned in records.into_iter() {

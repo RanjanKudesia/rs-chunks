@@ -59,7 +59,15 @@ fn stream_matches_batch_for_every_mode() {
                     for (i, (b, s)) in batch.iter().zip(&streamed).enumerate() {
                         assert_eq!(b.content, s.content, "{name} :: {mode}: content of chunk {i}");
                         assert_eq!(b.content_type, s.content_type, "{name} :: {mode}: type of chunk {i}");
-                        assert_eq!(b.metadata, s.metadata, "{name} :: {mode}: metadata of chunk {i}");
+                        // The one difference: `default` streams a page at a time,
+                        // and the structured document's block ids depend on the
+                        // whole document's type sizes, so its stream has none.
+                        let mut b = b.metadata.clone();
+                        if *mode == "default" {
+                            let ids = b.as_object_mut().unwrap().remove("blocks");
+                            assert!(ids.is_some(), "{name}: batch chunk {i} names no blocks");
+                        }
+                        assert_eq!(b, s.metadata, "{name} :: {mode}: metadata of chunk {i}");
                     }
                     compared += 1;
                 }

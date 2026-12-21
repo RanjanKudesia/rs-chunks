@@ -15,6 +15,7 @@ const MAX_SECTION_CHARS: usize = 2000;
 
 struct SectionBody {
     parts: Vec<(String, &'static str)>,
+    ids: Vec<usize>,
     section_heading: String,
     section_level: u8,
     heading_path: Vec<String>,
@@ -108,6 +109,9 @@ fn flush_section(
         if content.is_empty() {
             continue;
         }
+        // A body of two or more parts is flushed before it would be split, so
+        // every piece of a split body is a piece of its one part.
+        let blocks = body.ids.clone();
         result.push(ChunkRecordInput {
             content_type: ContentType::Section, content: content.clone(),
             metadata: json!({
@@ -119,6 +123,7 @@ fn flush_section(
                 "chunk_index": *ci,
                 "document_metadata": { "source_type": "html", "total_input_blocks": total }
             }),
+            blocks,
         });
         *ci += 1;
     }
@@ -158,10 +163,12 @@ pub fn build_section_chunks(blocks: Vec<super::common::HtmlBlock>) -> Result<Vec
                     "paragraph_count": 0, "block_types": ["heading"], "chunk_index": chunk_index,
                     "document_metadata": { "source_type": "html", "total_input_blocks": total }
                 }),
+                blocks: vec![block.id],
             });
             chunk_index += 1;
             current = Some(SectionBody {
                 parts: Vec::new(),
+                ids: Vec::new(),
                 section_heading: text,
                 section_level: level,
                 heading_path: heading_path_strings(&heading_stack),
@@ -170,6 +177,7 @@ pub fn build_section_chunks(blocks: Vec<super::common::HtmlBlock>) -> Result<Vec
             let bts = block_type_str(block.block_type);
             let a = current.get_or_insert_with(|| SectionBody {
                 parts: Vec::new(),
+                ids: Vec::new(),
                 section_heading: "Preamble".to_string(),
                 section_level: current_section_level(&heading_stack),
                 heading_path: heading_path_strings(&heading_stack),
@@ -184,17 +192,17 @@ pub fn build_section_chunks(blocks: Vec<super::common::HtmlBlock>) -> Result<Vec
                 flush_section(&mut result, body, &mut chunk_index, total);
                 current = Some(SectionBody {
                     parts: Vec::new(),
+                    ids: Vec::new(),
                     section_heading: next.0,
                     section_level: next.1,
                     heading_path: next.2,
                 });
-                current
-                    .as_mut()
-                    .unwrap()
-                    .parts
-                    .push((block.content.clone(), bts));
+                let c = current.as_mut().unwrap();
+                c.parts.push((block.content.clone(), bts));
+                c.ids.push(block.id);
             } else {
                 a.parts.push((block.content.clone(), bts));
+                a.ids.push(block.id);
             }
         }
     }

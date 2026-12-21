@@ -64,6 +64,7 @@ fn load_bytes(bytes: &[u8]) -> Result<Loaded> {
         images: doc.images,
         metadata,
         records: None,
+        ids: Default::default(),
     })
 }
 

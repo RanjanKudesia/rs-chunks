@@ -112,11 +112,37 @@ fn first_diff(a: &str, b: &str) -> String {
     String::new()
 }
 
+/// `check` on every file, spread over the cores.
+fn over<T: Send>(files: Vec<std::path::PathBuf>, check: impl Fn(&std::path::Path) -> T + Sync) -> Vec<T> {
+    let queue = std::sync::Mutex::new(files.into_iter());
+    let found = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) {
+            s.spawn(|| {
+                while let Some(f) = { let next = queue.lock().unwrap().next(); next } {
+                    let r = check(&f);
+                    found.lock().unwrap().push(r);
+                }
+            });
+        }
+    });
+    found.into_inner().unwrap()
+}
+
 #[test]
 fn chunks_and_markdown_from_json_equal_the_file() {
+    let results = over(fixtures(), equal_the_file);
+    let checked = results.iter().filter(|(_, read)| *read).count();
+    let mut failures: Vec<String> = results.into_iter().flat_map(|(f, _)| f).collect();
+    failures.sort();
+    assert!(checked >= 60, "only {checked} fixtures produced JSON");
+    assert!(failures.is_empty(), "{} of {} checks differ:\n{}", failures.len(), checked * 8, failures.join("\n"));
+}
+
+/// One file's differences, and whether it has a JSON document at all.
+fn equal_the_file(f: &std::path::Path) -> (Vec<String>, bool) {
     let mut failures: Vec<String> = Vec::new();
-    let mut checked = 0;
-    for f in fixtures() {
+    {
         let p = f.to_str().unwrap();
         let name = f.strip_prefix(f.parent().unwrap().parent().unwrap()).unwrap().display().to_string();
         let json = match chunks_rs::get_json(p) {
@@ -125,12 +151,11 @@ fn chunks_and_markdown_from_json_equal_the_file() {
                 if chunks_rs::get_chunks(p, "default", 3, 1, 3, 15).is_ok() {
                     failures.push(format!("{name}: get_json failed but get_chunks did not: {e}"));
                 }
-                continue;
+                return (failures, false);
             }
         };
         let md_file = chunks_rs::get_markdown(p).map_err(|e| e.to_string());
         let md_json = chunks_rs::render_markdown(&json).map_err(|e| e.to_string());
-        checked += 1;
         if md_file != md_json && !known(&name, "markdown") {
             let (a, b) = (md_file.clone().unwrap_or_default(), md_json.clone().unwrap_or_else(|e| e));
             let at = a.lines().zip(b.lines()).position(|(x, y)| x != y).unwrap_or(a.lines().count().min(b.lines().count()));
@@ -158,8 +183,7 @@ fn chunks_and_markdown_from_json_equal_the_file() {
             }
         }
     }
-    assert!(checked >= 60, "only {checked} fixtures produced JSON");
-    assert!(failures.is_empty(), "{} of {} checks differ:\n{}", failures.len(), checked * 8, failures.join("\n"));
+    (failures, true)
 }
 
 /// get_json -> from_json -> to_json is the identity: reading a document back
@@ -336,4 +360,201 @@ fn a_markdown_edit_is_rendered_from_its_fields() {
     assert_eq!(md, "# Renamed\n\nHello   *world*.\n\n- a\n- b\n");
     let chunks = chunks_rs::chunk_document(&doc.to_string(), "section", 3, 1, 3, 15).unwrap();
     assert!(chunks.iter().any(|c| c.content.contains("Renamed")));
+}
+
+/// Words a block or chunk holds: lowercase alphanumeric runs of 3+ chars,
+/// or of any length when they are not ASCII (`八月` is a word).
+/// Every alphanumeric run, however short: a sentence window can hold just
+/// "St." of the next paragraph.
+fn all_words(s: &str) -> std::collections::HashSet<String> {
+    s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect()
+}
+
+fn words(s: &str) -> std::collections::HashSet<String> {
+    s.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 3 || !w.is_ascii()).map(|w| w.to_lowercase()).collect()
+}
+
+/// An edited document keeps its own ids, whatever the edit does to the
+/// text's structure: drop the first block, or every third one (which merges
+/// lists and paragraphs around it), or renumber and reverse-thin them, and
+/// each chunk must still name the edited document's blocks by those ids.
+fn edits(
+    name: &str,
+    doc: &serde_json::Value,
+    by_id: &std::collections::HashMap<u64, &serde_json::Value>,
+    strangers: &dyn Fn(u64, &str) -> bool,
+    failures: &mut Vec<String>,
+) {
+    let total = doc["blocks"].as_array().unwrap().len();
+    if !(2..5000).contains(&total) {
+        return;
+    }
+    let edits: [(&str, &dyn Fn(usize) -> bool); 3] = [("drop first", &|i| i != 0), ("drop thirds", &|i| i % 3 != 1), ("last half", &|i| i >= total / 2)];
+    for (what, keep) in edits {
+        let mut edited = doc.clone();
+        let mut i = 0;
+        edited["blocks"].as_array_mut().unwrap().retain(|_| {
+            i += 1;
+            keep(i - 1)
+        });
+        let left: std::collections::HashSet<u64> = edited["blocks"].as_array().unwrap().iter().map(|b| b["id"].as_u64().unwrap()).collect();
+        let json = edited.to_string();
+        for m in modes_for(name) {
+            let Ok(chunks) = chunks_rs::chunk_document(&json, m, 3, 1, 3, 15) else { continue };
+            for (i, c) in chunks.iter().enumerate() {
+                for id in c.metadata.get("blocks").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_u64()) {
+                    if !left.contains(&id) {
+                        failures.push(format!("{name} edited ({what}) {m} #{i}: id {id} is not a block of the edited document"));
+                    } else if by_id.contains_key(&id) && strangers(id, &c.content) && !(*m == "sentence" && c.metadata["blocks"].as_array().unwrap().len() > 1) && !(by_id[&id]["type"] == "table" && c.content.contains('|')) {
+                        // (Or a table's part that holds only empty cells.)
+                        // (Paragraphs an edit runs together are one to the
+                        // sentence mode, which then names them all.)
+                        failures.push(format!("{name} edited ({what}) {m} #{i}: block {id} shares no word with the chunk"));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether a chunk that shares no whole word with a block still holds a piece
+/// of it: the block's end opens the chunk, its start closes it, or one is
+/// inside the other (`_.`, `*/*`, half a word cut at a size limit).
+fn edges_meet(block: &str, chunk: &str) -> bool {
+    let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace() && !matches!(c, '*' | '|' | '\\')).collect::<String>();
+    let (b, c) = (bare(block), bare(chunk));
+    let meet = |a: &str, z: &str| z.char_indices().map(|(i, ch)| i + ch.len_utf8()).take(200).any(|n| a.ends_with(&z[..n]));
+    !b.is_empty() && (b.contains(&c) || c.contains(&b) || meet(&b, &c) || meet(&c, &b))
+}
+
+/// All the text a top-level block holds, its items, cells and children
+/// included; with `marks`, also what chunks write for a picture or drawing.
+fn block_text(b: &serde_json::Value, marks: bool) -> String {
+    let mut out = String::new();
+    // How chunk text marks a drawing or a picture: "Chart", "[Image: alt]".
+    if marks && matches!(b["type"].as_str(), Some("drawing" | "image")) {
+        out.push_str("Chart Image ");
+        out.push_str(b["alt"].as_str().unwrap_or(""));
+        out.push(' ');
+    }
+    if let Some(t) = b["text"].as_str() {
+        out.push_str(t);
+        out.push(' ');
+    }
+    for it in b["items"].as_array().into_iter().flatten() {
+        out.push_str(it["text"].as_str().unwrap_or(""));
+        out.push(' ');
+    }
+    for r in b["rows"].as_array().into_iter().flatten() {
+        for c in r["cells"].as_array().into_iter().flatten() {
+            out.push_str(c["text"].as_str().unwrap_or(""));
+            out.push(' ');
+            for nested in c["blocks"].as_array().into_iter().flatten() {
+                out.push_str(&block_text(nested, marks));
+            }
+        }
+    }
+    for c in b["blocks"].as_array().into_iter().flatten() {
+        out.push_str(&block_text(c, marks));
+    }
+    out
+}
+
+/// Chunk → block provenance (`metadata.blocks`, phase 5.1), on every fixture
+/// of every family that emits it:
+/// - every listed id is a top-level block of the file's JSON;
+/// - every listed block shares a word with its chunk;
+/// - in `default` mode every block with words is in some chunk's `blocks`.
+#[test]
+fn chunk_provenance_points_at_the_right_blocks() {
+    // `PROV_FILTER=excel/` checks one family while it is being built;
+    // `PROV_MAX_MB=20` leaves out the giants.
+    let only = std::env::var("PROV_FILTER").unwrap_or_default();
+    let max: u64 = std::env::var("PROV_MAX_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(u64::MAX >> 20);
+    let mut files = fixtures();
+    files.retain(|f| std::fs::metadata(f).is_ok_and(|m| m.len() >> 20 < max));
+    let mut without = std::collections::BTreeSet::new();
+    let mut failures = Vec::new();
+    for (f, w) in over(files, |f| provenance_of(f, &only)) {
+        failures.extend(f);
+        without.extend(w);
+    }
+    failures.sort();
+    eprintln!("formats without provenance yet: {without:?}");
+    assert!(failures.is_empty(), "{} provenance failures:\n{}", failures.len(), failures.iter().take(400).cloned().collect::<Vec<_>>().join("\n"));
+}
+
+/// One file's failures, and its extension if a chunk of it has no `blocks`.
+fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String>) {
+    let mut failures: Vec<String> = Vec::new();
+    let mut without = None;
+    {
+        let p = f.to_str().unwrap();
+        let name = f.strip_prefix(f.parent().unwrap().parent().unwrap()).unwrap().display().to_string();
+        if !name.contains(only) {
+            return (failures, without);
+        }
+        let Ok(json) = chunks_rs::get_json(p) else { return (failures, without) };
+        let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let by_id: std::collections::HashMap<u64, &serde_json::Value> =
+            doc["blocks"].as_array().unwrap().iter().map(|b| (b["id"].as_u64().unwrap(), b)).collect();
+        // Once per block: a sheet's table is named by thousands of chunks.
+        let text_of: std::collections::HashMap<u64, (std::collections::HashSet<String>, std::collections::HashSet<String>)> =
+            by_id.iter().map(|(id, b)| { let t = block_text(b, true); (*id, (words(&t), all_words(&t))) }).collect();
+        // No word in common, long or short; nothing to compare is not a miss.
+        let strangers = |id: u64, content: &str| {
+            let (want, any) = &text_of[&id];
+            let have = words(content);
+            !want.is_empty() && !have.is_empty() && want.is_disjoint(&have) && any.is_disjoint(&all_words(content)) && !edges_meet(&block_text(by_id[&id], true), content) && !edges_meet(by_id[&id]["source"].as_str().unwrap_or(""), content)
+        };
+        for m in modes_for(&name) {
+            let Ok(chunks) = chunks_rs::get_chunks(p, m, 3, 1, 3, 15) else { continue };
+            let mut covered = std::collections::HashSet::new();
+            // These modes read straight through, so chunks' blocks do too.
+            if name.starts_with("pdf/") && matches!(*m, "default" | "structural" | "section") {
+                let ends = |c: &chunks_rs::Chunk| { let ids = c.metadata["blocks"].as_array().unwrap(); Some((ids.first()?.as_u64()?, ids.last()?.as_u64()?)) };
+                let spans: Vec<(u64, u64)> = chunks.iter().filter_map(ends).collect();
+                if let Some(w) = spans.windows(2).find(|w| w[1].0 < w[0].1) {
+                    failures.push(format!("{name} {m}: names no block in order: {w:?}"));
+                }
+            }
+            for (i, c) in chunks.iter().enumerate() {
+                let Some(ids) = c.metadata.get("blocks").and_then(|v| v.as_array()) else {
+                    without = Some(name.rsplit('.').next().unwrap_or("").to_string());
+                    continue;
+                };
+                // PowerPoint only: speaker notes are annotations, and a named
+                // section's heading is its name.
+                let no_block = c.content.contains("[Notes]") || (*m == "section" && c.metadata.get("slide_range").is_some() && c.metadata["section_heading"] == c.content.as_str());
+                if ids.is_empty() && !no_block && c.content.chars().any(char::is_alphanumeric) {
+                    failures.push(format!("{name} {m} #{i}: names no block: {:?}", c.content.chars().take(60).collect::<String>()));
+                }
+                for id in ids.iter().filter_map(|v| v.as_u64()) {
+                    covered.insert(id);
+                    match by_id.get(&id) {
+                        None => failures.push(format!("{name} {m} #{i}: id {id} is not a top-level block")),
+                        Some(b) if matches!(b["type"].as_str(), Some("heading" | "paragraph" | "list")) && block_text(b, true).trim().is_empty() => {
+                            failures.push(format!("{name} {m} #{i}: block {id} has no text"));
+                        }
+                        Some(_) => {
+                            if strangers(id, &c.content) {
+                                failures.push(format!("{name} {m} #{i}: block {id} shares no word with the chunk"));
+                            }
+                        }
+                    }
+                }
+            }
+            if *m == "default" && !chunks.is_empty() && chunks.iter().all(|c| c.metadata.get("blocks").is_some()) {
+                for (id, b) in &by_id {
+                    if !words(&block_text(b, false)).is_empty() && !covered.contains(id) {
+                        failures.push(format!("{name} default: block {id} ({}) is in no chunk", b["type"]));
+                    }
+                }
+            }
+            if *m == "default" {
+                edits(&name, &doc, &by_id, &strangers, &mut failures);
+            }
+        }
+    }
+    (failures, without)
 }

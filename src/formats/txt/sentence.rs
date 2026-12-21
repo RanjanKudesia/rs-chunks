@@ -2,33 +2,24 @@ use serde_json::json;
 
 use super::common::{
     current_section_heading, extract_heading_text, heading_level_txt, heading_path_strings,
-    parse_txt_blocks, split_sentences, update_heading_stack, ChunkRecordInput, ContentType,
+    split_sentences, update_heading_stack, ChunkRecordInput, ContentType, TxtBlock,
 };
 
 struct IndexedSentence {
     text: String,
+    source: usize,
     paragraph_index: usize,
     section_heading: Option<String>,
     heading_path: Vec<String>,
 }
 
 pub fn build_sentence_chunks(
-    text: &str,
+    blocks: Vec<TxtBlock>,
     sentences_per_chunk: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
     if sentences_per_chunk == 0 {
         return Err("sentences_per_chunk must be greater than 0".to_string());
     }
-
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let blocks = parse_txt_blocks(&text);
     let total = blocks.len();
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
@@ -63,6 +54,7 @@ pub fn build_sentence_chunks(
                         "heading_path":           window[0].heading_path,
                         "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                     }),
+                    blocks: window.iter().map(|s| s.source).collect(),
                 });
                 *ci += 1;
             }
@@ -102,6 +94,7 @@ pub fn build_sentence_chunks(
                     "chunk_index":     chunk_index,
                     "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                 }),
+                blocks: vec![block.index],
             });
             chunk_index += 1;
         } else if block.content_type == ContentType::CodeBlock
@@ -123,6 +116,7 @@ pub fn build_sentence_chunks(
                     "chunk_index":     chunk_index,
                     "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                 }),
+                blocks: vec![block.index],
             });
             chunk_index += 1;
             para_index += 1;
@@ -136,6 +130,7 @@ pub fn build_sentence_chunks(
                 if !t.is_empty() {
                     sentences.push(IndexedSentence {
                         text: t,
+                        source: block.index,
                         paragraph_index: pi,
                         section_heading: sh.clone(),
                         heading_path: hp.clone(),
@@ -150,6 +145,7 @@ pub fn build_sentence_chunks(
             for s in split_sentences(&block.content) {
                 sentences.push(IndexedSentence {
                     text: s,
+                    source: block.index,
                     paragraph_index: pi,
                     section_heading: sh.clone(),
                     heading_path: hp.clone(),

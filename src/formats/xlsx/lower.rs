@@ -23,6 +23,7 @@ pub(super) fn book(doc: &Document) -> Book {
         .iter()
         .map(|s| BookSheet {
             name: s.name.clone(),
+            table_id: 0,
             range: s.error.clone().map_or_else(|| Ok(Range::empty()), Err),
             tables: Ok(s
                 .tables
@@ -66,8 +67,11 @@ pub(super) fn book(doc: &Document) -> Book {
             }
         }
         match sheets.iter_mut().find(|s| s.name == name) {
-            Some(s) => s.range = Ok(range),
-            None => sheets.push(BookSheet { name, range: Ok(range), tables: Ok(Vec::new()), ods_ranges: Ok(Vec::new()), table_names: Ok(Vec::new()) }),
+            Some(s) => {
+                s.range = Ok(range);
+                s.table_id = common.id;
+            }
+            None => sheets.push(BookSheet { name, table_id: common.id, range: Ok(range), tables: Ok(Vec::new()), ods_ranges: Ok(Vec::new()), table_names: Ok(Vec::new()) }),
         }
     }
     Book { ext, sheets, print_areas }

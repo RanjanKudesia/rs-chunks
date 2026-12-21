@@ -57,6 +57,10 @@ fn alt_chunk_placeholder(rid: String) -> DocxBlock {
         number: None,
         page: None,
         pictures: 0,
+        nested_tables: 0,
+        in_text_box: false,
+        json_id: 0,
+        image_ids: Vec::new(),
         rich: None,
     }
 }
@@ -81,6 +85,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     // Every picture in the outermost open table, repeats included (see
     // DocxBlock::pictures).
     let mut table_pictures: u32 = 0;
+    let mut table_nested: u32 = 0;
 
     let mut buf = Vec::new();
     let mut blocks: Vec<DocxBlock> = Vec::new();
@@ -194,13 +199,17 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             pager.break_before();
                         }
                     }
+                    b"txbxContent" if !empty => txbx_depth += 1,
                     b"sectPr" | b"titlePg" | b"headerReference" | b"footerReference" => {
                         sections.element(e, empty)
                     }
                     _ => {}
                 }
             }
-            Ok(Event::End(e)) => sections.end(e.local_name().as_ref()),
+            Ok(Event::End(e)) => match e.local_name().as_ref() {
+                b"txbxContent" => txbx_depth = txbx_depth.saturating_sub(1),
+                name => sections.end(name),
+            },
             _ => {}
         }
         match ev {
@@ -210,6 +219,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     if table_stack.is_empty() {
                         table_page = None;
                         table_pictures = 0;
+                        table_nested = 0;
                     }
                     table_stack.push(TableState::default());
                 } else if qname_eq(name, b"tr") {
@@ -468,8 +478,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     ps.subscript = false;
                 } else if qname_eq(name, b"rPr") && ps.in_run {
                     ps.in_rpr = true;
-                } else if RICH && qname_eq(name, b"txbxContent") {
-                    txbx_depth += 1;
                 } else if RICH && qname_eq(name, b"sdt") {
                     sdt_stack.push(RichControl::default());
                 } else if RICH && qname_eq(name, b"sdtPr") {
@@ -951,8 +959,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     ps.in_rpr = false;
                     ps.bold = false;
                     ps.italic = false;
-                } else if RICH && qname_eq(name, b"txbxContent") {
-                    txbx_depth = txbx_depth.saturating_sub(1);
                 } else if RICH && qname_eq(name, b"instrText") {
                     in_instr = false;
                 } else if RICH && qname_eq(name, b"fldSimple") {
@@ -1033,6 +1039,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     if let Some(mut state) = table_stack.pop() {
                         let rich_table = RichTable { rows: std::mem::take(&mut state.rich_rows) };
                         if let Some(parent) = table_stack.last_mut() {
+                            table_nested += 1;
                             parent.nested.push(rich_table.clone());
                             // Nested table: inline-flatten into the cell
                             // currently being built in the parent.
@@ -1074,11 +1081,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     number: None,
                                     page: table_page,
                                     pictures: table_pictures,
+                                    nested_tables: table_nested,
+                                    in_text_box: txbx_depth > 0,
+                                    json_id: 0,
+                                    image_ids: Vec::new(),
                                     rich: RICH.then(|| {
                                         Box::new(Rich {
                                             table: Some(rich_table),
                                             control: sdt_stack.last().cloned(),
-                                            in_text_box: txbx_depth > 0,
                                             ..Rich::default()
                                         })
                                     }),
@@ -1098,7 +1108,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 bookmarks: std::mem::take(&mut ps.bookmarks),
                                 comments: std::mem::take(&mut ps.comments),
                                 control: ps.control.take(),
-                                in_text_box: txbx_depth > 0,
                                 ..Rich::default()
                             })
                         });
@@ -1132,6 +1141,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 number: None,
                                 page: ps.page,
                                 pictures,
+                                nested_tables: 0,
+                                in_text_box: txbx_depth > 0,
+                                json_id: 0,
+                                image_ids: Vec::new(),
                                 rich: first_rich.take(),
                             });
                         } else {
@@ -1178,17 +1191,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     number: None,
                                     page: ps.page,
                                     pictures: if i == 0 { pictures } else { 0 },
-                                    rich: if i == 0 {
-                                        first_rich.take()
-                                    } else {
-                                        RICH.then(|| {
-                                            Box::new(Rich {
-                                                continuation: true,
-                                                in_text_box: txbx_depth > 0,
-                                                ..Rich::default()
-                                            })
-                                        })
-                                    },
+                                    nested_tables: 0,
+                                    in_text_box: txbx_depth > 0,
+                                    json_id: 0,
+                                    image_ids: Vec::new(),
+                                    rich: if i == 0 { first_rich.take() } else { None },
                                 });
                             }
                             // Clear shared fields after all sub-blocks are emitted.

@@ -70,6 +70,9 @@ pub struct HtmlBlock {
     /// `true` when the list came from `<ol>`, `false` for `<ul>`.
     /// Always `false` for non-List blocks.
     pub is_ordered: bool,
+    /// The structured document's id of this block (set by `blocks_of`, and
+    /// by `lower` to the document's own): what a chunk's `blocks` lists.
+    pub id: usize,
 }
 
 // ── Chunk output ──────────────────────────────────────────────────────────────
@@ -79,6 +82,8 @@ pub struct ChunkRecordInput {
     pub content_type: ContentType,
     pub content: String,
     pub metadata: Value,
+    /// Ids (`HtmlBlock::id`) of the blocks whose text is in the chunk.
+    pub blocks: Vec<usize>,
 }
 
 // ── Heading helpers ───────────────────────────────────────────────────────────
@@ -543,6 +548,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                         content: text,
                         heading_level: 0,
                         is_ordered: false,
+                        id: 0,
                     });
                 }
             }
@@ -624,6 +630,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                     content,
                     heading_level,
                     is_ordered: tag.name == "ol",
+                    id: 0,
                 });
             }
         }
@@ -656,6 +663,7 @@ fn bound_block_size(blocks: Vec<HtmlBlock>) -> Vec<HtmlBlock> {
                 content: part,
                 heading_level: block.heading_level,
                 is_ordered: block.is_ordered,
+                id: 0,
             });
         }
     }

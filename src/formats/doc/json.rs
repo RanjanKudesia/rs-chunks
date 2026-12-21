@@ -133,7 +133,7 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
     for b in &doc.blocks {
         let c = b.common();
         let page_index = if ppt { c.location.slide } else { c.location.page }.map(|n| n.saturating_sub(1) as usize);
-        let para = |content: String, paragraph_type: ParagraphType| DocParagraph::plain(content, paragraph_type, page_index);
+        let para = |content: String, paragraph_type: ParagraphType| DocParagraph { block: Some(c.id), ..DocParagraph::plain(content, paragraph_type, page_index) };
         match b {
             Block::Heading { level, text, .. } => out.push(para(text.clone(), ParagraphType::Heading((*level).min(u8::MAX as u32) as u8))),
             Block::Paragraph { text, .. } => out.push(para(text.clone(), ParagraphType::Normal)),
@@ -142,6 +142,7 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
                 for it in items {
                     let page_index = if ppt { it.common.location.slide } else { it.common.location.page }.map(|n| n.saturating_sub(1) as usize);
                     let mut p = DocParagraph::plain(it.text.clone(), ParagraphType::ListItem, page_index);
+                    p.block = Some(c.id);
                     p.list_level = Some(it.level.min(u8::MAX as u32) as u8);
                     out.push(p);
                 }

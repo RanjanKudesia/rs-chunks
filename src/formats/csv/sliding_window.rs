@@ -73,6 +73,8 @@ pub(crate) fn build_sliding_window_chunks(
                 "delimiter_detected": delimiter_str(delimiter),
                 "encoding": encoding.to_ascii_lowercase(),
                 "chunk_index": chunk_index,
+                // The file is one table block, id 0 (phase 5.1).
+                "blocks": [0],
             }),
         });
         row_start += step;

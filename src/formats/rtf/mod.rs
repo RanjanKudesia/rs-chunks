@@ -91,6 +91,7 @@ fn load_bytes(bytes: &[u8]) -> Result<Loaded> {
         images: Vec::new(),
         metadata,
         records: None,
+        ids: Default::default(),
     })
 }
 

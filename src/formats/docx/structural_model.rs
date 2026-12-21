@@ -4,6 +4,7 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use super::provenance::Prov;
 use super::common::{docx_heading_level, image_placeholder, DocxBlock, DocxBlockKind};
 
 pub(super) const MAX_DOCX_AUX_XML_BYTES: u64 = 10 * 1024 * 1024;
@@ -114,6 +115,7 @@ pub(super) struct DocumentElement {
     /// "words\n[Image: alt]" and stripping the marker found nothing, so
     /// default/structural reported `alt_text: ""` for every such image.
     pub(super) image_alt: Option<String>,
+    pub(super) prov: Prov,
 }
 
 #[derive(Debug, Clone)]
@@ -173,6 +175,7 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
             endnote_refs: Vec::new(),
             image_rid: None,
             image_alt: None,
+            prov: Prov::default(),
         });
     }
 
@@ -187,6 +190,7 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
             endnote_refs: Vec::new(),
             image_rid: None,
             image_alt: None,
+            prov: Prov::default(),
         });
     }
 
@@ -234,6 +238,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentEl
                         endnote_refs: block.endnote_refs.clone(),
                         image_rid: None,
                         image_alt: None,
+                        prov: block.prov(),
                     });
                 }
                 // Pictures inside table cells are content like any other. (#71)
@@ -247,6 +252,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentEl
                         endnote_refs: Vec::new(),
                         image_rid: Some(rid.clone()),
                         image_alt: alt.clone(),
+                        prov: Prov { id: block.json_id, image: None },
                     });
                 }
             }
@@ -286,6 +292,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentEl
                             .first()
                             .and_then(|(_, a)| a.clone())
                             .or_else(|| block.image_alt.clone()),
+                        prov: block.prov(),
                     });
 
                     // A paragraph can hold a whole gallery, but only its first
@@ -293,7 +300,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentEl
                     // dropped. poi_VariousPictures.docx puts five drawings in
                     // one <w:p>, and because the first is an .wmf we cannot
                     // decode, it returned NO images at all. (#13)
-                    for (rid, alt) in block.images.iter().skip(1) {
+                    for (k, (rid, alt)) in block.images.iter().enumerate().skip(1) {
                         out.push(DocumentElement {
                             content_type: ContentType::Image,
                             text: image_placeholder(alt.as_deref().or(block.image_alt.as_deref())),
@@ -303,6 +310,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentEl
                             endnote_refs: Vec::new(),
                             image_rid: Some(rid.clone()),
                             image_alt: alt.clone().or_else(|| block.image_alt.clone()),
+                            prov: Prov { id: block.image_id(k), image: None },
                         });
                     }
                 }

@@ -7,6 +7,7 @@ use super::common::{
 
 struct IndexedSentence {
     text: String,
+    block: usize,
     para_index: usize,
     section_heading: Option<String>,
     heading_path: Vec<String>,
@@ -49,6 +50,7 @@ pub fn build_sentence_chunks(
                         "section_heading": window[0].section_heading, "heading_path": window[0].heading_path,
                         "document_metadata": { "source_type": "html", "total_input_blocks": total }
                     }),
+                    blocks: window.iter().map(|s| s.block).collect(),
                 });
                 *ci += 1;
             }
@@ -79,6 +81,7 @@ pub fn build_sentence_chunks(
                         "heading_path": heading_path_strings(&heading_stack), "chunk_index": chunk_index,
                         "document_metadata": { "source_type": "html", "total_input_blocks": total }
                     }),
+                    blocks: vec![block.id],
                 });
                 chunk_index += 1;
             }
@@ -98,6 +101,7 @@ pub fn build_sentence_chunks(
                 result.push(ChunkRecordInput {
                     content_type: ct, content: block.content.clone(),
                     metadata: json!({ "section_heading": current_section_heading(&heading_stack), "heading_path": heading_path_strings(&heading_stack), "chunk_index": chunk_index, "document_metadata": { "source_type": "html", "total_input_blocks": total } }),
+                    blocks: vec![block.id],
                 });
                 chunk_index += 1;
                 para_index += 1;
@@ -111,6 +115,7 @@ pub fn build_sentence_chunks(
                     if !t.is_empty() {
                         sentences.push(IndexedSentence {
                             text: t,
+                            block: block.id,
                             para_index: pi,
                             section_heading: sh.clone(),
                             heading_path: hp.clone(),
@@ -130,6 +135,7 @@ pub fn build_sentence_chunks(
                 for s in split_sentences(&clean) {
                     sentences.push(IndexedSentence {
                         text: s,
+                        block: block.id,
                         para_index: pi,
                         section_heading: sh.clone(),
                         heading_path: hp.clone(),

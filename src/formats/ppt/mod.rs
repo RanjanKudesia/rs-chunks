@@ -86,6 +86,7 @@ impl DeckInfo {
             "source": source,
             "chunk_index": chunk_index,
             "total_chunks": total,
+            "blocks": record.blocks,
             "paragraph_type": record.paragraph_type,
             "heading_level": record.heading_level,
             "page_number": slide_number,

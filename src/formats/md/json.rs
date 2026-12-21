@@ -38,29 +38,13 @@ pub(crate) fn blocks(text: &str) -> Vec<Block> {
 
 /// Each block's span of `body`: from the line it starts on to the line the
 /// next one starts on (the first from 0, the last to the end), so the spans
-/// joined are `body`. A block's start is the first line, at or after the end
-/// of the one before, whose trimmed text is the block's first line.
+/// joined are `body`.
 pub(crate) fn sources(body: &str, blocks: &[&str]) -> Vec<String> {
-    let lines: Vec<&str> = body.lines().collect();
-    let mut offsets: Vec<usize> = Vec::with_capacity(lines.len() + 1);
-    let mut at = 0;
-    for piece in body.split_inclusive('\n') {
-        offsets.push(at);
-        at += piece.len();
-    }
-    let offset = |line: usize| offsets.get(line).copied().unwrap_or(body.len());
-    let mut starts = Vec::with_capacity(blocks.len());
-    let mut cursor = 0;
-    for b in blocks {
-        let first = b.lines().next().unwrap_or("").trim();
-        let start = (cursor..lines.len()).find(|&j| lines[j].trim() == first).unwrap_or(cursor);
-        starts.push(start);
-        cursor = start + b.lines().count().max(1);
-    }
+    let starts = super::origins::starts(body, blocks);
     (0..blocks.len())
         .map(|k| {
-            let from = if k == 0 { 0 } else { offset(starts[k]) };
-            let to = starts.get(k + 1).map_or(body.len(), |&s| offset(s));
+            let from = if k == 0 { 0 } else { starts[k] };
+            let to = starts.get(k + 1).copied().unwrap_or(body.len());
             body[from.min(to)..to].to_string()
         })
         .collect()

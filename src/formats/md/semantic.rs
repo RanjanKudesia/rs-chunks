@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::common::{
     current_section_heading, current_section_level, extend_span, extract_heading_text,
-    has_keyword_overlap, heading_level, heading_path_strings, parse_markdown_blocks,
+    has_keyword_overlap, heading_level, heading_path_strings,
     strip_block_content, tokenize_keywords, update_heading_stack, BlockSpan, ChunkRecordInput,
     ContentType, MdBlockType, SpannedRecord,
 };
@@ -302,17 +302,9 @@ fn finalize(accum: SemanticAccum, chunk_index: usize, total_input_blocks: usize)
 
 // ── Core algorithm ────────────────────────────────────────────────────────────
 
-pub fn build_semantic_chunks(text: &str) -> Result<Vec<SpannedRecord>, String> {
+pub fn build_semantic_chunks(blocks: Vec<super::common::MdBlock>) -> Result<Vec<SpannedRecord>, String> {
 
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
 
-    let blocks = parse_markdown_blocks(&text);
     let total_input_blocks = blocks.len();
 
     let mut result: Vec<SpannedRecord> = Vec::new();

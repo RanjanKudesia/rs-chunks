@@ -20,6 +20,7 @@ struct IndexedSentence {
     paragraph_heading_level: Option<u32>,
     paragraph_is_list: bool,
     paragraph_is_table: bool,
+    json_id: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -49,7 +50,7 @@ fn build_sentence_chunks(
             .collect::<Vec<_>>()
             .join(" ");
 
-        chunks.push(ChunkRecordInput {
+        let mut record = ChunkRecordInput {
             content,
             metadata: json!({
                 "sentences_per_chunk": sentences_per_chunk,
@@ -64,7 +65,9 @@ fn build_sentence_chunks(
                     "source_type": "docx"
                 }
             }),
-        });
+        };
+        crate::shared::put_blocks(&mut record.metadata, window.iter().map(|s| s.json_id).collect());
+        chunks.push(record);
 
         start = end;
         chunk_index += 1;
@@ -98,6 +101,7 @@ fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentenc
                         paragraph_heading_level: paragraph.heading_level,
                         paragraph_is_list: paragraph.is_list,
                         paragraph_is_table: paragraph.is_table,
+                        json_id: paragraph.json_id,
                     });
                 }
 
@@ -124,6 +128,7 @@ fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentenc
                 paragraph_heading_level: paragraph.heading_level,
                 paragraph_is_list: paragraph.is_list,
                 paragraph_is_table: paragraph.is_table,
+                json_id: paragraph.json_id,
             });
         }
     }
@@ -259,6 +264,7 @@ pub(super) fn chunk_with_images(
                     heading_level: ev.heading_level,
                     is_list: ev.is_list,
                     is_table: ev.is_table,
+                    json_id: ev.json_id,
                 });
                 para_index += 1;
             }

@@ -6,6 +6,8 @@
 //! the meaning. Bold is not used that way, so short bold runs survive inline
 //! while italic only survives when it covers a whole block (a note, a caption).
 
+use crate::formats::md::origins::Assembled;
+
 use super::blocks::Block;
 use super::lines::Span;
 
@@ -27,18 +29,38 @@ pub(crate) enum Item {
 
 /// Render one page. `items` must already be in reading order.
 pub(crate) fn page(items: &[Item]) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for item in items {
-        let text = match item {
-            Item::Image(name) => format!("![]({name})"),
-            Item::Text(text) => text.clone(),
-            Item::Block(block) => render(block),
-        };
-        if !text.trim().is_empty() {
-            parts.push(text);
-        }
+    items.iter().map(part).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+
+/// One item as the page shows it; blank for one that shows nothing.
+pub(crate) fn part(item: &Item) -> String {
+    match item {
+        Item::Image(name) => format!("![]({name})"),
+        Item::Text(text) => text.clone(),
+        Item::Block(block) => render(block),
     }
-    parts.join("\n\n")
+}
+
+/// Add a page to a document's markdown, recording which of the structured
+/// document's blocks each part came from.
+pub(crate) fn add_page(doc: &mut Assembled, parts: impl IntoIterator<Item = (String, Vec<usize>)>) {
+    let mut first = true;
+    for (text, ids) in parts.into_iter().filter(|(t, _)| !t.trim().is_empty()) {
+        if !first {
+            doc.text.push_str("\n\n");
+        } else if !doc.text.is_empty() {
+            doc.push(PAGE_SEPARATOR, []);
+        }
+        first = false;
+        // The document is normalised as a whole (tables only) before it is
+        // chunked.
+        if text.starts_with('|') {
+            doc.place(&super::author_block::normalize(&text), ids);
+        } else {
+            doc.place(&text, ids);
+        }
+        doc.text.push_str(&text);
+    }
 }
 
 fn render(block: &Block) -> String {

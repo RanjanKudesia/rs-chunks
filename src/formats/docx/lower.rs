@@ -21,8 +21,9 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
     if !super::common::is_word_ooxml(&format!("x.{}", doc.format)) {
         return Err(format!("chunking a '{}' document is not supported yet (Word documents only)", doc.format));
     }
-    let mut l = Lower { out: Vec::new(), links: HashMap::new(), ids: HashMap::new() };
+    let mut l = Lower { out: Vec::new(), links: HashMap::new(), ids: HashMap::new(), top: 0 };
     for b in &doc.blocks {
+        l.top = b.common().id;
         l.block(b);
     }
     let a = &doc.annotations;
@@ -45,6 +46,8 @@ struct Lower {
     links: HashMap<String, String>,
     /// JSON block id -> index in `out` of the paragraph it became.
     ids: HashMap<usize, usize>,
+    /// Id of the top-level block being lowered: what chunks name.
+    top: usize,
 }
 
 fn empty(kind: DocxBlockKind, page: Option<u32>) -> DocxBlock {
@@ -71,6 +74,10 @@ fn empty(kind: DocxBlockKind, page: Option<u32>) -> DocxBlock {
         number: None,
         page,
         pictures: 0,
+        nested_tables: 0,
+        in_text_box: false,
+        json_id: 0,
+        image_ids: Vec::new(),
         rich: None,
     }
 }
@@ -163,6 +170,7 @@ impl Lower {
         for (i, seg) in segments(text, spans).into_iter().enumerate() {
             let mut b = empty(DocxBlockKind::Paragraph, page);
             b.text = seg;
+            b.json_id = self.top;
             b.continuation = i > 0;
             shape(&mut b);
             if i == 0 {
@@ -184,7 +192,7 @@ impl Lower {
         let i = match c.paragraph.and_then(|p| self.ids.get(&p).copied()) {
             Some(i) if Some(i) == latest => i,
             _ => {
-                self.out.push(empty(DocxBlockKind::Paragraph, c.location.page));
+                self.out.push(DocxBlock { json_id: self.top, ..empty(DocxBlockKind::Paragraph, c.location.page) });
                 self.out.len() - 1
             }
         };
@@ -226,6 +234,7 @@ impl Lower {
             }
             Block::Table { common, rows } => {
                 let mut t = empty(DocxBlockKind::Table, common.location.page);
+                t.json_id = self.top;
                 t.text = render_table_markdown(&grid(rows));
                 t.pictures = table_images(rows, &mut t.images);
                 t.has_drawing = !t.images.is_empty();
@@ -234,7 +243,9 @@ impl Lower {
                 }
             }
             Block::Image { common, alt, name } => {
+                let top = self.top;
                 let p = self.holder(common);
+                p.image_ids.push(top);
                 p.has_drawing = true;
                 if p.images.is_empty() && p.image_alt.is_none() {
                     p.image_alt = alt.clone();
@@ -246,7 +257,9 @@ impl Lower {
                 p.pictures += 1;
             }
             Block::Drawing { common, alt, .. } => {
+                let top = self.top;
                 let p = self.holder(common);
+                p.image_ids.push(top);
                 p.has_drawing = true;
                 if p.image_alt.is_none() {
                     p.image_alt = alt.clone();

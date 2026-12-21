@@ -9,6 +9,7 @@ use super::common::image_hash_name;
 use super::structural_build::{
     base_chunk_metadata, collect_element_refs, flush_outside_shorts, flush_section, NoteSlices,
 };
+use super::provenance::split_ids;
 use super::structural_model::{
     ChunkRecordInput, ContentType, DocumentElement, MAX_TABLE_CHARS, SEMANTIC_SPLIT_MAX_BYTES,
     TABLE_HEADER_LINES,
@@ -67,29 +68,8 @@ pub(super) fn build_chunks_from_elements_with_images(
                     bullets.push(elements[j].clone());
                     j += 1;
                 }
-                let list_text = bullets
-                    .iter()
-                    .map(|b| b.text.clone())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-
                 if section_heading.is_some() {
-                    let mut merged_footnotes: Vec<String> = Vec::new();
-                    let mut merged_endnotes: Vec<String> = Vec::new();
-                    for b in &bullets {
-                        merged_footnotes.extend(b.footnote_refs.iter().cloned());
-                        merged_endnotes.extend(b.endnote_refs.iter().cloned());
-                    }
-                    section_parts.push(DocumentElement {
-                        content_type: ContentType::BulletNumberedList,
-                        text: list_text,
-                        page_number: element.page_number,
-                        heading_level: None,
-                        footnote_refs: merged_footnotes,
-                        endnote_refs: merged_endnotes,
-                        image_rid: None,
-                        image_alt: None,
-                    });
+                    section_parts.extend(bullets);
                 } else {
                     flush_outside_shorts(
                         &mut chunks,
@@ -104,6 +84,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                     for b in &bullets {
                         collect_element_refs(b, footnote_map, endnote_map, &mut fns, &mut ens);
                     }
+                    let list_text = bullets.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
                     chunks.push(ChunkRecordInput {
                         content_type: ContentType::BulletNumberedList,
                         content: list_text,
@@ -114,6 +95,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                             &ens,
                             doc_metadata,
                             element.page_number,
+                            bullets.iter().flat_map(|b| b.prov.ids()).collect(),
                         ),
                     });
                 }
@@ -169,6 +151,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                             &ens,
                             doc_metadata,
                             element.page_number,
+                            element.prov.ids(),
                         ),
                     });
                 }
@@ -203,6 +186,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                         &ens,
                         doc_metadata,
                         element.page_number,
+                        element.prov.ids(),
                     ),
                 });
             }
@@ -232,7 +216,8 @@ pub(super) fn build_chunks_from_elements_with_images(
                     let mut fns = Vec::new();
                     let mut ens = Vec::new();
                     collect_element_refs(element, footnote_map, endnote_map, &mut fns, &mut ens);
-                    for (idx, s) in split.into_iter().enumerate() {
+                    let ids = split_ids(&element.prov.parts(&element.text), &split);
+                    for (idx, (s, ids)) in split.into_iter().zip(ids).enumerate() {
                         let (chunk_fns, chunk_ens): NoteSlices = if idx == 0 {
                             (fns.as_slice(), ens.as_slice())
                         } else {
@@ -248,6 +233,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                                 chunk_ens,
                                 doc_metadata,
                                 element.page_number,
+                                ids,
                             ),
                         });
                     }

@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::package::EpubPackage;
 use crate::formats::html::common::ChunkRecordInput;
-use crate::formats::html::{blocks_of, records_from_blocks};
+use crate::formats::html::{blocks_of, number, records_from_blocks};
 use crate::formats::html::to_markdown::html_to_markdown_str;
 
 /// One content document of the book, parsed: what each mode chunks.
@@ -16,7 +16,16 @@ pub(crate) struct Chapter {
 }
 
 pub(crate) fn chapters_of(pkg: &EpubPackage) -> Vec<Chapter> {
-    pkg.spine.iter().map(|d| Chapter { href: d.href.clone(), navigation: d.is_navigation, blocks: blocks_of(&d.bytes) }).collect()
+    // The book's block ids run on across chapters.
+    let mut next = 0;
+    pkg.spine
+        .iter()
+        .map(|d| {
+            let mut blocks = blocks_of(&d.bytes);
+            next = number(&mut blocks, next);
+            Chapter { href: d.href.clone(), navigation: d.is_navigation, blocks }
+        })
+        .collect()
 }
 
 /// `spine_count` is the number of chapters read, passed in so a package

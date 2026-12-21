@@ -3,7 +3,7 @@
 //! Seven prose-like formats (json, eml, odf, msg, ipynb, rtf, pdf) assemble
 //! clean Markdown and reuse these builders through
 //! `crate::formats::pipeline`, so `md` is ported first. The `build_*`
-//! functions are shared crate-internally via `build_records_from_bytes`.
+//! functions are shared crate-internally via `build_records`.
 //!
 //! `epub` is **not** one of them despite what this comment used to say — it
 //! reuses `html`'s builder family, as `txt` does. That is eight formats on this
@@ -13,6 +13,7 @@ pub(crate) mod block_stream;
 pub mod common;
 pub(crate) mod json;
 pub(crate) mod lower;
+pub(crate) mod origins;
 pub(crate) mod page_aware;
 pub(crate) mod section;
 pub(crate) mod semantic;
@@ -58,15 +59,17 @@ pub(crate) fn records_to_chunks(records: Vec<ChunkRecordInput>) -> Vec<Chunk> {
         .collect()
 }
 
-/// Build records for a given mode from raw markdown bytes. Reused by every
-/// markdown-pipeline format.
-pub(crate) fn build_records_from_bytes(
-    bytes: &[u8],
+/// Build records for a given mode from the markdown a pipeline format
+/// assembled. `ids` are for that markdown; what is chunked is its decoded
+/// body.
+pub(crate) fn build_records(
+    markdown: &str,
     mode: &str,
     window_size: usize,
     overlap: usize,
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
+    ids: &origins::BlockIds,
 ) -> Result<Vec<SpannedRecord>> {
     crate::options::validate_mode_args(
         mode,
@@ -78,11 +81,15 @@ pub(crate) fn build_records_from_bytes(
     if !VALID_MODES.contains(&mode) {
         return Err(ChunkError::InvalidArg(format!("Unknown MD mode: {mode}")));
     }
-    records_from_text(&common::decode_body(bytes), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+    let text = common::decode_body(markdown.as_bytes());
+    records_from_text(&text, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page, &ids.for_body(markdown, &text))
 }
 
 /// One dispatch over a markdown body (decoded, front matter removed) — from
 /// the bytes, or rebuilt from a JSON document. `mode` is already checked.
+///
+/// Every record's metadata gains `blocks`, the structured document's ids of
+/// the blocks its span covers, unless `ids` says there is no document.
 pub(crate) fn records_from_text(
     text: &str,
     mode: &str,
@@ -90,16 +97,32 @@ pub(crate) fn records_from_text(
     overlap: usize,
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
+    ids: &origins::BlockIds,
 ) -> Result<Vec<SpannedRecord>> {
-    match mode {
-        "section" => section::build_section_chunks(text),
-        "semantic" => semantic::build_semantic_chunks(text),
-        "sentence" => sentence::build_sentence_chunks(text, sentences_per_chunk),
-        "page_aware" => page_aware::build_page_aware_chunks(text, paragraphs_per_page),
-        "sliding_window" => sliding_window::build_sliding_window_chunks(text, window_size, overlap),
-        _ => structural::build_chunks_from_md_bytes(text),
+    // Empty input is not a failure: a blank document has nothing to chunk
+    // (TECH_DEBT T6).
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
     }
-    .map_err(ChunkError::Parse)
+    let (blocks, mut ids) = ids.parse(text);
+    // A block with no text of its own is in no chunk, whatever spans it.
+    ids.iter_mut().flatten().zip(&blocks).filter(|(_, b)| common::is_blank(b)).for_each(|(ids, _)| ids.clear());
+    let mut records = match mode {
+        "section" => section::build_section_chunks(blocks),
+        "semantic" => semantic::build_semantic_chunks(blocks),
+        "sentence" => sentence::build_sentence_chunks(blocks, sentences_per_chunk),
+        "page_aware" => page_aware::build_page_aware_chunks(blocks, paragraphs_per_page),
+        "sliding_window" => sliding_window::build_sliding_window_chunks(blocks, window_size, overlap),
+        _ => structural::build_chunks_from_md_bytes(blocks),
+    }
+    .map_err(ChunkError::Parse)?;
+    if let Some(ids) = ids {
+        for r in &mut records {
+            let span = r.blocks.and_then(|(a, b)| ids.get(a..=b)).unwrap_or_default();
+            crate::shared::put_blocks(&mut r.record.metadata, span.concat());
+        }
+    }
+    Ok(records)
 }
 
 const VALID_MODES: &[&str] = &[
@@ -153,14 +176,9 @@ pub fn chunk_from_bytes(
             "mode must be one of {VALID_MODES:?} for MD, got: '{mode}'"
         )));
     }
-    let records = build_records_from_bytes(
-        bytes,
-        mode,
-        window_size,
-        overlap,
-        sentences_per_chunk,
-        paragraphs_per_page,
-    )?;
+    crate::options::validate_mode_args(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    // The document's blocks are the body's: front matter is its metadata.
+    let records = records_from_text(&common::decode_body(bytes), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page, &origins::BlockIds::Own)?;
     // A `.md` file has no records to point at, so the spans are dropped here.
     Ok(records_to_chunks(
         records.into_iter().map(|s| s.record).collect(),
@@ -186,7 +204,8 @@ pub fn chunk_document(
         return Err(ChunkError::InvalidArg(format!("mode must be one of {VALID_MODES:?} for MD, got: '{mode}'")));
     }
     crate::options::validate_mode_args(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
-    let records = records_from_text(&lower::body(&doc.blocks), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    let (text, at) = lower::body_with_origins(&doc.blocks);
+    let records = records_from_text(&text, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page, &origins::BlockIds::At(at))?;
     Ok(records_to_chunks(records.into_iter().map(|r| r.record).collect()))
 }
 

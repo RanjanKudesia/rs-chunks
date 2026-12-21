@@ -339,6 +339,8 @@ fn build_row_group_chunk(
             "delimiter_detected": char::from(delimiter).to_string(),
             "encoding": encoding.to_ascii_lowercase(),
             "chunk_index": chunk_index,
+            // The file is one table block, id 0 (phase 5.1).
+            "blocks": [0],
         }),
     }
 }
@@ -505,6 +507,8 @@ fn build_sliding_window_streaming(
                                 "delimiter_detected": char::from(used_delimiter).to_string(),
                                 "encoding": encoding.to_ascii_lowercase(),
                                 "chunk_index": chunk_index,
+                                // The file is one table block, id 0 (phase 5.1).
+                                "blocks": [0],
                             }),
                 }))
                 .map_err(|err| err.to_string())?;
@@ -550,6 +554,8 @@ fn build_sliding_window_streaming(
                         "delimiter_detected": char::from(used_delimiter).to_string(),
                         "encoding": encoding.to_ascii_lowercase(),
                         "chunk_index": chunk_index,
+                        // The file is one table block, id 0 (phase 5.1).
+                        "blocks": [0],
                     }),
             }))
             .map_err(|err| err.to_string())?;

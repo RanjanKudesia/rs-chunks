@@ -75,11 +75,24 @@ pub(crate) fn blocks_of(bytes: &[u8]) -> Vec<common::HtmlBlock> {
     if text.trim().is_empty() {
         return Vec::new();
     }
-    common::parse_html_blocks(&common::remove_comments(&text))
+    let mut blocks = common::parse_html_blocks(&common::remove_comments(&text));
+    number(&mut blocks, 0);
+    blocks
+}
+
+/// Give blocks the ids `json::Builder` gives them, from `next` on: one each,
+/// and a list's items take the ids after the list's own. Returns the next id.
+pub(crate) fn number(blocks: &mut [common::HtmlBlock], mut next: usize) -> usize {
+    for b in blocks {
+        b.id = next;
+        next += 1 + if b.block_type == common::HtmlBlockType::List { b.content.split('\n').count() } else { 0 };
+    }
+    next
 }
 
 /// One dispatch over parsed blocks — from the file, or from a JSON document.
-/// `mode` is already normalised and checked.
+/// `mode` is already normalised and checked. Every record's metadata gains
+/// `blocks`, the ids of the blocks it holds.
 pub(crate) fn records_from_blocks(
     blocks: Vec<common::HtmlBlock>,
     mode: &str,
@@ -88,14 +101,18 @@ pub(crate) fn records_from_blocks(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> std::result::Result<Vec<ChunkRecordInput>, String> {
-    match mode {
+    let mut records = match mode {
         "section" => section::build_section_chunks(blocks),
         "semantic" => semantic::build_semantic_chunks(blocks),
         "sentence" => sentence::build_sentence_chunks(blocks, sentences_per_chunk),
         "page_aware" => page_aware::build_page_aware_chunks(blocks, paragraphs_per_page),
         "sliding_window" => sliding_window::build_sliding_window_chunks(blocks, window_size, overlap),
         _ => structural::build_chunks_from_html_bytes(blocks),
+    }?;
+    for r in &mut records {
+        crate::shared::put_blocks(&mut r.metadata, std::mem::take(&mut r.blocks));
     }
+    Ok(records)
 }
 
 pub fn chunk(

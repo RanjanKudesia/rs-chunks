@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::common::{
     current_section_heading, extract_heading_text, heading_level, heading_path_strings,
-    parse_markdown_blocks, strip_block_content, update_heading_stack, ChunkRecordInput,
+    strip_block_content, update_heading_stack, ChunkRecordInput,
     ContentType, MdBlockType, SpannedRecord,
 };
 
@@ -34,7 +34,7 @@ struct BlockUnit {
 // ── Core algorithm ────────────────────────────────────────────────────────────
 
 pub fn build_sliding_window_chunks(
-    text: &str,
+    blocks: Vec<super::common::MdBlock>,
     window_size: usize,
     overlap: usize,
 ) -> Result<Vec<SpannedRecord>, String> {
@@ -45,15 +45,7 @@ pub fn build_sliding_window_chunks(
         return Err("overlap must be less than window_size".to_string());
     }
 
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
 
-    let blocks = parse_markdown_blocks(&text);
     let total_input_blocks = blocks.len();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
 

@@ -171,6 +171,7 @@ fn load_bytes(bytes: &[u8], filename: &str) -> Result<Loaded> {
         images: container.images,
         metadata,
         records: None,
+        ids: Default::default(),
     })
 }
 

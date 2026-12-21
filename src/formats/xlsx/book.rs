@@ -29,6 +29,9 @@ pub(crate) struct Needs {
 
 pub(crate) struct BookSheet {
     pub name: String,
+    /// The structured document's id of this sheet's table block: the sheet's
+    /// index from a file, the block's own from a JSON document.
+    pub table_id: usize,
     pub range: Result<Range<Data>, String>,
     /// OOXML table definitions (empty for `.ods` / `.xls`, or when not needed).
     pub tables: Result<Vec<TableInfo>, String>,
@@ -59,6 +62,7 @@ impl Book {
             .enumerate()
             .map(|(i, name)| BookSheet {
                 name: name.clone(),
+                table_id: i,
                 range: read_worksheet_range(&mut workbook, name),
                 tables: match (&mut archive, ext == "ods") {
                     (Some(a), false) => super::table_region::read_named_tables_for_sheet(a, i + 1, name),

@@ -16,7 +16,7 @@ use serde_json::json;
 
 use super::common::{
     current_section_level, extract_heading_text, heading_level, heading_path_strings,
-    parse_markdown_blocks, split_at_paragraph_boundary_spanned, strip_block_content,
+    split_at_paragraph_boundary_spanned, strip_block_content,
     update_heading_stack, ChunkRecordInput, ContentType, MdBlockType, SpannedRecord,
 };
 
@@ -119,16 +119,8 @@ fn flush_section(
 
 // ── Core algorithm ────────────────────────────────────────────────────────────
 
-pub fn build_section_chunks(text: &str) -> Result<Vec<SpannedRecord>, String> {
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
+pub fn build_section_chunks(blocks: Vec<super::common::MdBlock>) -> Result<Vec<SpannedRecord>, String> {
 
-    let blocks = parse_markdown_blocks(&text);
     let total_input_blocks = blocks.len();
     let mut result: Vec<SpannedRecord> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();

@@ -101,13 +101,6 @@ pub(super) struct Rich {
     /// Comment ids whose range covers or is anchored in this block.
     pub comments: Vec<String>,
     pub control: Option<RichControl>,
-    /// The block came from inside a text box.
-    pub in_text_box: bool,
-    /// A soft-line-break continuation of the previous block. The walker splits
-    /// such a paragraph into one block per line for chunking; its full content
-    /// (with "\n" for each break) is already in the FIRST block's spans, so the
-    /// JSON skips these rather than duplicate or fragment the paragraph.
-    pub continuation: bool,
 }
 
 /// Merge adjacent spans with identical formatting. Word splits runs on every

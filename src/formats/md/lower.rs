@@ -2,10 +2,16 @@
 //! read: each block's `source` as written, in order; a block without one
 //! (added or edited) is rendered from its fields, set off by a blank line.
 
+use super::origins::{Assembled, Origin};
 use crate::document::Block;
 
 pub(crate) fn body(blocks: &[Block]) -> String {
-    let mut out = String::new();
+    body_with_origins(blocks).0
+}
+
+/// [`body`], and where in it each block's text sits.
+pub(crate) fn body_with_origins(blocks: &[Block]) -> (String, Vec<Origin>) {
+    let mut out = Assembled::default();
     let mut after_rendered = false;
     for b in blocks {
         let (piece, rendered) = match &b.common().source {
@@ -15,18 +21,18 @@ pub(crate) fn body(blocks: &[Block]) -> String {
         if piece.is_empty() {
             continue;
         }
-        if (rendered || after_rendered) && !out.is_empty() {
-            while !out.ends_with("\n\n") {
-                out.push('\n');
+        if (rendered || after_rendered) && !out.text.is_empty() {
+            while !out.text.ends_with("\n\n") {
+                out.text.push('\n');
             }
         }
-        out.push_str(&piece);
+        out.push(&piece, [b.common().id]);
         if rendered {
-            out.push('\n');
+            out.text.push('\n');
         }
         after_rendered = rendered;
     }
-    out
+    (out.text, out.origins)
 }
 
 /// A block as Markdown, from its fields.

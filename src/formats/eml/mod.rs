@@ -135,6 +135,7 @@ fn load_bytes(raw: &[u8], file_path: &str) -> Result<(Loaded, Vec<MboxMessageInf
                 images: load.images,
                 metadata,
                 records: None,
+                ids: Default::default(),
             },
             load.infos,
         ))
@@ -164,6 +165,7 @@ fn load_bytes(raw: &[u8], file_path: &str) -> Result<(Loaded, Vec<MboxMessageInf
                 images: doc.images,
                 metadata,
                 records: None,
+                ids: Default::default(),
             },
             Vec::new(),
         ))

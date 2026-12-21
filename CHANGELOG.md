@@ -56,7 +56,8 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
 - **Structured JSON for spreadsheets and delimited text** (`.xlsx` `.xls`
   `.xlsm` `.xlsb` `.ods` `.xltx` `.xltm` `.csv` `.tsv`).
   - Each sheet is one `table` block with `location.sheet` and
-    `location.range` (`"B5:K200"`), followed by its pictures.
+    `location.range` (`"B5:K200"`); the workbook's pictures follow all the
+    tables, each naming its sheet. A table's `id` is its sheet's position.
   - Cells carry the text chunks show, plus a `type` (`number`, `boolean`,
     `date`, `duration`, `error`, or `string` for an empty string) where the
     text does not say it.
@@ -102,14 +103,24 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
   - `metadata.custom.source` is the name chunks report as `source`.
   - Chunks and markdown from the JSON equal the file's in every mode (all 56
     test files). Every format the engine reads now has structured JSON.
+- **Every chunk says which JSON blocks it came from: `metadata.blocks`.**
+  - The ids, ascending, of the top-level `get_json` blocks whose text is in the
+    chunk: go from a search hit back to the table, heading or list it was cut
+    from, with its page, rows and formatting.
+  - In every format and mode, from `get_chunks` and `chunk_document`. A document you
+    edited keeps its own ids.
+  - Not on image chunks, and not when streaming a PDF in `default` mode: that
+    stream reads a page at a time, and block ids depend on the whole
+    document. `default` without streaming has it, and so do the other modes'
+    streams.
 
 ### Changed — chunk output (0.7.0)
 
 Measured against 0.6.4 on every test file, in every mode and markdown: only
 the Word family (`.docx` `.docm` `.dotx` `.dotm`) and the PowerPoint family
 (`.pptx` `.potx` `.potm` `.ppsx` `.ppsm`) changed. No other format's output
-changed. In the Word family no text was lost or added; it moved, lost stray
-spaces, or gained structure.
+changed, apart from the new `metadata.blocks` key. In the Word family no text
+was lost or added; it moved, lost stray spaces, or gained structure.
 
 - **Word: no phantom spaces inside words or before punctuation.** Runs are
   joined as written, not with a space. `Hope this works .` → `Hope this

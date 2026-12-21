@@ -5,11 +5,12 @@
 use std::rc::Rc;
 
 use crate::document::{Block, Document, Span};
+use crate::formats::md::origins::{Assembled, BlockIds};
 use crate::formats::pipeline::Loaded;
 
 use super::blocks::Block as PdfBlock;
 use super::lines::Span as PdfSpan;
-use super::markdown::{self, Item, PAGE_SEPARATOR};
+use super::markdown::{self, Item};
 
 fn spans(text: &str, spans: &[Span]) -> Vec<PdfSpan> {
     if spans.is_empty() {
@@ -21,7 +22,9 @@ fn spans(text: &str, spans: &[Span]) -> Vec<PdfSpan> {
         .collect()
 }
 
-fn item(b: &Block, out: &mut Vec<(Option<u32>, Item)>) {
+/// `top`: the id of the top-level block `b` is, or is inside.
+fn item(b: &Block, top: usize, items: &mut Vec<(Option<u32>, usize, Item)>) {
+    let mut out = Items { top, items };
     let page = |c: &crate::document::Common| c.location.page;
     match b {
         Block::Heading { common, level, text, spans: s, .. } => out.push((
@@ -54,31 +57,41 @@ fn item(b: &Block, out: &mut Vec<(Option<u32>, Item)>) {
             Item::Block(PdfBlock::Table { rows: rows.iter().map(|r| r.cells.iter().map(|c| c.text.clone()).collect()).collect() }),
         )),
         Block::Image { common, name: Some(name), .. } => out.push((page(common), Item::Image(name.clone()))),
-        Block::TextBox { blocks, .. } => blocks.iter().for_each(|b| item(b, out)),
+        Block::TextBox { blocks, .. } => blocks.iter().for_each(|b| item(b, top, out.items)),
         // Nothing a PDF page renders: an image with no name, breaks, drawings.
         _ => {}
     }
 }
 
+struct Items<'a> {
+    top: usize,
+    items: &'a mut Vec<(Option<u32>, usize, Item)>,
+}
+
+impl Items<'_> {
+    fn push(&mut self, (page, item): (Option<u32>, Item)) {
+        self.items.push((page, self.top, item));
+    }
+}
+
 pub(crate) fn loaded(doc: &Document) -> Loaded {
     let mut items = Vec::new();
-    doc.blocks.iter().for_each(|b| item(b, &mut items));
+    doc.blocks.iter().for_each(|b| item(b, b.common().id, &mut items));
     // Pages in document order; a block without a page joins the page before.
-    let mut pages: Vec<Vec<Item>> = Vec::new();
+    let mut pages: Vec<Vec<(String, Vec<usize>)>> = Vec::new();
     let mut current: Option<u32> = None;
-    for (page, it) in items {
+    for (page, id, it) in items {
         if pages.is_empty() || page.is_some_and(|p| Some(p) != current) {
             pages.push(Vec::new());
             current = page.or(current);
         }
-        pages.last_mut().expect("pushed above").push(it);
+        pages.last_mut().expect("pushed above").push((markdown::part(&it), vec![id]));
     }
-    let markdown = pages
-        .iter()
-        .map(|p| markdown::page(p))
-        .filter(|p| !p.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(PAGE_SEPARATOR);
-    let total = doc.pagination.as_ref().map_or(pages.len(), |p| p.pages as usize);
-    super::pdf_loaded(markdown, Vec::new(), total)
+    let read = pages.len();
+    let mut text = Assembled::default();
+    for page in pages {
+        markdown::add_page(&mut text, page);
+    }
+    let total = doc.pagination.as_ref().map_or(read, |p| p.pages as usize);
+    super::pdf_loaded(text.text, Vec::new(), total, BlockIds::At(text.origins))
 }

@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::common::{
     current_section_heading, current_section_level, extract_heading_text, has_keyword_overlap,
-    heading_level_txt, heading_path_strings, parse_txt_blocks, tokenize_keywords,
-    update_heading_stack, ChunkRecordInput, ContentType,
+    heading_level_txt, heading_path_strings, tokenize_keywords,
+    update_heading_stack, ChunkRecordInput, ContentType, TxtBlock,
 };
 use crate::shared::ci_starts_with;
 
@@ -116,6 +116,7 @@ struct SemPart {
 
 struct SemAccum {
     parts: Vec<SemPart>,
+    ids: Vec<usize>,
     section_heading: Option<String>,
     heading_path: Vec<String>,
     section_level: u8,
@@ -127,6 +128,7 @@ struct SemAccum {
 
 impl SemAccum {
     fn new(
+        id: usize,
         content: String,
         sh: Option<String>,
         hp: Vec<String>,
@@ -141,6 +143,7 @@ impl SemAccum {
                 content,
                 reason: "initial",
             }],
+            ids: vec![id],
             section_heading: sh,
             heading_path: hp,
             section_level: sl,
@@ -150,7 +153,8 @@ impl SemAccum {
             ends_with_definition_label: ewdl,
         }
     }
-    fn push(&mut self, content: String, reason: &'static str) {
+    fn push(&mut self, id: usize, content: String, reason: &'static str) {
+        self.ids.push(id);
         self.char_count += content.len() + 2;
         self.ends_with_question = content.trim_end().ends_with('?');
         self.ends_with_definition_label = content.len() <= 80 && content.trim_end().ends_with(':');
@@ -194,6 +198,7 @@ impl SemAccum {
             self.parts.iter().map(|p| p.content.len()).sum::<usize>() / self.parts.len()
         };
         ChunkRecordInput {
+            blocks: self.ids,
             content_type: ContentType::Semantic,
             content,
             metadata: json!({
@@ -253,16 +258,7 @@ fn decide_merge(clean: &str, accum: &SemAccum) -> Option<&'static str> {
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_semantic_chunks(text: &str) -> Result<Vec<ChunkRecordInput>, String> {
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let blocks = parse_txt_blocks(&text);
+pub fn build_semantic_chunks(blocks: Vec<TxtBlock>) -> Result<Vec<ChunkRecordInput>, String> {
     let total = blocks.len();
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
@@ -307,6 +303,7 @@ pub fn build_semantic_chunks(text: &str) -> Result<Vec<ChunkRecordInput>, String
                     "chunk_index":          chunk_index,
                     "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                 }),
+            blocks: vec![block.index],
             });
             chunk_index += 1;
         } else if !is_prose {
@@ -321,6 +318,7 @@ pub fn build_semantic_chunks(text: &str) -> Result<Vec<ChunkRecordInput>, String
                     "chunk_index":     chunk_index,
                     "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                 }),
+            blocks: vec![block.index],
             });
             chunk_index += 1;
         } else {
@@ -332,6 +330,7 @@ pub fn build_semantic_chunks(text: &str) -> Result<Vec<ChunkRecordInput>, String
             match accum.as_mut() {
                 None => {
                     accum = Some(SemAccum::new(
+                        block.index,
                         clean,
                         current_section_heading(&heading_stack),
                         heading_path_strings(&heading_stack),
@@ -341,11 +340,12 @@ pub fn build_semantic_chunks(text: &str) -> Result<Vec<ChunkRecordInput>, String
                 }
                 Some(a) => match decide_merge(&clean, a) {
                     Some(reason) => {
-                        a.push(clean, reason);
+                        a.push(block.index, clean, reason);
                     }
                     None => {
                         flush(&mut accum, &mut result, &mut chunk_index, total);
                         accum = Some(SemAccum::new(
+                            block.index,
                             clean,
                             current_section_heading(&heading_stack),
                             heading_path_strings(&heading_stack),

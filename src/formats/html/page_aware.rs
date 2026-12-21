@@ -7,6 +7,7 @@ use super::common::{
 
 struct PageAccum {
     parts: Vec<String>,
+    ids: Vec<usize>,
     section_heading: Option<String>,
     heading_path: Vec<String>,
     break_type: &'static str,
@@ -15,13 +16,15 @@ impl PageAccum {
     fn new(sh: Option<String>, hp: Vec<String>, bt: &'static str) -> Self {
         PageAccum {
             parts: Vec::new(),
+            ids: Vec::new(),
             section_heading: sh,
             heading_path: hp,
             break_type: bt,
         }
     }
-    fn push(&mut self, s: String) {
+    fn push(&mut self, s: String, id: usize) {
         self.parts.push(s);
+        self.ids.push(id);
     }
     fn len(&self) -> usize {
         self.parts.len()
@@ -57,10 +60,12 @@ pub fn build_page_aware_chunks(
                 let bt = a.break_type;
                 let sh = a.section_heading.clone();
                 let hp = a.heading_path.clone();
+                let blocks = a.ids.clone();
                 let content = a.into_content();
                 result.push(ChunkRecordInput {
                     content_type: ContentType::PageAware, content,
                     metadata: json!({ "page_break_type": bt, "paragraph_count": pc, "section_heading": sh, "heading_path": hp, "chunk_index": *ci, "document_metadata": { "source_type": "html", "total_input_blocks": total } }),
+                    blocks,
                 });
                 *ci += 1;
             }
@@ -78,6 +83,7 @@ pub fn build_page_aware_chunks(
             result.push(ChunkRecordInput {
                 content_type: ContentType::HeadingSection, content: block.content.clone(),
                 metadata: json!({ "page_break_type": "heading_boundary", "paragraph_count": 0, "section_heading": block.content, "section_level": block.heading_level, "heading_path": heading_path_strings(&heading_stack), "chunk_index": chunk_index, "document_metadata": { "source_type": "html", "total_input_blocks": total } }),
+                blocks: vec![block.id],
             });
             chunk_index += 1;
             accum = Some(PageAccum::new(
@@ -93,7 +99,7 @@ pub fn build_page_aware_chunks(
                     "estimated",
                 )
             });
-            a.push(block.content.clone());
+            a.push(block.content.clone(), block.id);
             if a.len() >= paragraphs_per_page {
                 flush(&mut accum, &mut result, &mut chunk_index, total);
             }

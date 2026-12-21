@@ -2,11 +2,12 @@ use serde_json::json;
 
 use super::common::{
     current_section_heading, extract_heading_text, heading_level_txt, heading_path_strings,
-    parse_txt_blocks, update_heading_stack, ChunkRecordInput, ContentType,
+    update_heading_stack, ChunkRecordInput, ContentType, TxtBlock,
 };
 
 struct PageAccum {
     parts: Vec<String>,
+    ids: Vec<usize>,
     section_heading: Option<String>,
     heading_path: Vec<String>,
     break_type: &'static str,
@@ -16,13 +17,15 @@ impl PageAccum {
     fn new(sh: Option<String>, hp: Vec<String>, bt: &'static str) -> Self {
         PageAccum {
             parts: Vec::new(),
+            ids: Vec::new(),
             section_heading: sh,
             heading_path: hp,
             break_type: bt,
         }
     }
-    fn push(&mut self, s: String) {
+    fn push(&mut self, s: String, id: usize) {
         self.parts.push(s);
+        self.ids.push(id);
     }
     fn len(&self) -> usize {
         self.parts.len()
@@ -36,21 +39,12 @@ impl PageAccum {
 }
 
 pub fn build_page_aware_chunks(
-    text: &str,
+    blocks: Vec<TxtBlock>,
     paragraphs_per_page: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
     if paragraphs_per_page == 0 {
         return Err("paragraphs_per_page must be greater than 0".to_string());
     }
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let blocks = parse_txt_blocks(&text);
     let total = blocks.len();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
     let mut result: Vec<ChunkRecordInput> = Vec::new();
@@ -67,6 +61,7 @@ pub fn build_page_aware_chunks(
                 let break_type = a.break_type;
                 let sh = a.section_heading.clone();
                 let hp = a.heading_path.clone();
+                let blocks = a.ids.clone();
                 let content = a.into_content();
                 result.push(ChunkRecordInput {
                     content_type: ContentType::PageAware,
@@ -79,6 +74,7 @@ pub fn build_page_aware_chunks(
                         "chunk_index":       *ci,
                         "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                     }),
+                    blocks,
                 });
                 *ci += 1;
             }
@@ -103,6 +99,7 @@ pub fn build_page_aware_chunks(
                     "chunk_index":      chunk_index,
                     "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                 }),
+                blocks: vec![block.index],
             });
             chunk_index += 1;
             accum = Some(PageAccum::new(
@@ -118,7 +115,7 @@ pub fn build_page_aware_chunks(
                     "estimated",
                 )
             });
-            a.push(block.content.clone());
+            a.push(block.content.clone(), block.index);
             if a.len() >= paragraphs_per_page {
                 flush(&mut accum, &mut result, &mut chunk_index, total);
             }

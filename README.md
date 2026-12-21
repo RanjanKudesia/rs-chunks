@@ -50,6 +50,7 @@ let md_from_doc = chunks_rs::render_markdown(&json)?;
 
 Every chunk is
 `Chunk { content: String, content_type: String, metadata: serde_json::Value }`.
+`metadata["blocks"]` lists the ids of the `get_json` blocks its text came from.
 
 📖 **[Chunking modes](https://www.chunkengine.dev/docs/chunking-modes)** ·
 **[Supported formats](https://www.chunkengine.dev/docs/supported-formats)** ·

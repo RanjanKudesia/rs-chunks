@@ -2,9 +2,11 @@
 //!
 //! Built from the [`Book`] every mode reads. Each sheet with cells is one
 //! `table` block (`location.sheet`, `location.range` = the grid's real extent),
-//! followed by that sheet's pictures. Workbook facts the modes read — named
-//! tables, ODS named ranges, print areas, unreadable sheets — are
-//! `annotations.sheets`, one record per sheet.
+//! in sheet order, its id the sheet's index — so a mode knows a chunk's table
+//! id from its sheet alone, and a sheet with no cells leaves a gap. The
+//! workbook's pictures follow all the tables (`location.sheet` says whose).
+//! Workbook facts the modes read — named tables, ODS named ranges, print
+//! areas, unreadable sheets — are `annotations.sheets`, one record per sheet.
 //!
 //! Cells carry their display text (what chunks show) and, where the text does
 //! not say it, their `type`: header detection and semantic grouping depend
@@ -48,15 +50,8 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                     })
                     .collect();
                 let range = range_ref_from_indices(r0 as usize, c0 as usize, r1 as usize, c1 as usize);
-                blocks.push(Block::Table { common: Common { id: blocks.len(), location: location(Some(range)), ..Common::default() }, rows });
+                blocks.push(Block::Table { common: Common { id: i, location: location(Some(range)), ..Common::default() }, rows });
             }
-        }
-        for img in images.iter().filter(|m| m.sheet_index == i) {
-            blocks.push(Block::Image {
-                common: Common { id: blocks.len(), location: location(None), ..Common::default() },
-                alt: img.alt_text.clone(),
-                name: Some(img.hash_name.clone()),
-            });
         }
         sheets.push(Sheet {
             name: s.name.clone(),
@@ -80,6 +75,14 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                 .map(|r| r.iter().map(|r| NamedRange { name: r.name.clone(), range: range_ref_from_indices(r.start_row, r.start_col, r.end_row, r.end_col) }).collect())
                 .unwrap_or_default(),
             print_areas: book.print_areas.get(&i).map(|a| a.iter().map(|&(r0, c0, r1, c1)| range_ref_from_indices(r0, c0, r1, c1)).collect()).unwrap_or_default(),
+        });
+    }
+    for (k, img) in images.iter().enumerate() {
+        let location = Location { sheet: Some(img.sheet_name.clone()), ..Location::default() };
+        blocks.push(Block::Image {
+            common: Common { id: book.sheets.len() + k, location, ..Common::default() },
+            alt: img.alt_text.clone(),
+            name: Some(img.hash_name.clone()),
         });
     }
     let mut doc = Document { schema: SCHEMA.into(), format: ext.into(), metadata, pagination: None, blocks, annotations: Default::default() };

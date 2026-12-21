@@ -207,6 +207,8 @@ pub struct Control {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Common {
+    /// Unique within the document and increasing in reading order (not
+    /// necessarily contiguous). A chunk's `metadata.blocks` lists these.
     pub id: usize,
     /// Ids of the headings this block sits under, outermost first — its
     /// section in the document outline. Empty before the first heading. A

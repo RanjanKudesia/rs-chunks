@@ -20,6 +20,7 @@
 use crate::document::{Block, Document, Message, Metadata, SCHEMA};
 use crate::formats::eml::mbox::MboxMessageInfo;
 use crate::formats::md::common::parse_markdown_blocks;
+use crate::formats::md::origins::BlockIds;
 use crate::formats::pipeline::Loaded;
 
 pub(crate) fn document(format: &str, loaded: &Loaded, messages: &[MboxMessageInfo]) -> Document {
@@ -74,7 +75,7 @@ fn metadata(dm: &serde_json::Value) -> Metadata {
 
 /// The `Loaded` (and mailbox messages) a document stands for.
 pub(crate) fn loaded(doc: &Document) -> (Loaded, Vec<MboxMessageInfo>) {
-    let markdown = crate::formats::md::lower::body(&doc.blocks);
+    let (markdown, at) = crate::formats::md::lower::body_with_origins(&doc.blocks);
     let custom = &doc.metadata.custom;
     let records = custom.get("record_count").and_then(|v| v.as_u64()).filter(|_| matches!(doc.format.as_str(), "json" | "jsonl" | "ndjson")).map(|count| {
         // Record r starts at the first block of the first record ≥ r — so a
@@ -104,5 +105,5 @@ pub(crate) fn loaded(doc: &Document) -> (Loaded, Vec<MboxMessageInfo>) {
             references: m.references.clone(),
         })
         .collect();
-    (Loaded { markdown, images: Vec::new(), metadata: serde_json::Value::Object(custom.clone()), records }, messages)
+    (Loaded { markdown, images: Vec::new(), metadata: serde_json::Value::Object(custom.clone()), records, ids: BlockIds::At(at) }, messages)
 }

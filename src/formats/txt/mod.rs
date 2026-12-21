@@ -56,7 +56,7 @@ fn build_records(
     if !matches!(normalized, "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window") {
         return Err(ChunkError::InvalidArg(format!("Unknown TXT mode: {normalized}")));
     }
-    records_from_text(&crate::text_encoding::decode_text(bytes).0, normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+    records_from_text(&crate::text_encoding::decode_text(bytes).0, normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page, None)
 }
 
 /// One dispatch over the decoded text — from the bytes, or rebuilt from a
@@ -68,16 +68,42 @@ fn records_from_text(
     overlap: usize,
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
+    origins: Option<&[crate::formats::md::origins::Origin]>,
 ) -> Result<Vec<ChunkRecordInput>> {
+    // Empty input is not a failure: a blank document has nothing to chunk
+    // (TECH_DEBT T6).
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let split = common::split_blocks(text);
+    let (blocks, ids): (Vec<common::TxtBlock>, Vec<Vec<usize>>) = match origins {
+        Some(at) => {
+            let (blocks, _) = common::bounded_blocks(split.clone());
+            let contents: Vec<&str> = split.iter().map(String::as_str).collect();
+            let ids = crate::formats::md::origins::ids_at(text, &contents, blocks.iter().map(|b| (b.source, b.content.as_str())), at);
+            (blocks, ids)
+        }
+        None => {
+            let (blocks, own) = common::bounded_blocks(split);
+            let ids = blocks.iter().map(|b| vec![own[b.source]]).collect();
+            (blocks, ids)
+        }
+    };
     match mode {
-        "section" => section::build_section_chunks(text),
-        "semantic" => semantic::build_semantic_chunks(text),
-        "sentence" => sentence::build_sentence_chunks(text, sentences_per_chunk),
-        "page_aware" => page_aware::build_page_aware_chunks(text, paragraphs_per_page),
-        "sliding_window" => sliding_window::build_sliding_window_chunks(text, window_size, overlap),
-        _ => structural::build_chunks_from_txt_bytes(text),
+        "section" => section::build_section_chunks(blocks),
+        "semantic" => semantic::build_semantic_chunks(blocks),
+        "sentence" => sentence::build_sentence_chunks(blocks, sentences_per_chunk),
+        "page_aware" => page_aware::build_page_aware_chunks(blocks, paragraphs_per_page),
+        "sliding_window" => sliding_window::build_sliding_window_chunks(blocks, window_size, overlap),
+        _ => structural::build_chunks_from_txt_bytes(blocks),
     }
     .map_err(ChunkError::Parse)
+    .map(|mut records| {
+        for r in &mut records {
+            crate::shared::put_blocks(&mut r.metadata, r.blocks.iter().flat_map(|&s| ids[s].iter().copied()).collect());
+        }
+        records
+    })
 }
 
 pub fn chunk(
@@ -140,8 +166,8 @@ pub fn chunk_document(
     if !matches!(normalized, "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window") {
         return Err(ChunkError::InvalidArg(format!("Unknown TXT mode: {normalized}")));
     }
-    let text = crate::formats::md::lower::body(&doc.blocks);
-    Ok(records_to_chunks(records_from_text(&text, normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?))
+    let (text, at) = crate::formats::md::lower::body_with_origins(&doc.blocks);
+    Ok(records_to_chunks(records_from_text(&text, normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page, Some(&at))?))
 }
 
 /// Markdown for a plain-text structured document: its text.

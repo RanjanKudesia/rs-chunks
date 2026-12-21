@@ -556,3 +556,13 @@ mod oversized_line_tests {
         assert_eq!(split_block_on_lines_and_sentences(text, CAP), vec![text]);
     }
 }
+
+/// Set a chunk's `metadata.blocks`: the ids, ascending and without repeats,
+/// of the structured document's (`get_json`) top-level blocks it holds.
+pub(crate) fn put_blocks(metadata: &mut serde_json::Value, mut ids: Vec<usize>) {
+    ids.sort_unstable();
+    ids.dedup();
+    if let serde_json::Value::Object(map) = metadata {
+        map.insert("blocks".into(), ids.into());
+    }
+}

@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
 use super::common::{indexed_paragraphs, IndexedParagraph};
+use super::provenance::split_ids;
 use super::source::{Needs, Source};
 
 #[derive(Debug, Clone)]
@@ -65,10 +66,10 @@ fn build_sliding_window_chunks(
         // unchanged by both stages, and only three corpus fixtures exceed it.
         // This is NOT the excluded semantic sentence-splitter swap, which would
         // move prose boundaries on every docx.
-        for content in crate::shared::split_block_on_lines_and_sentences(
-            &raw_content,
-            MAX_WINDOW_CONTENT_CHARS,
-        ) {
+        let pieces = crate::shared::split_block_on_lines_and_sentences(&raw_content, MAX_WINDOW_CONTENT_CHARS);
+        let parts: Vec<(usize, &str)> = window.iter().map(|p| (p.json_id, p.text.as_str())).collect();
+        let ids = split_ids(&parts, &pieces);
+        for (content, ids) in pieces.into_iter().zip(ids) {
             // The splitter can yield an empty part (an all-whitespace window,
             // or a trailing separator). An empty chunk violates the standard
             // schema — `content` must be a non-empty string — which pytest
@@ -76,7 +77,7 @@ fn build_sliding_window_chunks(
             if content.trim().is_empty() {
                 continue;
             }
-            chunks.push(ChunkRecordInput {
+            let mut record = ChunkRecordInput {
                 content,
                 metadata: json!({
                     "window_size": window_size,
@@ -100,7 +101,9 @@ fn build_sliding_window_chunks(
                         "source_type": "docx"
                     }
                 }),
-            });
+            };
+            crate::shared::put_blocks(&mut record.metadata, ids);
+            chunks.push(record);
         }
 
         if end == paragraphs.len() {
@@ -141,6 +144,7 @@ pub(super) fn chunk_with_images(
                     heading_level: ev.heading_level,
                     is_list: ev.is_list,
                     is_table: ev.is_table,
+                    json_id: ev.json_id,
                 });
                 para_index += 1;
             }

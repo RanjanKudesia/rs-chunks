@@ -21,6 +21,7 @@ struct SemPart {
 }
 struct SemAccum {
     parts: Vec<SemPart>,
+    ids: Vec<usize>,
     section_heading: Option<String>,
     heading_path: Vec<String>,
     section_level: u8,
@@ -34,6 +35,7 @@ struct SemAccum {
 }
 impl SemAccum {
     fn new(
+        id: usize,
         content: String,
         sh: Option<String>,
         hp: Vec<String>,
@@ -48,6 +50,7 @@ impl SemAccum {
                 content,
                 reason: "initial",
             }],
+            ids: vec![id],
             section_heading: sh,
             heading_path: hp,
             section_level: sl,
@@ -58,13 +61,14 @@ impl SemAccum {
             starts_with_heading: false,
         }
     }
-    fn new_heading(content: String, sh: Option<String>, hp: Vec<String>, sl: u8) -> Self {
+    fn new_heading(id: usize, content: String, sh: Option<String>, hp: Vec<String>, sl: u8) -> Self {
         let cc = content.len();
         SemAccum {
             parts: vec![SemPart {
                 content,
                 reason: "initial",
             }],
+            ids: vec![id],
             section_heading: sh,
             heading_path: hp,
             section_level: sl,
@@ -75,7 +79,8 @@ impl SemAccum {
             starts_with_heading: true,
         }
     }
-    fn push(&mut self, content: String, reason: &'static str) {
+    fn push(&mut self, id: usize, content: String, reason: &'static str) {
+        self.ids.push(id);
         self.char_count += content.len() + 2;
         self.ends_with_question = content.trim_end().ends_with('?');
         self.ends_with_definition_label = content.len() <= 80 && content.trim_end().ends_with(':');
@@ -123,6 +128,7 @@ impl SemAccum {
             ContentType::Semantic
         };
         ChunkRecordInput {
+            blocks: self.ids,
             content_type,
             content,
             metadata: json!({
@@ -230,6 +236,7 @@ pub fn build_semantic_chunks(blocks: Vec<super::common::HtmlBlock>) -> Result<Ve
             // gets emitted as a standalone HeadingSection on the next flush.
             let parent_heading = current_section_heading(&heading_stack[..heading_stack.len() - 1]);
             accum = Some(SemAccum::new_heading(
+                block.id,
                 block.content.clone(),
                 parent_heading,
                 heading_path_strings(&heading_stack),
@@ -251,6 +258,7 @@ pub fn build_semantic_chunks(blocks: Vec<super::common::HtmlBlock>) -> Result<Ve
                     heading_path_strings(&heading_stack),
                     current_section_level(&heading_stack),
                 ),
+                blocks: vec![block.id],
             };
             emit_chunk(chunk, &mut result, &mut chunk_index);
         } else {
@@ -262,6 +270,7 @@ pub fn build_semantic_chunks(blocks: Vec<super::common::HtmlBlock>) -> Result<Ve
             match accum.as_mut() {
                 None => {
                     accum = Some(SemAccum::new(
+                        block.id,
                         clean,
                         current_section_heading(&heading_stack),
                         heading_path_strings(&heading_stack),
@@ -271,11 +280,12 @@ pub fn build_semantic_chunks(blocks: Vec<super::common::HtmlBlock>) -> Result<Ve
                 }
                 Some(a) => match decide_merge(&clean, a) {
                     Some(reason) => {
-                        a.push(clean, reason);
+                        a.push(block.id, clean, reason);
                     }
                     None => {
                         flush(&mut accum, &mut result, &mut chunk_index, total);
                         accum = Some(SemAccum::new(
+                            block.id,
                             clean,
                             current_section_heading(&heading_stack),
                             heading_path_strings(&heading_stack),

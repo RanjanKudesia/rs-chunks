@@ -44,6 +44,7 @@ pub(crate) fn chunk_metadata(
         "source": source,
         "chunk_index": chunk_index,
         "total_chunks": total,
+        "blocks": record.blocks,
         "paragraph_type": record.paragraph_type,
         "heading_level": record.heading_level,
         // 1-based hard-page number, or null when the document declares

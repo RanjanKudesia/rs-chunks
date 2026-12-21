@@ -55,6 +55,7 @@ fn load_bytes(raw: &[u8], filename: &str) -> Result<Loaded> {
         images: Vec::new(),
         metadata,
         records: Some(doc.record_starts),
+        ids: Default::default(),
     })
 }
 

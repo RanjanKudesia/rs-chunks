@@ -22,6 +22,9 @@ pub(crate) struct ChunkRecord {
     /// Where in the document this chunk starts — page/slide, section
     /// breadcrumb, list depth and table shape (TECH_DEBT #11, #18, #12).
     pub(crate) context: ChunkContext,
+    /// Structured-document ids of the blocks whose text is in the chunk,
+    /// ascending.
+    pub(crate) blocks: Vec<usize>,
 }
 
 impl ChunkRecord {
@@ -39,7 +42,15 @@ impl ChunkRecord {
             heading_level,
             paragraph_type,
             context,
+            blocks: Vec::new(),
         }
+    }
+
+    fn with_blocks(mut self, mut blocks: Vec<usize>) -> Self {
+        blocks.sort_unstable();
+        blocks.dedup();
+        self.blocks = blocks;
+        self
     }
 
     /// The shape every aggregating builder flushes: text gathered from several
@@ -147,10 +158,12 @@ pub(crate) fn build_structural_chunks(paragraphs: Vec<DocParagraph>) -> Vec<Chun
     // Short paragraphs aggregate across page breaks, so the resulting chunk
     // belongs to where the *buffer* started, not where it flushed.
     let mut short_ctx = ChunkContext::default();
+    let mut short_ids: Vec<usize> = Vec::new();
 
-    let flush_short = |out: &mut Vec<ChunkRecord>, buf: &mut String, ctx: &ChunkContext| {
+    let flush_short = |out: &mut Vec<ChunkRecord>, buf: &mut String, ctx: &ChunkContext, ids: &mut Vec<usize>| {
         let content = buf.trim().to_string();
         buf.clear();
+        let ids = std::mem::take(ids);
         if content.is_empty() {
             return;
         }
@@ -160,14 +173,14 @@ pub(crate) fn build_structural_chunks(paragraphs: Vec<DocParagraph>) -> Vec<Chun
             "normal",
             None,
             ctx.clone(),
-        ));
+        ).with_blocks(ids));
     };
 
     for item in position(paragraphs) {
         let p = &item.paragraph;
         if matches!(p.paragraph_type, ParagraphType::PageBreak) {
             if !short_buf.is_empty() {
-                flush_short(&mut out, &mut short_buf, &short_ctx);
+                flush_short(&mut out, &mut short_buf, &short_ctx, &mut short_ids);
             }
             continue;
         }
@@ -187,7 +200,7 @@ pub(crate) fn build_structural_chunks(paragraphs: Vec<DocParagraph>) -> Vec<Chun
                 format!("{}\n{}", short_buf, trimmed)
             };
             if candidate.len() > MAX_CHUNK_CHARS && !short_buf.is_empty() {
-                flush_short(&mut out, &mut short_buf, &short_ctx);
+                flush_short(&mut out, &mut short_buf, &short_ctx, &mut short_ids);
                 short_buf = trimmed.to_string();
                 short_ctx = item.context.clone();
             } else {
@@ -196,11 +209,12 @@ pub(crate) fn build_structural_chunks(paragraphs: Vec<DocParagraph>) -> Vec<Chun
                 }
                 short_buf = candidate;
             }
+            short_ids.push(item.json_id);
             continue;
         }
 
         if !short_buf.is_empty() {
-            flush_short(&mut out, &mut short_buf, &short_ctx);
+            flush_short(&mut out, &mut short_buf, &short_ctx, &mut short_ids);
         }
 
         let content_type = content_type_for_paragraph(&p.paragraph_type, false);
@@ -215,12 +229,12 @@ pub(crate) fn build_structural_chunks(paragraphs: Vec<DocParagraph>) -> Vec<Chun
                 paragraph_type,
                 p.heading_level,
                 item.context.clone(),
-            ));
+            ).with_blocks(vec![item.json_id]));
         }
     }
 
     if !short_buf.is_empty() {
-        flush_short(&mut out, &mut short_buf, &short_ctx);
+        flush_short(&mut out, &mut short_buf, &short_ctx, &mut short_ids);
     }
 
     number(&mut out);
@@ -236,15 +250,26 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
     // The position a section *starts* at. `lines` is a flat Vec<String> with no
     // provenance of its own, so the caller records it when the section opens.
     let mut section_ctx = ChunkContext::default();
+    let mut line_ids: Vec<usize> = Vec::new();
 
     let flush = |out: &mut Vec<ChunkRecord>,
                  heading: &str,
                  level: Option<u8>,
                  lines: &mut Vec<String>,
-                 ctx: &ChunkContext| {
+                 ctx: &ChunkContext,
+                 ids: &mut Vec<usize>| {
         if lines.is_empty() {
             return;
         }
+        // Byte range of each line in `joined` (lines are trimmed, so the
+        // join is not trimmed further), to say which lines a slice holds.
+        let mut spans = Vec::with_capacity(lines.len());
+        let mut at = 0;
+        for l in lines.iter() {
+            spans.push((at, at + l.len()));
+            at += l.len() + 1;
+        }
+        let ids = std::mem::take(ids);
         let joined = lines.join("\n").trim().to_string();
         lines.clear();
         if joined.is_empty() {
@@ -263,7 +288,7 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
                 paragraph_type,
                 level,
                 ctx.clone(),
-            ));
+            ).with_blocks(ids));
             return;
         }
 
@@ -278,13 +303,14 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
             }
             let part = joined[start..end].trim().to_string();
             if !part.is_empty() {
+                let held = spans.iter().zip(&ids).filter(|((s, e), _)| *s < end && start < *e).map(|(_, id)| *id).collect();
                 out.push(ChunkRecord::aggregate(
                     part,
                     "section",
                     paragraph_type,
                     level,
                     ctx.clone(),
-                ));
+                ).with_blocks(held));
             }
             start = end;
         }
@@ -299,6 +325,7 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
                 current_level,
                 &mut lines,
                 &section_ctx,
+                &mut line_ids,
             );
             section_ctx = ChunkContext::default();
             continue;
@@ -316,16 +343,19 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
                 current_level,
                 &mut lines,
                 &section_ctx,
+                &mut line_ids,
             );
             current_heading = content.to_string();
             current_level = Some(level);
             section_ctx = item.context.clone();
             lines.push(content.to_string());
+            line_ids.push(item.json_id);
         } else {
             if lines.is_empty() {
                 section_ctx = item.context.clone();
             }
             lines.push(content.to_string());
+            line_ids.push(item.json_id);
         }
     }
 
@@ -335,6 +365,7 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
         current_level,
         &mut lines,
         &section_ctx,
+        &mut line_ids,
     );
 
     number(&mut out);
@@ -362,12 +393,14 @@ pub(crate) fn build_semantic_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkR
     let mut current_para_type = "normal";
     // Position the accumulating chunk started at; `current` is a flat String.
     let mut current_ctx = ChunkContext::default();
+    let mut current_ids: Vec<usize> = Vec::new();
 
     let flush = |out: &mut Vec<ChunkRecord>,
                  content: &mut String,
                  heading_level: Option<u8>,
                  para_type: &'static str,
-                 ctx: &ChunkContext| {
+                 ctx: &ChunkContext,
+                 ids: &mut Vec<usize>| {
         let val = content.trim().to_string();
         if val.is_empty() {
             return;
@@ -378,7 +411,7 @@ pub(crate) fn build_semantic_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkR
             para_type,
             heading_level,
             ctx.clone(),
-        ));
+        ).with_blocks(std::mem::take(ids)));
         content.clear();
     };
 
@@ -410,6 +443,7 @@ pub(crate) fn build_semantic_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkR
                 current_heading_level,
                 current_para_type,
                 &current_ctx,
+                &mut current_ids,
             );
             current_keywords.clear();
         }
@@ -420,6 +454,7 @@ pub(crate) fn build_semantic_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkR
             current.push_str("\n\n");
         }
         current.push_str(text);
+        current_ids.push(item.json_id);
         current_keywords.extend(keys);
         current_heading_level = p.heading_level;
         current_para_type = paragraph_type_str(&p.paragraph_type);
@@ -431,6 +466,7 @@ pub(crate) fn build_semantic_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkR
         current_heading_level,
         current_para_type,
         &current_ctx,
+        &mut current_ids,
     );
 
     number(&mut out);
@@ -469,7 +505,7 @@ pub(crate) fn build_sliding_window_chunks(
             paragraph_type_str(&window[0].paragraph.paragraph_type),
             window.iter().find_map(|p| p.paragraph.heading_level),
             context_of(window),
-        ));
+        ).with_blocks(window.iter().map(|p| p.json_id).collect()));
 
         if end == items.len() {
             break;
@@ -489,7 +525,7 @@ pub(crate) fn build_sentence_chunks(
         return Vec::new();
     }
 
-    let mut sentences: Vec<(String, Option<u8>, &'static str, ChunkContext)> = Vec::new();
+    let mut sentences: Vec<(String, Option<u8>, &'static str, ChunkContext, usize)> = Vec::new();
     for item in position(paragraphs) {
         let p = &item.paragraph;
         if matches!(p.paragraph_type, ParagraphType::PageBreak) {
@@ -509,6 +545,7 @@ pub(crate) fn build_sentence_chunks(
                 p.heading_level,
                 paragraph_type_str(&p.paragraph_type),
                 item.context.clone(),
+                item.json_id,
             ));
         }
     }
@@ -520,7 +557,7 @@ pub(crate) fn build_sentence_chunks(
         let window = &sentences[idx..end];
         let content = window
             .iter()
-            .map(|(s, _, _, _)| s.clone())
+            .map(|(s, _, _, _, _)| s.clone())
             .collect::<Vec<_>>()
             .join(" ");
         out.push(ChunkRecord::new(
@@ -531,7 +568,7 @@ pub(crate) fn build_sentence_chunks(
             // The sentence a chunk starts with fixes its position, the same
             // rule the paragraph-shaped builders apply.
             window[0].3.clone(),
-        ));
+        ).with_blocks(window.iter().map(|s| s.4).collect()));
         idx = end;
     }
 
@@ -567,7 +604,7 @@ pub(crate) fn build_page_aware_chunks(
                 paragraph_type_str(&acc[0].paragraph.paragraph_type),
                 acc.iter().find_map(|p| p.paragraph.heading_level),
                 context_of(acc),
-            ));
+            ).with_blocks(acc.iter().map(|p| p.json_id).collect()));
         }
         acc.clear();
     };

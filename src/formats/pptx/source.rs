@@ -15,6 +15,8 @@ use super::slide_model::SlideContent;
 use super::slide_walk::{walk, Walked};
 
 pub(super) struct Slide {
+    /// The JSON document's ids, when rebuilt from one.
+    pub owners: Option<super::json::Owners>,
     pub number: usize,
     pub walked: Walked,
     /// Each SmartArt diagram's paragraphs, in diagram order.
@@ -88,7 +90,7 @@ impl Source {
                 Needs::Markdown => (super::md_rels::parse_slide_rels(archive, name), HashMap::new()),
                 Needs::MarkdownImages => super::md_rels::parse_slide_rels_with_images(archive, name),
             };
-            slides.push(Slide { number: *number, walked, diagrams, charts, notes, links, images });
+            slides.push(Slide { owners: None, number: *number, walked, diagrams, charts, notes, links, images });
         }
         let sections = super::presentation::parse_presentation_sections(archive).unwrap_or_default();
         let title = match needs {

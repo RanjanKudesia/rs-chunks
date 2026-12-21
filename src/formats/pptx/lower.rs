@@ -14,6 +14,7 @@ use std::collections::HashMap;
 
 use crate::document::{Block, Document, Row, Span};
 
+use super::json::Owners;
 use super::slide_walk::{Cell, Item, Para, Run, Walked};
 use super::source::{Slide, Source};
 
@@ -82,26 +83,35 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
     // The shape being rebuilt: (its number, its paragraphs).
     let mut shape: Option<(Option<u32>, Vec<Para>)> = None;
     let mut titles: Vec<Item> = Vec::new();
+    // Ids beside what they own: titles, then items, as they are put together.
+    let (mut title_ids, mut owners, mut shape_ids) = (Vec::new(), Owners::default(), Vec::new());
 
-    fn flush(shape: &mut Option<(Option<u32>, Vec<Para>)>, w: &mut Walked) {
+    fn flush(shape: &mut Option<(Option<u32>, Vec<Para>)>, w: &mut Walked, ids: &mut Vec<usize>, owners: &mut Owners) {
         if let Some((_, paras)) = shape.take() {
+            owners.items.push(std::mem::take(ids));
             w.items.push(Item::Shape { is_title: false, paras });
         }
     }
 
     for b in blocks {
         let at = b.common().location.shape;
-        let push_para = |p: Para, shape: &mut Option<(Option<u32>, Vec<Para>)>, w: &mut Walked| {
+        let id = b.common().id;
+        let mut push_para = |p: Para, shape: &mut Option<(Option<u32>, Vec<Para>)>, w: &mut Walked| {
             match shape {
                 Some((k, paras)) if at.is_some() && *k == at => paras.push(p),
                 _ => {
-                    flush(shape, w);
+                    flush(shape, w, &mut shape_ids, &mut owners);
                     *shape = Some((at, vec![p]));
                 }
             }
+            shape_ids.push(id);
         };
         match b {
-            Block::Heading { text, spans, .. } => titles.push(Item::Shape { is_title: true, paras: title_paras(text, spans, &mut links) }),
+            Block::Heading { text, spans, .. } => {
+                let paras = title_paras(text, spans, &mut links);
+                title_ids.push(vec![id; paras.len()]);
+                titles.push(Item::Shape { is_title: true, paras });
+            }
             Block::Paragraph { text, spans, .. } => {
                 let p = Para { runs: runs(text, spans, &mut links), explicit_none: true, ..Para::default() };
                 push_para(p, &mut shape, &mut w);
@@ -119,18 +129,21 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                 }
             }
             Block::Table { rows, .. } => {
-                flush(&mut shape, &mut w);
+                flush(&mut shape, &mut w, &mut shape_ids, &mut owners);
                 w.has_table = true;
+                owners.items.push(vec![id]);
                 w.items.push(Item::Table { rows: grid(rows), first_row: rows.first().is_some_and(|r| r.header) });
             }
             Block::Image { alt, name, .. } => {
-                flush(&mut shape, &mut w);
+                flush(&mut shape, &mut w, &mut shape_ids, &mut owners);
+                owners.items.push(Vec::new());
                 w.items.push(Item::Picture { alt: alt.clone(), rid: name.clone() });
             }
             Block::Drawing { blocks, .. } => {
-                flush(&mut shape, &mut w);
+                flush(&mut shape, &mut w, &mut shape_ids, &mut owners);
                 for inner in blocks {
                     if let Block::Table { rows, .. } = inner {
+                        owners.charts.push(id);
                         charts.push(rows.iter().map(|r| r.cells.iter().map(|c| c.text.clone()).collect()).collect());
                     }
                 }
@@ -139,6 +152,7 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                     _ => None,
                 }).collect();
                 if !texts.is_empty() {
+                    owners.diagrams.push(id);
                     diagrams.push(texts);
                 }
             }
@@ -146,10 +160,12 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
             _ => {}
         }
     }
-    flush(&mut shape, &mut w);
+    flush(&mut shape, &mut w, &mut shape_ids, &mut owners);
+    title_ids.append(&mut owners.items);
+    owners.items = title_ids;
     titles.append(&mut w.items);
     w.items = titles;
-    Slide { number, walked: w, diagrams, charts, notes: None, links, images: HashMap::new() }
+    Slide { owners: Some(owners), number, walked: w, diagrams, charts, notes: None, links, images: HashMap::new() }
 }
 
 /// A heading's lines, each a paragraph; its spans split at the "\n" spans the

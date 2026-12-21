@@ -76,6 +76,7 @@ fn loaded_from_doc(doc: extract::MsgDocument) -> Result<Loaded> {
         images: doc.images,
         metadata,
         records: None,
+        ids: Default::default(),
     })
 }
 

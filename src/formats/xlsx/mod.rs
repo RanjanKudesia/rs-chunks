@@ -193,14 +193,20 @@ fn records(
     skip_empty_rows: bool,
     max_chunk_chars: usize,
 ) -> std::result::Result<Vec<XlsxChunkRecord>, String> {
-    match mode {
+    let mut records = match mode {
         "table" => table_region::build_table_chunks(book, include_headers, sheet_names, skip_empty_rows, max_chunk_chars),
         "sheet" => sheet::build_sheet_chunks(book, include_headers, sheet_names, skip_empty_rows, max_chunk_chars),
         "semantic" => semantic::build_semantic_chunks(book, rows_per_chunk, include_headers, sheet_names, skip_empty_rows),
         "page_aware" => page_aware::build_page_aware_chunks(book, include_headers, sheet_names, skip_empty_rows, max_chunk_chars),
         "sliding_window" => sliding_window::build_sliding_window_chunks(book, window_size, overlap, include_headers, sheet_names, skip_empty_rows),
         _ => build_row_chunks(book, rows_per_chunk, include_headers, sheet_names, skip_empty_rows),
+    }?;
+    // A chunk's rows are in its sheet's one table block.
+    for r in &mut records {
+        let id = r.metadata.get("sheet_index").and_then(|v| v.as_u64()).and_then(|i| book.sheets.get(i as usize)).map(|s| s.table_id);
+        crate::shared::put_blocks(&mut r.metadata, id.into_iter().collect());
     }
+    Ok(records)
 }
 
 /// The structured document for a spreadsheet (`get_json`).

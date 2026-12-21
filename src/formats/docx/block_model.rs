@@ -31,6 +31,8 @@ pub(super) struct ParagraphEvent {
     pub heading_level: Option<u32>,
     pub is_list: bool,
     pub is_table: bool,
+    /// `DocxBlock::json_id` of the source block.
+    pub json_id: usize,
 }
 
 /// A single logical paragraph emitted by [`parse_docx_indexed_paragraphs`].
@@ -44,6 +46,8 @@ pub(super) struct IndexedParagraph {
     pub heading_level: Option<u32>,
     pub is_list: bool,
     pub is_table: bool,
+    /// `DocxBlock::json_id` of the source block.
+    pub json_id: usize,
 }
 
 /// Resolve a DOCX heading level from `<w:pStyle val="..."/>` and/or
@@ -205,6 +209,14 @@ pub(super) struct DocxBlock {
     /// every picture in every cell, nested tables included — a picture
     /// repeated in two cells is two. `document_metadata.image_count` sums it.
     pub pictures: u32,
+    /// Tables nested in this table's cells, at any depth.
+    pub nested_tables: u32,
+    /// The block came from inside a text box.
+    pub in_text_box: bool,
+    /// The structured document's id of the top-level block this one is in,
+    /// and of each of its own pictures (`provenance`).
+    pub json_id: usize,
+    pub image_ids: Vec<usize>,
     /// Structure for the JSON document only; the chunking modes never read it.
     /// Boxed and `None` unless requested: inline, it grew every block by ~200
     /// bytes, and every move and clone of a block paid for it.

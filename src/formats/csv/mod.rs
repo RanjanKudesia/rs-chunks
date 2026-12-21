@@ -126,7 +126,14 @@ pub fn chunk_from_bytes(
 pub fn chunk_document(doc: &crate::document::Document, mode: &str, rows_per_chunk: usize, window_size: usize, overlap: usize) -> Result<Vec<Chunk>> {
     check_args(mode, rows_per_chunk, window_size, overlap)?;
     let records = records(lower::table(doc), mode, rows_per_chunk, window_size, overlap, true, true).map_err(ChunkError::Parse)?;
-    Ok(to_chunks(records))
+    let mut chunks = to_chunks(records);
+    // ponytail: a file is one table, so a document edited to hold several
+    // names them all on every chunk; split by row range if that matters.
+    let ids: Vec<usize> = doc.blocks.iter().filter(|b| matches!(b, crate::document::Block::Table { .. })).map(|b| b.common().id).collect();
+    for c in &mut chunks {
+        crate::shared::put_blocks(&mut c.metadata, ids.clone());
+    }
+    Ok(chunks)
 }
 
 /// Markdown for a CSV/TSV structured document.

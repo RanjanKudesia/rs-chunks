@@ -3,13 +3,15 @@
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::ops::Range;
 
+use super::provenance::split_ids;
 use super::structural_model::{
     ChunkRecordInput, ContentType, DocumentElement, MAX_SECTION_CHARS, MAX_TABLE_CHARS,
     SEMANTIC_SPLIT_MAX_BYTES, SHORT_AGGREGATE_CHUNK_OVERLAP, SHORT_AGGREGATE_CHUNK_SIZE,
     TABLE_HEADER_LINES,
 };
-use super::structural_text::{recursive_char_chunks, semantic_chunks};
+use super::structural_text::{recursive_char_ranges, semantic_chunks};
 
 /// The `(footnotes, endnotes)` a single sub-chunk carries. Both are `(id, text)`
 /// pairs, and both are empty for every sub-chunk after the first — see the
@@ -65,31 +67,8 @@ pub(super) fn build_chunks_from_elements(
                     bullets.push(elements[j].clone());
                     j += 1;
                 }
-                let list_text = bullets
-                    .iter()
-                    .map(|b| b.text.clone())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-
                 if section_heading.is_some() {
-                    // Merge bullet refs into a single synthetic element so
-                    // the section flush sees them as one logical part.
-                    let mut merged_footnotes: Vec<String> = Vec::new();
-                    let mut merged_endnotes: Vec<String> = Vec::new();
-                    for b in &bullets {
-                        merged_footnotes.extend(b.footnote_refs.iter().cloned());
-                        merged_endnotes.extend(b.endnote_refs.iter().cloned());
-                    }
-                    section_parts.push(DocumentElement {
-                        content_type: ContentType::BulletNumberedList,
-                        text: list_text,
-                        page_number: element.page_number,
-                        heading_level: None,
-                        footnote_refs: merged_footnotes,
-                        endnote_refs: merged_endnotes,
-                        image_rid: None,
-                        image_alt: None,
-                    });
+                    section_parts.extend(bullets);
                 } else {
                     flush_outside_shorts(
                         &mut chunks,
@@ -104,6 +83,7 @@ pub(super) fn build_chunks_from_elements(
                     for b in &bullets {
                         collect_element_refs(b, footnote_map, endnote_map, &mut fns, &mut ens);
                     }
+                    let list_text = bullets.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
                     chunks.push(ChunkRecordInput {
                         content_type: ContentType::BulletNumberedList,
                         content: list_text,
@@ -114,6 +94,7 @@ pub(super) fn build_chunks_from_elements(
                             &ens,
                             doc_metadata,
                             element.page_number,
+                            bullets.iter().flat_map(|b| b.prov.ids()).collect(),
                         ),
                     });
                 }
@@ -169,6 +150,7 @@ pub(super) fn build_chunks_from_elements(
                             &ens,
                             doc_metadata,
                             element.page_number,
+                            element.prov.ids(),
                         ),
                     });
                 }
@@ -203,6 +185,7 @@ pub(super) fn build_chunks_from_elements(
                         &ens,
                         doc_metadata,
                         element.page_number,
+                        element.prov.ids(),
                     ),
                 });
             }
@@ -232,7 +215,8 @@ pub(super) fn build_chunks_from_elements(
                     let mut fns = Vec::new();
                     let mut ens = Vec::new();
                     collect_element_refs(element, footnote_map, endnote_map, &mut fns, &mut ens);
-                    for (idx, s) in split.into_iter().enumerate() {
+                    let ids = split_ids(&element.prov.parts(&element.text), &split);
+                    for (idx, (s, ids)) in split.into_iter().zip(ids).enumerate() {
                         // Attach the element's footnotes/endnotes only to the
                         // first sub-chunk; later sub-chunks of the same
                         // paragraph carry empty arrays to avoid duplication.
@@ -251,6 +235,7 @@ pub(super) fn build_chunks_from_elements(
                                 chunk_ens,
                                 doc_metadata,
                                 element.page_number,
+                                ids,
                             ),
                         });
                     }
@@ -293,13 +278,20 @@ pub(super) fn flush_outside_shorts(
         return;
     }
 
-    let merged = outside_short_parts
-        .iter()
-        .map(|p| p.text.clone())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim()
-        .to_string();
+    let joined = outside_short_parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+    let merged = joined.trim().to_string();
+    // Where each block's text sits in `merged`.
+    let mut spans: Vec<(Range<usize>, usize)> = Vec::new();
+    let mut at = 0;
+    for p in outside_short_parts.iter() {
+        for (k, (id, text)) in p.prov.parts(&p.text).into_iter().enumerate() {
+            at += k; // the newline before a picture's marker
+            spans.push((at..at + text.len(), id));
+            at += text.len();
+        }
+        at += 1;
+    }
+    let lead = joined.len() - joined.trim_start().len();
     let mut fns = Vec::new();
     let mut ens = Vec::new();
     for p in outside_short_parts.iter() {
@@ -311,14 +303,10 @@ pub(super) fn flush_outside_shorts(
         return;
     }
 
-    for (idx, item) in recursive_char_chunks(
-        &merged,
-        SHORT_AGGREGATE_CHUNK_SIZE,
-        SHORT_AGGREGATE_CHUNK_OVERLAP,
-    )
-    .into_iter()
-    .enumerate()
-    {
+    // Windows overlap, so ids come from where each one sits.
+    for (idx, range) in recursive_char_ranges(&merged, SHORT_AGGREGATE_CHUNK_SIZE, SHORT_AGGREGATE_CHUNK_OVERLAP).into_iter().enumerate() {
+        let (from, to) = (range.start + lead, range.end + lead);
+        let ids = spans.iter().filter(|(s, _)| s.start < to && from < s.end).map(|(_, id)| *id).collect();
         let (chunk_fns, chunk_ens): NoteSlices = if idx == 0 {
             (fns.as_slice(), ens.as_slice())
         } else {
@@ -326,8 +314,8 @@ pub(super) fn flush_outside_shorts(
         };
         chunks.push(ChunkRecordInput {
             content_type: ContentType::ShortDisconnectedParagraph,
-            content: item,
-            metadata: base_chunk_metadata(None, None, chunk_fns, chunk_ens, doc_metadata, page),
+            content: merged[range].to_string(),
+            metadata: base_chunk_metadata(None, None, chunk_fns, chunk_ens, doc_metadata, page, ids),
         });
     }
 }
@@ -350,8 +338,8 @@ pub(super) fn flush_section(
     let mut has_paragraph = false;
     let mut has_bullets = false;
     let mut has_image = false;
-    let mut lines = Vec::new();
-    let mut shorts = Vec::new();
+    let mut lines: Vec<&DocumentElement> = Vec::new();
+    let mut shorts: Vec<&DocumentElement> = Vec::new();
     let mut fns = Vec::new();
     let mut ens = Vec::new();
 
@@ -360,31 +348,35 @@ pub(super) fn flush_section(
         match part.content_type {
             ContentType::BulletNumberedList => {
                 has_bullets = true;
-                lines.push(part.text.clone());
+                lines.push(part);
             }
             ContentType::HeadingSection => {
-                lines.push(part.text.clone());
+                lines.push(part);
             }
             ContentType::ShortDisconnectedParagraph => {
                 has_paragraph = true;
-                shorts.push(part.text.clone());
+                shorts.push(part);
             }
             ContentType::Image => {
                 has_image = true;
-                lines.push(part.text.clone());
+                lines.push(part);
             }
             _ => {
                 has_paragraph = true;
-                lines.push(part.text.clone());
+                lines.push(part);
             }
         }
     }
 
+    let text_of = |e: &[&DocumentElement], sep| e.iter().map(|e| e.text.as_str()).collect::<Vec<_>>().join(sep);
+    let mut combined = text_of(&lines, "\n");
     if !shorts.is_empty() {
-        lines.push(shorts.join(" "));
+        if !lines.is_empty() {
+            combined.push('\n');
+        }
+        combined.push_str(&text_of(&shorts, " "));
     }
-
-    let combined = lines.join("\n").trim().to_string();
+    let combined = combined.trim().to_string();
     if !combined.is_empty() {
         let content_type = if heading.is_some() && (has_paragraph || has_bullets || has_image) {
             ContentType::MixedContent
@@ -405,7 +397,9 @@ pub(super) fn flush_section(
         // documented as "kept whole", the same rule that protects CSV rows.
         let mut parts = crate::shared::split_block_on_lines_and_sentences(&combined, MAX_SECTION_CHARS);
         super::runs::rebalance_emphasis(&mut parts);
-        for part in parts {
+        let sources: Vec<(usize, &str)> = lines.iter().chain(&shorts).flat_map(|e| e.prov.parts(&e.text)).collect();
+        let ids = split_ids(&sources, &parts);
+        for (part, ids) in parts.into_iter().zip(ids) {
             chunks.push(ChunkRecordInput {
                 content_type,
                 content: part,
@@ -416,6 +410,7 @@ pub(super) fn flush_section(
                     &ens,
                     doc_metadata,
                     section_page,
+                    ids,
                 ),
             });
         }
@@ -432,6 +427,7 @@ pub(super) fn base_chunk_metadata(
     endnotes: &[(String, String)],
     doc_metadata: &Value,
     page_number: Option<usize>,
+    blocks: Vec<usize>,
 ) -> Value {
     let fn_arr: Vec<Value> = footnotes
         .iter()
@@ -441,14 +437,16 @@ pub(super) fn base_chunk_metadata(
         .iter()
         .map(|(id, text)| json!({ "id": id, "text": text }))
         .collect();
-    json!({
+    let mut metadata = json!({
         "footnotes": fn_arr,
         "endnotes": en_arr,
         "page_number": page_number,
         "section_heading": section_heading,
         "section_heading_level": section_heading_level,
         "document_metadata": doc_metadata,
-    })
+    });
+    crate::shared::put_blocks(&mut metadata, blocks);
+    metadata
 }
 
 /// Resolve the footnote/endnote ids stored on `element` against the document

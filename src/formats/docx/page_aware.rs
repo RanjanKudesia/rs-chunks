@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
 use super::common::{paragraph_events, PageBreakSignal, ParagraphEvent};
+use super::provenance::split_ids;
 use super::source::{Needs, Source};
 
 const MAX_PAGE_AWARE_CHUNK_CHARS: usize = 2000;
@@ -89,7 +90,7 @@ fn page_chunks(page: &[ParagraphEvent], page_number: usize, signal: PageBreakSig
         .map(|e| json!({ "level": e.heading_level, "text": e.text }))
         .collect();
     let section_heading_level = page.iter().find(|e| e.is_heading).and_then(|e| e.heading_level);
-    let paragraphs: Vec<String> = page.iter().map(|e| e.text.clone()).collect();
+    let paragraphs: Vec<(usize, &str)> = page.iter().map(|e| (e.json_id, e.text.as_str())).collect();
     build_page_chunk(
         &paragraphs,
         page_number,
@@ -105,7 +106,7 @@ fn page_chunks(page: &[ParagraphEvent], page_number: usize, signal: PageBreakSig
 // Assembles one chunk from eight already-computed, unrelated values.
 #[allow(clippy::too_many_arguments)]
 fn build_page_chunk(
-    paragraphs: &[String],
+    paragraphs: &[(usize, &str)],
     page_number: usize,
     break_type: PageBreakSignal,
     paragraph_count: usize,
@@ -114,14 +115,16 @@ fn build_page_chunk(
     list_item_count: usize,
     table_count: usize,
 ) -> Vec<ChunkRecordInput> {
-    let content = paragraphs.join("\n\n");
+    let content = paragraphs.iter().map(|p| p.1).collect::<Vec<_>>().join("\n\n");
     let pieces = split_page_content(&content, MAX_PAGE_AWARE_CHUNK_CHARS);
     let total = pieces.len();
+    let ids = split_ids(paragraphs, &pieces);
 
     pieces
         .into_iter()
+        .zip(ids)
         .enumerate()
-        .map(|(idx, piece)| {
+        .map(|(idx, (piece, ids))| {
             let mut metadata = json!({
                 "page_number": page_number,
                 "page_break_type": page_break_signal_str(break_type),
@@ -142,6 +145,7 @@ fn build_page_chunk(
                 }
             }
 
+            crate::shared::put_blocks(&mut metadata, ids);
             ChunkRecordInput {
                 content: piece,
                 metadata,

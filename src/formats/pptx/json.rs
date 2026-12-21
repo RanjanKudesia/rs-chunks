@@ -34,7 +34,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let mut b = Builder { out: Vec::new(), next: 0 };
     let mut slides = Vec::with_capacity(src.slides.len());
     for (s, (_, content)) in src.slides.iter().zip(contents) {
-        b.slide(s, &mut archive);
+        b.slide(s, Some(&mut archive));
         slides.push(SlideRecord {
             number: s.number as u32,
             title: content.title,
@@ -58,6 +58,21 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
 struct Builder {
     out: Vec<Block>,
     next: usize,
+}
+
+/// Which top-level block (`get_json`'s id) holds each piece of a slide.
+#[derive(Default, Clone)]
+pub(super) struct Owners {
+    /// Per walker item: a shape's paragraphs, a table's one id, else empty.
+    pub items: Vec<Vec<usize>>,
+    pub diagrams: Vec<usize>,
+    pub charts: Vec<usize>,
+}
+
+/// The owners `get_json` gives a file's slides.
+pub(super) fn owners(src: &Source) -> Vec<Owners> {
+    let mut b = Builder { out: Vec::new(), next: 0 };
+    src.slides.iter().map(|s| b.slide(s, None)).collect()
 }
 
 /// Runs merged by (bold, italic, link URL), kept only when one is formatted.
@@ -88,7 +103,8 @@ impl Builder {
         }
     }
 
-    fn slide(&mut self, s: &Slide, archive: &mut PptxArchive) {
+    fn slide(&mut self, s: &Slide, mut archive: Option<&mut PptxArchive>) -> Owners {
+        let mut owners = Owners { items: vec![Vec::new(); s.walked.items.len()], ..Owners::default() };
         let n = s.number;
         let title_at = s.walked.items.iter().position(|it| matches!(it, Item::Shape { is_title: true, paras } if !paras.is_empty()));
         let mut path = Vec::new();
@@ -96,6 +112,7 @@ impl Builder {
             let shape = s.walked.items[..=title_at.unwrap()].iter().filter(|it| matches!(it, Item::Shape { .. })).count();
             let common = self.common(n, Some(shape as u32), &[]);
             path.push(common.id);
+            owners.items[title_at.unwrap()] = vec![common.id; paras.len()];
             // One heading for the title's paragraphs: one line each, and a
             // "\n" span between their spans.
             let text = paras.iter().map(Para::plain).collect::<Vec<_>>().join("\n");
@@ -122,11 +139,12 @@ impl Builder {
                 Item::Shape { is_title, paras } => {
                     shape += 1;
                     if Some(i) != title_at {
-                        self.shape(n, shape, *is_title, paras, &s.links, &path);
+                        owners.items[i] = self.shape(n, shape, *is_title, paras, &s.links, &path);
                     }
                 }
                 Item::Table { rows, first_row } if !rows.is_empty() => {
                     let common = self.common(n, None, &path);
+                    owners.items[i] = vec![common.id];
                     let rows = rows
                         .iter()
                         .enumerate()
@@ -150,12 +168,12 @@ impl Builder {
                 }
                 Item::Table { .. } => {}
                 Item::Picture { alt, rid } => {
-                    let name = rid.as_deref().and_then(|r| Source::image_of(archive, s, r)).map(|(n, _)| n);
+                    let name = rid.as_deref().zip(archive.as_mut()).and_then(|(r, a)| Source::image_of(a, s, r)).map(|(n, _)| n);
                     let common = self.common(n, None, &path);
                     self.out.push(Block::Image { common, alt: alt.clone(), name });
                 }
                 Item::Background { rid } => {
-                    let name = Source::image_of(archive, s, rid).map(|(n, _)| n);
+                    let name = archive.as_mut().and_then(|a| Source::image_of(a, s, rid)).map(|(n, _)| n);
                     let common = self.common(n, None, &path);
                     self.out.push(Block::Image { common, alt: None, name });
                 }
@@ -164,6 +182,7 @@ impl Builder {
 
         for paras in s.diagrams.iter().filter(|d| !d.is_empty()) {
             let common = self.common(n, None, &path);
+            owners.diagrams.push(common.id);
             let blocks = paras
                 .iter()
                 .map(|t| Block::Paragraph { common: self.common(n, None, &path), text: t.clone(), spans: Vec::new() })
@@ -172,6 +191,7 @@ impl Builder {
         }
         for rows in &s.charts {
             let common = self.common(n, None, &path);
+            owners.charts.push(common.id);
             let table = Block::Table {
                 common: self.common(n, None, &path),
                 rows: rows
@@ -188,10 +208,12 @@ impl Builder {
             };
             self.out.push(Block::Drawing { common, alt: None, blocks: vec![table] });
         }
+        owners
     }
 
     /// A shape's paragraphs: consecutive list items of one kind form a list.
-    fn shape(&mut self, n: usize, shape: u32, is_title: bool, paras: &[Para], links: &HashMap<String, String>, path: &[usize]) {
+    fn shape(&mut self, n: usize, shape: u32, is_title: bool, paras: &[Para], links: &HashMap<String, String>, path: &[usize]) -> Vec<usize> {
+        let mut own = Vec::with_capacity(paras.len());
         let mut open_list = false;
         for p in paras {
             let text = p.plain();
@@ -199,6 +221,7 @@ impl Builder {
             if !(p.has_bullet || (!is_title && !p.explicit_none)) {
                 open_list = false;
                 let common = self.common(n, Some(shape), path);
+                own.push(common.id);
                 self.out.push(Block::Paragraph { common, text, spans });
                 continue;
             }
@@ -208,10 +231,12 @@ impl Builder {
                 self.out.push(Block::List { common, ordered, items: Vec::new() });
             }
             open_list = true;
+            own.extend(self.out.last().map(|l| l.common().id));
             let common = self.common(n, Some(shape), path);
             if let Some(Block::List { items, .. }) = self.out.last_mut() {
                 items.push(ListItem { level: p.level as u32, text, marker: None, spans, common });
             }
         }
+        own
     }
 }

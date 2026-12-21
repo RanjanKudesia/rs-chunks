@@ -7,6 +7,7 @@ use super::common::{
 
 struct BlockUnit {
     content: String,
+    index: usize,
     section_heading: Option<String>,
     heading_path: Vec<String>,
 }
@@ -39,6 +40,7 @@ pub fn build_sliding_window_chunks(
         }
         units.push(BlockUnit {
             content,
+            index: block.id,
             section_heading: current_section_heading(&heading_stack),
             heading_path: heading_path_strings(&heading_stack),
         });
@@ -71,6 +73,7 @@ pub fn build_sliding_window_chunks(
                     "section_heading": window[0].section_heading, "heading_path": window[0].heading_path,
                     "chunk_index": window_index, "document_metadata": { "source_type": "html", "total_input_blocks": total }
                 }),
+                blocks: window.iter().map(|u| u.index).collect(),
             });
             window_index += 1;
         }
