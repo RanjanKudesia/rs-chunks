@@ -250,3 +250,59 @@ fn an_image_only_heading_keeps_its_section() {
         assert!(doc["blocks"][0]["heading_level"].is_u64(), "{doc}");
     }
 }
+
+/// Markdown keeps a heading's picture after the heading line.
+#[test]
+fn a_heading_with_text_and_a_picture_keeps_both_in_markdown() {
+    let body =
+        "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Scope of work</w:t></w:r>\
+        <w:r><w:drawing><a:blip r:embed=\"rId9\"/></w:drawing></w:r></w:p>";
+    json_equal_to_file(body);
+    let data = package(body);
+    for md in [
+        chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap(),
+        chunks_rs::get_markdown_with_images_from_bytes(&data, "a.docx")
+            .unwrap()
+            .0,
+    ] {
+        assert_eq!(md, "# Scope of work\n\n[Image]");
+    }
+}
+
+/// Word shows nothing of a vertically merged continuation cell, so neither
+/// route reads its text or pictures. One that continues nothing is shown.
+#[test]
+fn a_merged_away_cell_gives_neither_text_nor_pictures() {
+    let pic =
+        |r: &str| format!("<w:p><w:r><w:drawing><a:blip r:embed=\"{r}\"/></w:drawing></w:r></w:p>");
+    let tc = |m: &str, c: String| format!("<w:tc><w:tcPr>{m}</w:tcPr>{c}</w:tc>");
+    let hidden = format!(
+        "{}{}<w:tbl><w:tr><w:tc>{}{}</w:tc></w:tr></w:tbl>",
+        p("HIDDEN"),
+        pic("rIdH"),
+        p("HIDDENNESTED"),
+        pic("rIdN")
+    );
+    let table = |before: &str, after: String| {
+        format!(
+            "<w:tbl><w:tr>{}{}</w:tr><w:tr>{before}{}{}</w:tr></w:tbl>",
+            tc("<w:vMerge w:val=\"restart\"/>", p("shown merged text")),
+            tc("", format!("{}{}", p("right one"), pic("rIdS"))),
+            tc("<w:vMerge/>", after),
+            tc("", p("right two")),
+        )
+    };
+    let doc = json_equal_to_file(&table("", hidden));
+    assert!(!doc.to_string().contains("HIDDEN"), "{doc}");
+    let data = package(&table("", pic("rIdH")));
+    let md = chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap();
+    assert_eq!(md.matches("[Image]").count(), 1, "{md}");
+
+    let orphan = format!(
+        "<w:tbl><w:tr>{}</w:tr></w:tbl>",
+        tc("<w:vMerge/>", format!("{}{}", p("kept text"), pic("rIdS")))
+    );
+    json_equal_to_file(&orphan);
+    let md = chunks_rs::get_markdown_from_bytes(&package(&orphan), "a.docx").unwrap();
+    assert!(md.contains("kept text") && md.contains("[Image]"), "{md}");
+}

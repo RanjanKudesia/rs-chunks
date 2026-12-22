@@ -168,6 +168,9 @@ fn blocks_to_markdown(
                     list_counters.clear();
                     let hashes = "#".repeat((level as usize).min(6));
                     out.push_str(&format!("{} {}\n\n", hashes, text));
+                    for (_, alt) in super::image_list::image_slots(block) {
+                        out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref())));
+                    }
                     prev_was_list = false;
                 } else if block.has_drawing {
                     if prev_was_list {
@@ -327,6 +330,22 @@ fn blocks_to_markdown_with_images(
                     list_counters.clear();
                     let hashes = "#".repeat((level as usize).min(6));
                     out.push_str(&format!("{} {}\n\n", hashes, text));
+                    for (rid, alt) in super::image_list::image_slots(block) {
+                        let name = rid.as_deref().and_then(|rid| {
+                            super::image_list::extract_named(
+                                rid,
+                                image_rids_map,
+                                archive,
+                                image_out,
+                            )
+                        });
+                        match name {
+                            Some(name) => out.push_str(&format!("![]({name})\n\n")),
+                            None => {
+                                out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref())))
+                            }
+                        }
+                    }
                     prev_was_list = false;
                 } else if block.has_drawing {
                     if prev_was_list {
