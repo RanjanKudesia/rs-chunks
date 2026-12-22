@@ -2329,6 +2329,8 @@ dependencies = [
  "flate2",
  "image",
  "liteparse",
+ "liteparse-pdfium",
+ "liteparse-pdfium-sys",
  "lopdf 0.34.0",
  "mail-parser",
  "quick-xml 0.38.4",

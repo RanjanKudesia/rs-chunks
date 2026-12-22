@@ -75,6 +75,15 @@ jobs:
         # ever kills the runner instead of failing, that IS the regression.
         run: cargo test --all-features --test xls_allocation_bound
 
+  fresh:
+    # What `cargo add rs-chunks` gets: newest allowed dependencies, no lock file.
+    name: builds without Cargo.lock
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: rm Cargo.lock && cargo check
+
   wasm:
     name: wasm32 builds
     runs-on: ubuntu-latest
