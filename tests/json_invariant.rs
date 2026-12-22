@@ -108,18 +108,6 @@ const KNOWN: &[(&str, &str, &str)] = &[
         "sliding_window",
         "heading with direct numPr",
     ),
-    // A list paragraph holding only a chart: default/structural drop it (no
-    // text, not an image); the JSON has the chart as a drawing block.
-    (
-        "docx/poi_chartex.docx",
-        "default",
-        "chart-only list paragraph",
-    ),
-    (
-        "docx/poi_chartex.docx",
-        "structural",
-        "chart-only list paragraph",
-    ),
     // A text that is only whitespace has no blocks, so the JSON has nowhere to
     // keep the whitespace its markdown is (G44).
     (

@@ -302,11 +302,31 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     let blocks = resolve_charts(archive, &main_part, blocks);
     let styles = super::styles::read(archive);
     let blocks = apply_styles(blocks, &styles);
-    if !numbered {
-        return Ok((blocks, pager, sections));
+    let mut blocks = blocks;
+    if numbered {
+        let numbering = read_numbering(archive);
+        blocks = number_paragraphs(blocks, &numbering);
     }
-    let numbering = read_numbering(archive);
-    Ok((number_paragraphs(blocks, &numbering), pager, sections))
+    unhead_drawings(&mut blocks);
+    Ok((blocks, pager, sections))
+}
+
+/// A heading with a drawing and no words heads nothing: it is its drawing, as
+/// the JSON has it. Runs after numbering, which still counts it.
+fn unhead_drawings(blocks: &mut [DocxBlock]) {
+    for i in 0..blocks.len() {
+        let whole = !blocks.get(i + 1).is_some_and(|b| b.continuation);
+        let b = &mut blocks[i];
+        if whole
+            && !b.continuation
+            && b.has_drawing
+            && b.text.trim().is_empty()
+            && docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_some()
+        {
+            b.heading_style = None;
+            b.outline_level = None;
+        }
+    }
 }
 
 pub(super) fn read_numbering<R: std::io::Read + std::io::Seek>(

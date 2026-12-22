@@ -249,3 +249,23 @@ fn a_huge_chart_point_index_is_bounded() {
     let (_, md, _) = read(&build(&body, Some(chart)));
     assert!(md.lines().count() < 250, "{}", md.lines().count());
 }
+
+/// A list item (or heading) holding only a drawing keeps its placeholder in
+/// every mode.
+#[test]
+fn a_drawing_with_no_words_survives_list_numbering() {
+    let body = format!(
+        r#"<w:p><w:r><w:t>Words before the list item.</w:t></w:r></w:p>
+        <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{}</w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>{}</w:p>"#,
+        drawing(""),
+        drawing(""),
+    );
+    let (_, md, chunks) = read(&build(&body, None));
+    assert_eq!(md.matches("[Image]").count(), 2, "{md}");
+    // default, structural, section, semantic. (The others skip any text under
+    // ten bytes, a bare placeholder included.)
+    for (mode, c) in MODES.iter().zip(&chunks).take(4) {
+        assert_eq!(c.concat().matches("[Image]").count(), 2, "{mode}: {c:?}");
+    }
+}
