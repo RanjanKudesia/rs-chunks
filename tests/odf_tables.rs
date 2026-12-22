@@ -110,3 +110,36 @@ fn build_odt(content_xml: &str) -> Vec<u8> {
     }
     buf
 }
+
+/// Deleted text, its author and date are in `annotations.revisions` only.
+#[test]
+fn tracked_changes_are_annotations_only() {
+    let odt = build_odt(
+        r#"<office:document-content xmlns:office="o" xmlns:text="t" xmlns:dc="d"><office:body><office:text>
+<text:tracked-changes>
+<text:changed-region text:id="ct1"><text:deletion><office:change-info><dc:creator>Q</dc:creator><dc:date>2026-01-01T00:00:00</dc:date></office:change-info><text:p>DELETEDWORDS were removed.</text:p></text:deletion></text:changed-region>
+<text:changed-region text:id="ct2"><text:insertion><office:change-info><dc:creator>R</dc:creator></office:change-info></text:insertion></text:changed-region>
+</text:tracked-changes>
+<text:p>First <text:change text:change-id="ct1"/>paragraph.</text:p>
+<text:p>Second <text:change-start text:change-id="ct2"/>added &amp; kept<text:change-end text:change-id="ct2"/>.</text:p>
+</office:text></office:body></office:document-content>"#,
+    );
+    let md = chunks_rs::get_markdown_from_bytes(&odt, "a.odt").unwrap();
+    assert_eq!(md, "First paragraph.\n\nSecond added & kept.");
+    let json = chunks_rs::get_json_from_bytes(&odt, "a.odt").unwrap();
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), md);
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let ids: Vec<_> = doc["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["id"].clone())
+        .collect();
+    assert_eq!(
+        doc["annotations"]["revisions"],
+        serde_json::json!([
+            {"kind": "deleted", "author": "Q", "date": "2026-01-01T00:00:00", "text": "DELETEDWORDS were removed.", "block": ids[0]},
+            {"kind": "inserted", "author": "R", "text": "added & kept", "block": ids[1]},
+        ])
+    );
+}

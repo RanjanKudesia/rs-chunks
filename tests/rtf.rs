@@ -421,3 +421,11 @@ fn other_field_types_stay_invisible() {
         "the bare url should stand in for an empty label: {md2:?}"
     );
 }
+
+/// `\deleted` runs are tracked deletions: not part of the text.
+#[test]
+fn deleted_runs_are_left_out() {
+    let rtf = br"{\rtf1\ansi Kept {\deleted gone\tab\u233? \'e9\line \emdash}text\deleted  and gone\deleted0  here.\par \deleted all gone\plain  Back.\par}";
+    let md = chunks_rs::get_markdown_from_bytes(rtf, "a.rtf").unwrap();
+    assert_eq!(md, "Kept text here.\nBack.", "{md:?}");
+}

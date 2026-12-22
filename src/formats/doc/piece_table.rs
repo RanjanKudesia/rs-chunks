@@ -306,6 +306,17 @@ const MAX_STORY_BYTES: usize = 64 * 1024 * 1024;
 
 /// Decode a piece list into text plus the CP→byte map.
 pub fn reconstruct_from_pieces(word_doc: &[u8], pieces: &[Piece]) -> ReconstructedText {
+    reconstruct_without(word_doc, pieces, &[])
+}
+
+/// As [`reconstruct_from_pieces`], without the characters stored in `deleted`
+/// (sorted byte ranges). Paragraph and cell marks stay: the properties and the
+/// table grid are counted by them.
+pub(super) fn reconstruct_without(
+    word_doc: &[u8],
+    pieces: &[Piece],
+    deleted: &[(u32, u32)],
+) -> ReconstructedText {
     let mut text = String::new();
     let mut cp_to_byte = Vec::new();
     // The story's first paragraph starts at its first CP. Every `\r` and every
@@ -314,15 +325,23 @@ pub fn reconstruct_from_pieces(word_doc: &[u8], pieces: &[Piece]) -> Reconstruct
     // `normalize_doc_char` drops, because that is the space the PAPX FKPs index.
     let mut paragraph_start_cps: Vec<u32> =
         pieces.first().map(|p| vec![p.cp_start]).unwrap_or_default();
-    let mut push_char = |ch: char, cp: u32, text: &mut String, cp_to_byte: &mut Vec<usize>| {
-        if let Some(ch) = normalize_doc_char(ch) {
-            cp_to_byte.push(text.len());
-            text.push(ch);
-            if ch == '\r' || ch == '\x07' {
-                paragraph_start_cps.push(cp + 1);
-            }
-        }
+    let is_deleted = |fc: usize| {
+        let i = deleted.partition_point(|&(from, _)| from as usize <= fc);
+        i > 0 && fc < deleted[i - 1].1 as usize
     };
+    let mut push_char =
+        |ch: char, fc: usize, cp: u32, text: &mut String, cp_to_byte: &mut Vec<usize>| {
+            if !matches!(ch, '\r' | '\x07' | '\x0C') && is_deleted(fc) {
+                return;
+            }
+            if let Some(ch) = normalize_doc_char(ch) {
+                cp_to_byte.push(text.len());
+                text.push(ch);
+                if ch == '\r' || ch == '\x07' {
+                    paragraph_start_cps.push(cp + 1);
+                }
+            }
+        };
 
     for piece in pieces {
         // Each piece is clamped to the WordDocument stream, but nothing bounded
@@ -353,6 +372,7 @@ pub fn reconstruct_from_pieces(word_doc: &[u8], pieces: &[Piece]) -> Reconstruct
             for (i, b) in bytes.iter().enumerate() {
                 push_char(
                     cp1252_to_char(*b),
+                    real_offset + i,
                     piece.cp_start + i as u32,
                     &mut text,
                     &mut cp_to_byte,
@@ -381,7 +401,8 @@ pub fn reconstruct_from_pieces(word_doc: &[u8], pieces: &[Piece]) -> Reconstruct
 
             for (i, decoded) in char::decode_utf16(units).enumerate() {
                 let ch = decoded.unwrap_or('\u{FFFD}');
-                push_char(ch, piece.cp_start + i as u32, &mut text, &mut cp_to_byte);
+                let cp = piece.cp_start + i as u32;
+                push_char(ch, real_offset + i * 2, cp, &mut text, &mut cp_to_byte);
             }
         }
     }
@@ -390,5 +411,23 @@ pub fn reconstruct_from_pieces(word_doc: &[u8], pieces: &[Piece]) -> Reconstruct
         text,
         cp_to_byte,
         paragraph_start_cps,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tracked deleted text goes; the paragraph mark in it stays.
+    #[test]
+    fn deleted_ranges_are_left_out() {
+        let pieces = [Piece {
+            cp_start: 0,
+            cp_end: 9,
+            fc: 0,
+            compressed: true,
+        }];
+        let text = reconstruct_without(b"abXX\rcdXe", &pieces, &[(2, 5), (7, 8)]);
+        assert_eq!(text.text, "ab\rcde");
     }
 }

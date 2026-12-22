@@ -26,6 +26,39 @@ use super::fib::{self, Fib};
 use super::piece_table::{self, Piece};
 
 const SPRM_C_PIC_LOCATION: u16 = 0x6A03;
+const SPRM_C_F_RMARK_DEL: u16 = 0x0800;
+
+/// The WordDocument byte ranges of tracked deleted text (`sprmCFRMarkDel`),
+/// sorted and apart.
+pub(super) fn deleted_ranges(
+    word_doc: &[u8],
+    table_stream: &[u8],
+    fc_plcf_bte_chpx: u32,
+    lcb_plcf_bte_chpx: u32,
+) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    walk_chpx_runs(
+        word_doc,
+        table_stream,
+        fc_plcf_bte_chpx,
+        lcb_plcf_bte_chpx,
+        |from, to, grpprl| {
+            // 1 is on; 0x81 is the opposite of the style, which is off.
+            if matches!(find_sprm(grpprl, SPRM_C_F_RMARK_DEL), Some([1 | 0x81, ..])) && from < to {
+                out.push((from, to));
+            }
+        },
+    );
+    out.sort_unstable();
+    out.dedup_by(|next, last| {
+        let joined = next.0 <= last.1;
+        if joined {
+            last.1 = last.1.max(next.1);
+        }
+        joined
+    });
+    out
+}
 
 /// One image occurrence in the document. `raw_para` is the ordinal of the
 /// raw (`\r`-separated) paragraph containing the picture placeholder, or
@@ -51,6 +84,12 @@ fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
 /// picture offset in the Data stream). Operand sizes follow the same spra
 /// scheme as `paragraph_props::parse_grpprl`.
 fn find_pic_location(grpprl: &[u8]) -> Option<u32> {
+    let op = find_sprm(grpprl, SPRM_C_PIC_LOCATION)?;
+    Some(u32::from_le_bytes(op.get(..4)?.try_into().ok()?))
+}
+
+/// The operand of the last `wanted` sprm in a grpprl.
+fn find_sprm(grpprl: &[u8], wanted: u16) -> Option<&[u8]> {
     let mut p = 0usize;
     let mut result = None;
     while p + 2 <= grpprl.len() {
@@ -79,12 +118,8 @@ fn find_pic_location(grpprl: &[u8]) -> Option<u32> {
             Some(v) => v,
             None => break,
         };
-        if opcode == SPRM_C_PIC_LOCATION {
-            if let Some(op) = grpprl.get(p..end) {
-                if op.len() >= 4 {
-                    result = Some(u32::from_le_bytes([op[0], op[1], op[2], op[3]]));
-                }
-            }
+        if opcode == wanted {
+            result = grpprl.get(p..end).or(result);
         }
         p = end;
     }
@@ -92,14 +127,14 @@ fn find_pic_location(grpprl: &[u8]) -> Option<u32> {
 }
 
 /// Walk every character run in the document's CHPX FKPs, invoking `f` with
-/// the run's start FC and its grpprl. Mirrors the PAPX FKP walk in
+/// the run's start and end FC and its grpprl. Mirrors the PAPX FKP walk in
 /// `paragraph_props.rs` but with the (simpler) ChpxFkp page layout.
 fn walk_chpx_runs(
     word_doc: &[u8],
     table_stream: &[u8],
     fc_plcf_bte_chpx: u32,
     lcb_plcf_bte_chpx: u32,
-    mut f: impl FnMut(u32, &[u8]),
+    mut f: impl FnMut(u32, u32, &[u8]),
 ) {
     let start = fc_plcf_bte_chpx as usize;
     let len = lcb_plcf_bte_chpx as usize;
@@ -155,7 +190,8 @@ fn walk_chpx_runs(
             if grpprl_start >= grpprl_end {
                 continue;
             }
-            f(fc_start, &page[grpprl_start..grpprl_end]);
+            let fc_end = read_u32(page, j * 4 + 4).unwrap_or(fc_start);
+            f(fc_start, fc_end, &page[grpprl_start..grpprl_end]);
         }
     }
 }
@@ -295,7 +331,7 @@ pub fn extract_doc_images_bytes(bytes: &[u8]) -> Result<Vec<DocImage>, String> {
             &table,
             fib.fc_plcf_bte_chpx,
             fib.lcb_plcf_bte_chpx,
-            |fc_start, grpprl| {
+            |fc_start, _, grpprl| {
                 let Some(fc_pic) = find_pic_location(grpprl) else {
                     return;
                 };

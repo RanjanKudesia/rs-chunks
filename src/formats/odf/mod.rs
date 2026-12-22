@@ -1,5 +1,6 @@
 //! `.odt` / `.odp` OpenDocument chunking (markdown pipeline, with images).
 
+mod changes;
 pub mod container;
 pub mod text;
 
@@ -148,9 +149,16 @@ fn slide_number_of(text: &str) -> Option<u64> {
 }
 
 fn load_bytes(bytes: &[u8], filename: &str) -> Result<Loaded> {
+    Ok(load_tracked(bytes, filename)?.0)
+}
+
+/// Each tracked change and the byte of the markdown it sits at.
+type Changes = Vec<(crate::document::Revision, Option<usize>)>;
+
+fn load_tracked(bytes: &[u8], filename: &str) -> Result<(Loaded, Changes)> {
     let kind = kind_for(filename)?;
     let container = load_container(bytes, kind).map_err(ChunkError::Parse)?;
-    let (markdown, slide_count) =
+    let (markdown, slide_count, changes) =
         content_to_markdown(&container.content_xml, kind, &container.image_names)
             .map_err(ChunkError::Parse)?;
     let meta = container
@@ -168,13 +176,14 @@ fn load_bytes(bytes: &[u8], filename: &str) -> Result<Loaded> {
             "source_type": "odp", "title": title, "creator": creator, "slide_count": slide_count,
         }),
     };
-    Ok(Loaded {
+    let loaded = Loaded {
         markdown,
         images: container.images,
         metadata,
         records: None,
         ids: Default::default(),
-    })
+    };
+    Ok((loaded, changes))
 }
 
 pub fn chunk(
@@ -276,7 +285,28 @@ pub fn stream(
 
 /// The structured document (`get_json`): see `formats::pipeline_json`.
 pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::document::Document> {
-    let mut doc = crate::formats::pipeline_json::document("odt", &load_bytes(data, filename)?, &[]);
+    let (loaded, changes) = load_tracked(data, filename)?;
+    let mut doc = crate::formats::pipeline_json::document("odt", &loaded, &[]);
+    // Where each block starts in the markdown, its sources joined.
+    let mut end = 0;
+    let ends: Vec<(usize, usize)> = doc
+        .blocks
+        .iter()
+        .map(|b| {
+            end += b.common().source.as_ref().map_or(0, String::len);
+            (end, b.common().id)
+        })
+        .collect();
+    doc.annotations.revisions = changes
+        .into_iter()
+        .map(|(r, at)| crate::document::Revision {
+            block: at.and_then(|at| {
+                let i = ends.partition_point(|&(end, _)| end <= at);
+                ends.get(i).map(|&(_, id)| id)
+            }),
+            ..r
+        })
+        .collect();
     // The typed fields come from `meta.xml`; what chunk metadata reports stays
     // in `custom`, and outranks a user-defined property of the same name.
     let mut meta = container::properties(data);

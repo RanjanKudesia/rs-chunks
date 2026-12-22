@@ -7,7 +7,9 @@ use crate::entities::read_event_folding_entities;
 use quick_xml::events::Event;
 use quick_xml::Reader as XmlReader;
 
+use super::changes::Changes;
 use super::container::OdfKind;
+use crate::document::Revision;
 use crate::formats::md::common::is_list_item_line;
 use crate::formats::md::inline::{mark, settle};
 use crate::formats::md::list::MdList;
@@ -16,7 +18,7 @@ use crate::formats::md::list::MdList;
 /// inter-element indentation whitespace (from pretty-printed content.xml) as
 /// insignificant, exactly like HTML — so we normalise it the same way. Explicit
 /// spacing comes from `text:s`/`text:tab` (→ space) and `text:line-break`.
-fn collapse_ws(s: &str) -> String {
+pub(super) fn collapse_ws(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_space = false;
     for ch in s.chars() {
@@ -147,13 +149,14 @@ struct Walker {
     // Pending hyperlink: (href, index into `text` where the link text began).
     link: Option<(String, usize)>,
     slide_count: usize,
+    changes: Changes,
 }
 
-fn local(name: &[u8]) -> &[u8] {
+pub(super) fn local(name: &[u8]) -> &[u8] {
     name.rsplit(|b| *b == b':').next().unwrap_or(name)
 }
 
-fn attr(e: &quick_xml::events::BytesStart, key: &[u8]) -> Option<String> {
+pub(super) fn attr(e: &quick_xml::events::BytesStart, key: &[u8]) -> Option<String> {
     for a in e.attributes().flatten() {
         if a.key.as_ref() == key || local(a.key.as_ref()) == local(key) {
             // Escaped in the file like every attribute value; `xlink:href` is
@@ -185,12 +188,14 @@ impl Walker {
             slide_notes: String::new(),
             link: None,
             slide_count: 0,
+            changes: Changes::default(),
         }
     }
 
     /// Text from the document: `content_to_markdown` escapes any of it that
     /// would read as markup.
     fn push_text(&mut self, s: &str) {
+        self.changes.text(s);
         let s = &*mark(s);
         if self.in_note_body {
             self.note_buf.push_str(s);
@@ -215,6 +220,11 @@ impl Walker {
         // panicking outright when the stale index lands mid-codepoint.
         self.link = None;
         let level = self.heading_level.take();
+        // A cell's or a note's paragraph is no block of its own.
+        if self.tables.is_empty() && !self.in_note_body {
+            let at = (!content.is_empty()).then_some(self.blocks.len());
+            self.changes.close_block(at);
+        }
         if content.is_empty() {
             return;
         }
@@ -283,6 +293,7 @@ impl Walker {
                 md.push('\n');
             }
         }
+        self.changes.close_block(Some(self.blocks.len()));
         self.blocks.push(md.trim_end().to_string());
     }
 
@@ -346,6 +357,38 @@ fn ordered_list_styles(content_xml: &str) -> std::collections::HashMap<String, b
     out
 }
 
+/// The markdown, the slide count, and each tracked change with the byte of the
+/// markdown it sits at.
+pub type Walked = (String, usize, Vec<(Revision, Option<usize>)>);
+
+/// Byte offsets of the markdown blocks `found` names, in the settled text.
+fn offsets(
+    blocks: &[String],
+    found: Vec<(Revision, Option<usize>)>,
+) -> Vec<(Revision, Option<usize>)> {
+    if found.is_empty() {
+        return found;
+    }
+    let mut at = 0;
+    let starts: Vec<usize> = blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            if i > 0 {
+                let tight = is_list_item_line(&blocks[i - 1]) && is_list_item_line(b);
+                at += if tight { 1 } else { 2 };
+            }
+            let start = at;
+            at += settle(b).len();
+            start
+        })
+        .collect();
+    found
+        .into_iter()
+        .map(|(r, block)| (r, block.and_then(|b| starts.get(b).copied())))
+        .collect()
+}
+
 /// Walk `content.xml` into markdown.
 ///
 /// Returns `Err` on malformed XML rather than the prefix parsed so far. A
@@ -358,7 +401,7 @@ pub fn content_to_markdown(
     content_xml: &str,
     kind: OdfKind,
     image_names: &std::collections::HashMap<String, String>,
-) -> Result<(String, usize), String> {
+) -> Result<Walked, String> {
     let mut reader = XmlReader::from_str(content_xml);
     reader.config_mut().trim_text(false);
     let mut w = Walker::new();
@@ -379,10 +422,17 @@ pub fn content_to_markdown(
         // Entity references arrive as their own event; fold them back into text.
         let mut spill = String::new();
         match read_event_folding_entities!(reader, &mut buf, &mut spill) {
+            // Read here, whole: its text is not the document's.
+            Ok(Event::Start(e)) if e.name().as_ref() == b"text:tracked-changes" => {
+                w.changes.declare(&mut reader)?;
+            }
             Ok(Event::Start(e)) => {
                 depth += 1;
                 let name = e.name();
                 match local(name.as_ref()) {
+                    name @ (b"change" | b"change-start" | b"change-end") => {
+                        w.changes.mark(name, &e)
+                    }
                     b"h" => {
                         w.heading_level = attr(&e, b"text:outline-level")
                             .and_then(|s| s.parse::<u8>().ok())
@@ -502,6 +552,7 @@ pub fn content_to_markdown(
             Ok(Event::Empty(e)) => match local(e.name().as_ref()) {
                 b"tab" | b"s" => w.push_text(" "),
                 b"line-break" => w.push_text("\n"),
+                name @ (b"change" | b"change-start" | b"change-end") => w.changes.mark(name, &e),
                 // An empty ODF cell is written `<table:table-cell/>`, which
                 // quick-xml reports as Empty, not Start+End — so it never
                 // reached the cell arms and no cell was pushed at all. Every
@@ -547,8 +598,10 @@ pub fn content_to_markdown(
         }
     }
 
+    let changes = offsets(&w.blocks, std::mem::take(&mut w.changes).finish());
     Ok((
         settle(&join_blocks(&w.blocks)).trim().to_string(),
         w.slide_count,
+        changes,
     ))
 }
