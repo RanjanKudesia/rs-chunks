@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use chunks_rs::document::{Block, Common};
 use chunks_rs::formats::md;
 
 fn md_fixtures() -> Vec<PathBuf> {
@@ -62,4 +63,121 @@ fn invalid_mode_and_extension_fail_cleanly() {
     let p = md_fixtures()[0].to_str().unwrap().to_string();
     assert!(md::chunk(&p, "nonsense", 3, 1, 3, 15).is_err());
     assert!(md::chunk("foo.pdf", "default", 3, 1, 3, 15).is_err());
+}
+
+/// The blocks of `.md` / `.txt` documents name their source lines.
+#[test]
+fn blocks_name_their_source_lines() {
+    // BOM, front matter and blank lines count; CR LF, LF and lone CR each
+    // end one line, a form feed none; rules belong to no block.
+    let md =
+        "\u{feff}---\r\ntitle: T\r\n---\r\n\r\nSetext\r---\ntwo\x0cpages\nstill two\n\n***\n\n\
+              - a\n  wrapped\n- b\n\n```\ncode\n\n```\n\n---\n| h | i |\n|---|---|\n| 1 | 2 |\n";
+    assert_eq!(
+        lines(md.as_bytes(), "a.md"),
+        [
+            (5, 6),
+            (7, 8),
+            (12, 14),
+            (12, 13),
+            (14, 14),
+            (16, 19),
+            (22, 24)
+        ]
+    );
+    let txt = "\r\n\r\nTITLE\r\n\r\none\rtwo\n\n- a\n- b\n\n\n";
+    assert_eq!(
+        lines(txt.as_bytes(), "a.txt"),
+        [(3, 3), (5, 6), (8, 9), (8, 8), (9, 9)]
+    );
+    // Stale or nonsense values change nothing.
+    let mut doc = md::to_document_from_bytes(md.as_bytes()).unwrap();
+    let chunks = |d: &_| format!("{:?}", md::chunk_document(d, "default", 3, 1, 3, 15));
+    let (before, markdown) = (chunks(&doc), md::markdown_from_document(&doc));
+    for b in &mut doc.blocks {
+        b.common_mut().location.line = Some(u32::MAX);
+        b.common_mut().location.line_end = Some(0);
+    }
+    assert_eq!(chunks(&doc), before);
+    assert_eq!(md::markdown_from_document(&doc), markdown);
+}
+
+/// `(line, line_end)` of every block, a list's items after the list.
+fn lines(bytes: &[u8], name: &str) -> Vec<(u32, u32)> {
+    let json = chunks_rs::get_json_from_bytes(bytes, name).unwrap();
+    let doc: chunks_rs::Document = serde_json::from_str(&json).unwrap();
+    let span = |c: &Common| {
+        let a = c.location.line.expect("line");
+        (a, c.location.line_end.unwrap_or(a))
+    };
+    let mut out = Vec::new();
+    for b in &doc.blocks {
+        out.push(span(b.common()));
+        if let Block::List { items, .. } = b {
+            out.extend(items.iter().map(|i| span(&i.common)));
+        }
+    }
+    out
+}
+
+/// Over every fixture: a block's words are in its lines, and the top-level
+/// ranges are in order without overlap.
+#[test]
+fn fixture_lines_hold_their_blocks() {
+    // Letters and digits only: whitespace and Markdown marks aside.
+    let ink = |s: &str| -> Vec<char> { s.chars().filter(|c| c.is_alphanumeric()).collect() };
+    let within = |text: &str, lines: &[&str]| {
+        let mut hay = ink(&lines.join("\n")).into_iter();
+        ink(text).into_iter().all(|c| hay.any(|h| h == c))
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../test_files");
+    let (mut checked, mut dirs) = (0, vec![root]);
+    while let Some(dir) = dirs.pop() {
+        for path in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = path.path();
+            if path.is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let ext = match path.extension().and_then(|e| e.to_str()) {
+                Some(e @ ("md" | "txt")) => e,
+                _ => continue,
+            };
+            let bytes = std::fs::read(&path).unwrap();
+            let name = format!("a.{ext}");
+            let source = chunks_rs::get_markdown_from_bytes(&bytes, "a.txt").unwrap(); // the whole file
+            let source: Vec<&str> = source.split('\n').collect();
+            let json = chunks_rs::get_json_from_bytes(&bytes, &name).unwrap();
+            let doc: chunks_rs::Document = serde_json::from_str(&json).unwrap();
+            let mut last = 0;
+            for b in &doc.blocks {
+                let at = &b.common().location;
+                // A block of nothing but rules has no lines.
+                let Some(a) = at.line else { continue };
+                let z = at.line_end.unwrap_or(a);
+                assert!(last < a && a <= z, "{path:?}: {a}-{z} after {last}");
+                last = z;
+                let range = &source[a as usize - 1..z as usize];
+                let texts: Vec<&str> = match b {
+                    Block::Heading { text, .. }
+                    | Block::Paragraph { text, .. }
+                    | Block::Code { text, .. } => vec![text],
+                    Block::List { items, .. } => items.iter().map(|i| i.text.as_str()).collect(),
+                    Block::Table { rows, .. } => rows
+                        .iter()
+                        .flat_map(|r| r.cells.iter().map(|c| c.text.as_str()))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                for t in texts {
+                    assert!(
+                        within(&t.replace("[Image: ", "").replace("[Image]", ""), range),
+                        "{path:?}: {a}-{z} lacks {t:?}"
+                    );
+                }
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 1000, "{checked}");
 }
