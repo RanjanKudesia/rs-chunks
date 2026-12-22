@@ -155,15 +155,15 @@ fn pages_follow_word_layout_when_word_saved_it() {
 }
 
 #[test]
-fn pages_fall_back_to_forced_breaks_and_are_absent_without_any_signal() {
+fn pages_are_estimated_without_a_saved_layout() {
     // large_document.docx: 21 explicit page breaks, no saved layout.
     let d = doc("docx", "large_document.docx");
-    assert_eq!(d["pagination"]["basis"], "breaks");
-    assert_eq!(d["pagination"]["pages"], 22);
-    // corpus_comments.docx: no page information at all — say nothing.
+    assert_eq!(d["pagination"]["basis"], "estimated");
+    assert!(d["pagination"]["pages"].as_u64().unwrap() >= 22);
+    // corpus_comments.docx: no break either, and a short file is one page.
     let d = doc("docx", "corpus_comments.docx");
-    assert!(d.get("pagination").is_none());
-    assert!(d["blocks"][0].get("location").is_none());
+    assert_eq!(d["pagination"]["basis"], "estimated");
+    assert_eq!(d["blocks"][0]["location"]["page"], 1);
 }
 
 #[test]

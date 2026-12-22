@@ -45,9 +45,11 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         hyperlinks: l.links,
         md_header: header_line(&a.headers),
     };
+    let mut blocks = l.out;
+    let (_, estimate) = super::page_estimate::apply(&mut blocks, doc.pagination.clone());
     Ok(Source {
-        blocks: l.out,
-        pagination: doc.pagination.clone(),
+        blocks,
+        estimate,
         aux,
     })
 }

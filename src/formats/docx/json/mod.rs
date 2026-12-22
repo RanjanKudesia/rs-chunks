@@ -57,7 +57,7 @@ fn join(dir: &str, target: &str) -> String {
 }
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
-    let (blocks, pager, section_refs) = parse_docx_blocks_rich(bytes)?;
+    let (mut blocks, pager, section_refs) = parse_docx_blocks_rich(bytes)?;
     let mut archive = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
     let main = resolve_main_part(&mut archive).unwrap_or_else(|| "word/document.xml".into());
@@ -92,13 +92,13 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
         }
     }
 
+    let (pagination, _) = super::page_estimate::apply(&mut blocks, pager.pagination());
     let sections = 1 + blocks.iter().filter(|b| b.section_break).count();
     let ctx = assemble::Ctx {
         styles: &styles,
         links: &links,
         image_names: &image_names,
         multi_section: sections > 1,
-        paged: pager.pagination().is_some(),
     };
     let (out, anchors) = assemble::build(&blocks, &ctx);
 
@@ -146,7 +146,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
         schema: SCHEMA.into(),
         format: "docx".into(),
         metadata,
-        pagination: pager.pagination(),
+        pagination: Some(pagination),
         blocks: out,
         annotations: Annotations {
             footnotes,

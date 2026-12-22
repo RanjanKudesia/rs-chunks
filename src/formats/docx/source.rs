@@ -10,7 +10,7 @@ use std::io::Cursor;
 
 use zip::ZipArchive;
 
-use super::block_model::DocxBlock;
+use super::block_model::{DocxBlock, PageBreakSignal};
 use crate::document::HeaderFooter;
 
 use super::docx_aux::{extract_notes_map, read_zip_entry};
@@ -18,9 +18,9 @@ use super::structural_model::MAX_DOCX_AUX_XML_BYTES as MAX_AUX_XML_BYTES;
 
 pub(super) struct Source {
     pub blocks: Vec<DocxBlock>,
-    /// How `DocxBlock::page` was obtained; `None` when the file has no page
-    /// signal (chunkers then estimate, as they always have).
-    pub pagination: Option<crate::document::Pagination>,
+    /// Set for a file with no saved layout, whose `DocxBlock::page` is then an
+    /// estimate: what ended each page (`page_estimate`).
+    pub estimate: Option<Vec<PageBreakSignal>>,
     pub aux: Aux,
 }
 
@@ -108,9 +108,10 @@ impl Source {
                 aux.md_header = header_line(&headers);
             }
         }
+        let (_, estimate) = super::page_estimate::apply(&mut blocks, pager.pagination());
         Ok(Source {
             blocks,
-            pagination: pager.pagination(),
+            estimate,
             aux,
         })
     }

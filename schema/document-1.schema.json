@@ -1628,9 +1628,10 @@
           "enum": [
             "layout",
             "breaks",
-            "physical"
+            "physical",
+            "estimated"
           ],
-          "description": "layout: the producing application's saved layout (Word's lastRenderedPageBreak); breaks: only author-forced page breaks; physical: real pages (PDF)."
+          "description": "layout: the producing application's saved layout (Word's lastRenderedPageBreak); breaks: only author-forced page breaks; physical: real pages (PDF); estimated: a word-processing file with no saved layout, pages estimated from forced breaks and every 15 paragraphs."
         },
         "pages": {
           "type": "integer",

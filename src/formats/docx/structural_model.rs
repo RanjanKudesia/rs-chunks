@@ -139,16 +139,11 @@ impl ContentType {
 }
 
 pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult {
-    let super::source::Source {
-        blocks,
-        pagination,
-        aux,
-    } = src;
-    let layout = pagination.as_ref().is_some_and(|p| p.basis == "layout");
+    let super::source::Source { blocks, aux, .. } = src;
     // Pictures placed in the body, as the JSON counts its image blocks.
     // (Was: every file under word/media/, unused ones included.)
     let image_count: u32 = blocks.iter().map(|b| b.pictures).sum();
-    let mut elements = lower_blocks_to_elements(blocks, layout);
+    let mut elements = lower_blocks_to_elements(blocks);
     let footnote_map = aux.footnotes;
     let endnote_map = aux.endnotes;
 
@@ -194,22 +189,15 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
     }
 }
 
-/// `layout`: Word saved its layout, so each block's page is the estimate
-/// `rich::Pager` made from Word's own page markers (a block with no content
-/// of its own takes the page before it). Otherwise — forced breaks only, or
-/// no page signal at all — pages are counted as they always were: one more
-/// after any block carrying a page, section or rendered break.
-fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentElement> {
+/// Each element is on its block's page (`rich::Pager` with a saved layout,
+/// else `page_estimate`); a block without one takes the page before it.
+fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
     let mut out: Vec<DocumentElement> = Vec::with_capacity(raw.len());
     let mut current_page: usize = 1;
 
     for block in raw {
-        if layout {
-            current_page = block.page.map_or(current_page, |p| p as usize);
-        }
+        current_page = block.page.map_or(current_page, |p| p as usize);
         let block_page = current_page;
-        let triggers_page_break =
-            block.page_break || block.section_break || block.rendered_page_break;
 
         match block.kind {
             DocxBlockKind::Table => {
@@ -314,10 +302,6 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentEl
                     }
                 }
             }
-        }
-
-        if triggers_page_break && !layout {
-            current_page += 1;
         }
     }
 

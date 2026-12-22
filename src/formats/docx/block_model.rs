@@ -200,8 +200,8 @@ pub(super) struct DocxBlock {
     /// (`block_api::number_paragraphs`). Markdown, semantic chunks and the
     /// JSON all read it, so their numbers cannot disagree.
     pub number: Option<ListNumber>,
-    /// Estimated page of the block's first content (`rich::Pager`), when the
-    /// document has any page information. Chunk page numbers and the JSON's
+    /// Estimated page of the block's first content: `rich::Pager` with a saved
+    /// layout, else `page_estimate`. Chunk page numbers and the JSON's
     /// `location.page` both read it.
     pub page: Option<u32>,
     /// Pictures placed in this block, counted as the JSON counts its `image`
