@@ -1,4 +1,4 @@
-//! Page rasterisation for scanned PDFs, via the `liteparse` crate (PDFium).
+//! Page rasterisation for scanned PDFs, via PDFium.
 //!
 //! Everything else about PDF — text, layout, images — is now parsed by this
 //! crate ([`super::parse`]). What is left here is the one thing a parser cannot
@@ -10,31 +10,34 @@
 //! there is no PDFium, so a text-less PDF reports that it has no text rather
 //! than returning page renders.
 
-use liteparse::config::LiteParseConfig;
-use liteparse::parser::LiteParse;
-use liteparse::types::PdfInput;
+use image::ImageEncoder;
+use liteparse_pdfium::Library;
+
+const DPI: f32 = 150.0;
 
 /// Render every page of a PDF to PNG, keyed `page_{n}.png`.
 pub fn render_pages(bytes: &[u8]) -> Result<crate::chunk::ExtractedImages, String> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| format!("Failed to start async runtime: {e}"))?;
+    let fail = |e: &dyn std::fmt::Display| format!("Failed to render PDF pages: {e}");
+    // `try_init`, so a missing PDFium shared library is an error, not a panic.
+    let library = Library::try_init().map_err(|e| fail(&e))?;
+    let document = library
+        .load_document_from_bytes(bytes, None)
+        .map_err(|e| fail(&e))?;
 
-    let input = PdfInput::Bytes(bytes.to_vec());
-    runtime.block_on(async move {
-        let config = LiteParseConfig {
-            ocr_enabled: false,
-            quiet: true,
-            ..Default::default()
-        };
-        let shots = LiteParse::new(config)
-            .screenshot_input(input, None)
-            .await
-            .map_err(|e| format!("Failed to render PDF pages: {e}"))?;
-        Ok(shots
-            .into_iter()
-            .map(|s| (format!("page_{}.png", s.page_num), s.image_bytes))
-            .collect())
-    })
+    (0..document.page_count())
+        .map(|index| {
+            let page = document.page(index).map_err(|e| fail(&e))?;
+            let bitmap = page.render(DPI).map_err(|e| fail(&e))?;
+            let mut png = Vec::new();
+            image::codecs::png::PngEncoder::new(&mut png)
+                .write_image(
+                    &bitmap.to_rgba(),
+                    bitmap.width() as u32,
+                    bitmap.height() as u32,
+                    image::ExtendedColorType::Rgba8,
+                )
+                .map_err(|e| fail(&e))?;
+            Ok((format!("page_{}.png", index + 1), png))
+        })
+        .collect()
 }

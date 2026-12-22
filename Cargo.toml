@@ -24,12 +24,12 @@ name = "chunks_rs"
 
 [features]
 # PDF *parsing* is pure Rust, always compiled in, and builds for wasm32.
-# `pdf-native` (ON by default) adds only page rasterisation via the liteparse
-# crate (PDFium) — the fallback used when a scanned PDF has no embedded page
-# image to return. Disable default features for wasm32 builds; text-less PDFs
-# then report "no text" instead of returning page renders.
+# `pdf-native` (ON by default) adds only page rasterisation via PDFium — the
+# fallback used when a scanned PDF has no embedded page image to return.
+# PDFium is downloaded at build time. Disable default features for wasm32
+# builds; text-less PDFs then report "no text" instead of returning page renders.
 default = ["pdf-native"]
-pdf-native = ["dep:liteparse", "dep:liteparse-pdfium", "dep:liteparse-pdfium-sys", "dep:tokio"]
+pdf-native = ["dep:liteparse-pdfium", "dep:liteparse-pdfium-sys"]
 
 [package.metadata.docs.rs]
 # docs.rs builds offline, and pdf-native downloads PDFium at build time.
@@ -56,12 +56,11 @@ calamine = { version = "0.35", features = ["dates"] }
 cfb = "0.10"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
-liteparse = { version = "=2.9.0", default-features = false, optional = true }
-# Not used directly. liteparse 2.9.0 asks for ^1.4.0, but later 1.x releases do
-# not compile with it, so a project without our lock file failed to build.
-liteparse-pdfium = { version = "=1.4.0", optional = true }
-liteparse-pdfium-sys = { version = "=1.4.0", optional = true }
-tokio = { version = "1", features = ["rt"], optional = true }
+# Exact pins: later 1.x releases of these have broken the build of their
+# dependents before. Bump the two together.
+liteparse-pdfium = { version = "=1.19.0", optional = true }
+# Not used directly; pinned because liteparse-pdfium only asks for ^1.19.0.
+liteparse-pdfium-sys = { version = "=1.19.0", optional = true }
 mail-parser = { version = "0.11", default-features = false, features = ["full_encoding"] }
 lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
 weezl = "0.2.1"
