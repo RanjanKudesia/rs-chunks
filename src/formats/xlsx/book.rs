@@ -30,7 +30,12 @@ pub(crate) struct Needs {
     pub print_areas: bool,
 }
 
+/// One grid the modes read: a sheet, or, for a JSON document that holds
+/// several tables of a sheet, one of those tables.
+#[derive(Clone)]
 pub(crate) struct BookSheet {
+    /// The sheet's position in the workbook.
+    pub index: usize,
     pub name: String,
     /// The structured document's id of this sheet's table block: the sheet's
     /// index from a file, the block's own from a JSON document.
@@ -41,18 +46,19 @@ pub(crate) struct BookSheet {
     /// ODS named ranges on this sheet (`.ods` only).
     pub ods_ranges: Result<Vec<OdsNamedRange>, String>,
     pub table_names: Result<Vec<String>, String>,
+    /// `_xlnm.Print_Area`, when the sheet has one.
+    pub print_areas: Option<Vec<(usize, usize, usize, usize)>>,
 }
 
 pub(crate) struct Book {
     pub ext: String,
     pub sheets: Vec<BookSheet>,
-    pub print_areas: PrintAreasBySheet,
 }
 
 impl Book {
     pub fn from_bytes(data: &[u8], ext: &str, needs: Needs) -> Result<Book, String> {
         // `page_aware` parsed print areas before opening the workbook.
-        let print_areas = if needs.print_areas {
+        let mut print_areas: PrintAreasBySheet = if needs.print_areas {
             super::page_aware::parse_print_areas_for_workbook(data)?
         } else {
             Default::default()
@@ -72,6 +78,7 @@ impl Book {
             .iter()
             .enumerate()
             .map(|(i, name)| BookSheet {
+                index: i,
                 name: name.clone(),
                 table_id: i,
                 range: read_worksheet_range(&mut workbook, name),
@@ -91,12 +98,12 @@ impl Book {
                 } else {
                     Ok(Vec::new())
                 },
+                print_areas: print_areas.remove(&i),
             })
             .collect();
         Ok(Book {
             ext: ext.to_string(),
             sheets,
-            print_areas,
         })
     }
 
@@ -104,15 +111,25 @@ impl Book {
         self.sheets.iter().map(|s| s.name.clone()).collect()
     }
 
-    /// The first sheet with this name, as calamine resolves a name.
-    pub fn sheet(&self, name: &str) -> &BookSheet {
-        self.sheets
-            .iter()
-            .find(|s| s.name == name)
-            .expect("selected sheets exist")
+    /// The named sheets in the order given, or every sheet.
+    pub fn select(&self, names: &[String]) -> Result<Vec<&BookSheet>, String> {
+        if names.is_empty() {
+            return Ok(self.sheets.iter().collect());
+        }
+        let mut selected = Vec::new();
+        for name in names {
+            let before = selected.len();
+            selected.extend(self.sheets.iter().filter(|s| &s.name == name));
+            if selected.len() == before {
+                return Err(format!("Sheet '{name}' not found"));
+            }
+        }
+        Ok(selected)
     }
+}
 
-    pub fn range(&self, name: &str) -> Result<&Range<Data>, String> {
-        self.sheet(name).range.as_ref().map_err(Clone::clone)
+impl BookSheet {
+    pub fn range(&self) -> Result<&Range<Data>, String> {
+        self.range.as_ref().map_err(Clone::clone)
     }
 }

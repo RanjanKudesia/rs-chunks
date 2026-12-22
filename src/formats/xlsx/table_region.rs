@@ -333,31 +333,17 @@ pub fn build_table_chunks(
         return Err("max_chunk_chars must be > 0".to_string());
     }
 
-    let workbook_sheet_names = book.sheet_names();
-    let selected_sheets = if sheet_names.is_empty() {
-        workbook_sheet_names.clone()
-    } else {
-        for sheet_name in &sheet_names {
-            if !workbook_sheet_names.iter().any(|name| name == sheet_name) {
-                return Err(format!("Sheet '{sheet_name}' not found"));
-            }
-        }
-        sheet_names
-    };
-
     let mut chunks = Vec::new();
     let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     let mut skipped_sheets: Vec<String> = Vec::new();
-    for sheet_name in selected_sheets {
-        let sheet_index = workbook_sheet_names
-            .iter()
-            .position(|name| name == &sheet_name)
-            .unwrap_or(0);
+    for sheet in book.select(&sheet_names)? {
+        let sheet_name = sheet.name.clone();
+        let sheet_index = sheet.index;
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match book.range(&sheet_name) {
+        let range = match sheet.range() {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -374,7 +360,7 @@ pub fn build_table_chunks(
             continue;
         }
 
-        let mut tables = book.sheet(&sheet_name).tables.clone()?;
+        let mut tables = sheet.tables.clone()?;
         if tables.is_empty() {
             tables = build_heuristic_tables(&rows, base_row_index);
         }
@@ -390,10 +376,10 @@ pub fn build_table_chunks(
         // is an arbitrary label over arbitrary cells, so emitting one chunk per
         // range would drop every cell outside a range from `table` mode.
         if book.ext == "ods" {
-            apply_ods_names(&mut tables, &book.sheet(&sheet_name).ods_ranges.clone()?);
+            apply_ods_names(&mut tables, &sheet.ods_ranges.clone()?);
         }
 
-        let mut chunk_index = 0usize;
+        let mut chunk_index = super::common::continued_index(&chunks, sheet);
         for mut table in tables {
             if table.start_col > table.end_col || table.start_row > table.end_row {
                 continue;
@@ -514,6 +500,7 @@ pub fn build_table_chunks(
                     metadata: json!({
                         "sheet_name": sheet_name,
                         "sheet_index": sheet_index,
+                        "blocks": [sheet.table_id],
                         "table_name": table.name,
                         "is_named_table": table.is_named_table,
                         "header_row": table.headers,

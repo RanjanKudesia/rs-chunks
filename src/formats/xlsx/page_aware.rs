@@ -188,19 +188,6 @@ pub fn build_page_aware_chunks(
     if max_chunk_chars == 0 {
         return Err("max_chunk_chars must be > 0".to_string());
     }
-    let print_areas = &book.print_areas;
-
-    let workbook_sheet_names = book.sheet_names();
-    let selected_sheets = if sheet_names.is_empty() {
-        workbook_sheet_names.clone()
-    } else {
-        for sheet_name in &sheet_names {
-            if !workbook_sheet_names.iter().any(|name| name == sheet_name) {
-                return Err(format!("Sheet '{sheet_name}' not found"));
-            }
-        }
-        sheet_names
-    };
 
     let mut chunks = Vec::new();
     let mut chunk_index = 0usize;
@@ -208,15 +195,13 @@ pub fn build_page_aware_chunks(
     let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     let mut skipped_sheets: Vec<String> = Vec::new();
-    for sheet_name in selected_sheets {
-        let sheet_index = workbook_sheet_names
-            .iter()
-            .position(|name| name == &sheet_name)
-            .unwrap_or(0);
+    for sheet in book.select(&sheet_names)? {
+        let sheet_name = sheet.name.clone();
+        let sheet_index = sheet.index;
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match book.range(&sheet_name) {
+        let range = match sheet.range() {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -237,7 +222,7 @@ pub fn build_page_aware_chunks(
             continue;
         }
 
-        let maybe_areas = print_areas.get(&sheet_index);
+        let maybe_areas = sheet.print_areas.as_ref();
         if let Some(areas) = maybe_areas {
             let mut region_index = 0usize;
             for (start_row, start_col, end_row, end_col) in areas {
@@ -301,6 +286,7 @@ pub fn build_page_aware_chunks(
                         metadata: json!({
                             "sheet_name": sheet_name,
                             "sheet_index": sheet_index,
+                            "blocks": [sheet.table_id],
                             "has_print_area": true,
                             "print_area_ref": print_area_ref,
                             "start_row": start_row,
@@ -371,6 +357,7 @@ pub fn build_page_aware_chunks(
                     metadata: json!({
                         "sheet_name": sheet_name,
                         "sheet_index": sheet_index,
+                        "blocks": [sheet.table_id],
                         "has_print_area": false,
                         "print_area_ref": Option::<String>::None,
                         "start_row": start_row,

@@ -148,33 +148,19 @@ pub fn build_semantic_chunks(
         return Err("rows_per_chunk must be > 0".to_string());
     }
 
-    let workbook_sheet_names = book.sheet_names();
-    let selected_sheets = if sheet_names.is_empty() {
-        workbook_sheet_names.clone()
-    } else {
-        for sheet_name in &sheet_names {
-            if !workbook_sheet_names.iter().any(|name| name == sheet_name) {
-                return Err(format!("Sheet '{sheet_name}' not found"));
-            }
-        }
-        sheet_names
-    };
-
     let mut chunks = Vec::new();
     let mut chunk_index = 0usize;
 
     let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     let mut skipped_sheets: Vec<String> = Vec::new();
-    for sheet_name in selected_sheets {
-        let sheet_index = workbook_sheet_names
-            .iter()
-            .position(|name| name == &sheet_name)
-            .unwrap_or(0);
+    for sheet in book.select(&sheet_names)? {
+        let sheet_name = sheet.name.clone();
+        let sheet_index = sheet.index;
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match book.range(&sheet_name) {
+        let range = match sheet.range() {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -281,6 +267,7 @@ pub fn build_semantic_chunks(
                         metadata: json!({
                             "sheet_name": sheet_name,
                             "sheet_index": sheet_index,
+                            "blocks": [sheet.table_id],
                             "category_column": cat_col,
                             "category_value": category,
                             "used_fallback": false,
@@ -320,6 +307,7 @@ pub fn build_semantic_chunks(
                         metadata: json!({
                             "sheet_name": sheet_name,
                             "sheet_index": sheet_index,
+                            "blocks": [sheet.table_id],
                             "category_column": Option::<usize>::None,
                             "category_value": Option::<String>::None,
                             "used_fallback": true,

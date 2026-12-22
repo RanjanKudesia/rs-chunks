@@ -56,15 +56,15 @@ pub(super) fn to_markdown(data: &[u8], ext: &str) -> Result<String, String> {
 
 pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, String> {
     use super::common::{detect_header_row, row_is_empty_public};
-    let sheet_names = book.sheet_names();
     let mut parts: Vec<String> = Vec::new();
 
     let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
-    for sheet_name in &sheet_names {
+    for sheet in &book.sheets {
+        let sheet_name = &sheet.name;
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match book.range(sheet_name) {
+        let range = match sheet.range() {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -142,10 +142,11 @@ pub(super) fn to_markdown_with_images(
     let mut parts: Vec<String> = Vec::new();
     let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
-    for (sheet_idx, sheet_name) in sheet_names.iter().enumerate() {
+    for sheet in &book.sheets {
+        let (sheet_idx, sheet_name) = (sheet.index, &sheet.name);
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match book.range(sheet_name) {
+        let range = match sheet.range() {
             Ok(range) => {
                 readable_sheets += 1;
                 range

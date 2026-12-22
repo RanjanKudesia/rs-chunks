@@ -44,33 +44,19 @@ pub fn build_sheet_chunks(
         return Err("max_chunk_chars must be > 0".to_string());
     }
 
-    let workbook_sheet_names = book.sheet_names();
-    let selected_sheets = if sheet_names.is_empty() {
-        workbook_sheet_names.clone()
-    } else {
-        for sheet_name in &sheet_names {
-            if !workbook_sheet_names.iter().any(|name| name == sheet_name) {
-                return Err(format!("Sheet '{sheet_name}' not found"));
-            }
-        }
-        sheet_names
-    };
-
     let mut chunks = Vec::new();
     let mut chunk_index = 0usize;
 
     let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     let mut skipped_sheets: Vec<String> = Vec::new();
-    for sheet_name in selected_sheets {
-        let sheet_index = workbook_sheet_names
-            .iter()
-            .position(|name| name == &sheet_name)
-            .unwrap_or(0);
+    for sheet in book.select(&sheet_names)? {
+        let sheet_name = sheet.name.clone();
+        let sheet_index = sheet.index;
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match book.range(&sheet_name) {
+        let range = match sheet.range() {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -124,7 +110,7 @@ pub fn build_sheet_chunks(
             }
         }
 
-        let table_names = book.sheet(&sheet_name).table_names.clone()?;
+        let table_names = sheet.table_names.clone()?;
         let split_parts = split_content_lines(data_lines, max_chunk_chars);
         let is_split = split_parts.len() > 1;
 
@@ -141,6 +127,7 @@ pub fn build_sheet_chunks(
                 metadata: json!({
                     "sheet_name": sheet_name,
                     "sheet_index": sheet_index,
+                    "blocks": [sheet.table_id],
                     "row_count": row_count,
                     "col_count": col_count,
                     "header_row": &headers,

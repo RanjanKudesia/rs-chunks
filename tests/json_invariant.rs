@@ -588,6 +588,58 @@ fn a_pptx_edit_is_chunked_as_edited() {
         .all(|c| c.metadata["section_heading"] != "Main Body"));
 }
 
+/// A spreadsheet edited to hold two tables on one sheet keeps both, in
+/// order, and the rows added below a table's range.
+#[test]
+fn an_xlsx_edit_is_chunked_as_edited() {
+    let table = |id: usize, range: &str, rows: &[[&str; 2]]| {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|r| serde_json::json!({"cells": [{"text": r[0]}, {"text": r[1]}]}))
+            .collect();
+        serde_json::json!({"type": "table", "id": id,
+            "location": {"sheet": "S", "range": range}, "rows": rows})
+    };
+    let doc = serde_json::json!({
+        "schema": "chunk-engine/document@1", "format": "xlsx", "metadata": {},
+        "blocks": [
+            table(0, "A1:B2", &[["city", "country"], ["Paris", "France"], ["Lima", "Peru"]]),
+            table(1, "A5:B6", &[["fruit", "colour"], ["plum", "purple"]]),
+        ],
+        "annotations": {"sheets": [{"name": "S",
+            "tables": [{"name": "Cities", "range": "A1:B2", "columns": ["city", "country"]}]}]},
+    })
+    .to_string();
+    for mode in [
+        "default",
+        "table",
+        "sheet",
+        "semantic",
+        "page_aware",
+        "sliding_window",
+    ] {
+        let chunks = chunks_rs::chunk_document(&doc, mode, 3, 1, 3, 15).unwrap();
+        let with = |word: &str| -> Vec<serde_json::Value> {
+            chunks
+                .iter()
+                .filter(|c| c.content.contains(word))
+                .map(|c| c.metadata["blocks"].clone())
+                .collect()
+        };
+        for (word, block) in [("Paris", 0), ("Lima", 0), ("plum", 1)] {
+            let found = with(word);
+            assert!(!found.is_empty(), "{mode}: {word} {chunks:?}");
+            assert!(
+                found.iter().all(|b| *b == serde_json::json!([block])),
+                "{mode}: {word} {found:?}"
+            );
+        }
+    }
+    let md = chunks_rs::render_markdown(&doc).unwrap();
+    let at = |w: &str| md.find(w).unwrap_or_else(|| panic!("{w} in {md}"));
+    assert!(at("Paris") < at("Lima") && at("Lima") < at("plum"), "{md}");
+}
+
 /// Markdown and text: a block keeps its source as written; once a block is
 /// edited and its `source` removed, it is rendered from its fields.
 #[test]

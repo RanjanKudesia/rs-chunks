@@ -285,15 +285,13 @@ fn records(
             skip_empty_rows,
         ),
     }?;
-    // A chunk's rows are in its sheet's one table block.
+    // `blocks` is the last key, after any a mode adds once its sheets are read.
     for r in &mut records {
-        let id = r
-            .metadata
-            .get("sheet_index")
-            .and_then(|v| v.as_u64())
-            .and_then(|i| book.sheets.get(i as usize))
-            .map(|s| s.table_id);
-        crate::shared::put_blocks(&mut r.metadata, id.into_iter().collect());
+        if let Some(map) = r.metadata.as_object_mut() {
+            if let Some(blocks) = map.shift_remove("blocks") {
+                map.insert("blocks".into(), blocks);
+            }
+        }
     }
     let mut added = 0;
     Ok(records

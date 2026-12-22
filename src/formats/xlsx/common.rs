@@ -995,6 +995,18 @@ pub fn stamp_skipped_sheets(chunks: &mut [XlsxChunkRecord], skipped: &[String]) 
     }
 }
 
+/// `chunk_index` counts within a sheet: a further table of the same sheet goes
+/// on from the chunks of the ones before it.
+pub(super) fn continued_index(chunks: &[XlsxChunkRecord], sheet: &super::book::BookSheet) -> usize {
+    chunks
+        .iter()
+        .rev()
+        .take_while(|c| {
+            c.metadata["sheet_index"] == sheet.index && c.metadata["blocks"][0] != sheet.table_id
+        })
+        .count()
+}
+
 pub(crate) fn build_row_chunks(
     book: &super::book::Book,
     rows_per_chunk: usize,
@@ -1002,31 +1014,17 @@ pub(crate) fn build_row_chunks(
     sheet_names: Vec<String>,
     skip_empty_rows: bool,
 ) -> Result<Vec<XlsxChunkRecord>, String> {
-    let workbook_sheet_names = book.sheet_names();
-    let selected_sheets = if sheet_names.is_empty() {
-        workbook_sheet_names.clone()
-    } else {
-        for sheet_name in &sheet_names {
-            if !workbook_sheet_names.iter().any(|name| name == sheet_name) {
-                return Err(format!("Sheet '{sheet_name}' not found"));
-            }
-        }
-        sheet_names
-    };
-
     let mut chunks = Vec::new();
     let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     let mut skipped_sheets: Vec<String> = Vec::new();
-    for sheet_name in selected_sheets {
-        let sheet_index = workbook_sheet_names
-            .iter()
-            .position(|name| name == &sheet_name)
-            .unwrap_or(0);
+    for sheet in book.select(&sheet_names)? {
+        let sheet_name = sheet.name.clone();
+        let sheet_index = sheet.index;
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match book.range(&sheet_name) {
+        let range = match sheet.range() {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -1054,7 +1052,7 @@ pub(crate) fn build_row_chunks(
         let headers = build_headers(&rows, header_row_index, col_count);
 
         let mut pending_rows: Vec<(usize, &[Data])> = Vec::new();
-        let mut chunk_index = 0usize;
+        let mut chunk_index = continued_index(&chunks, sheet);
 
         for (row_index, row) in rows.iter().enumerate().skip(start_row_index) {
             if skip_empty_rows && row_is_empty(row) {
@@ -1073,6 +1071,7 @@ pub(crate) fn build_row_chunks(
                     metadata: json!({
                         "sheet_name": sheet_name.clone(),
                         "sheet_index": sheet_index,
+                        "blocks": [sheet.table_id],
                         "row_index": first_row_index,
                         "header_row": headers.clone(),
                         "col_count": col_count,
@@ -1096,6 +1095,7 @@ pub(crate) fn build_row_chunks(
                 metadata: json!({
                     "sheet_name": sheet_name.clone(),
                     "sheet_index": sheet_index,
+                    "blocks": [sheet.table_id],
                     "row_index": first_row_index,
                     "header_row": headers.clone(),
                     "col_count": col_count,
