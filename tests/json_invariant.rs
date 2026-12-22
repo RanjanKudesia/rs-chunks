@@ -640,6 +640,35 @@ fn an_xlsx_range_is_not_an_allocation_request() {
     assert!(chunks_rs::render_markdown(&doc).unwrap().len() < 100);
 }
 
+/// A table that names no sheet is on the one of the table before it.
+#[test]
+fn an_xlsx_table_without_a_sheet_is_kept() {
+    let table = |id: usize, sheet: Option<&str>, word: &str| {
+        serde_json::json!({"type": "table", "id": id, "location": {"sheet": sheet},
+            "rows": [{"cells": [{"text": "word"}]}, {"cells": [{"text": word}]}]})
+    };
+    let doc = serde_json::json!({
+        "schema": "chunk-engine/document@1", "format": "xlsx", "metadata": {},
+        "blocks": [table(0, None, "first"), table(1, Some("B"), "second"),
+            table(2, None, "third")],
+        "annotations": {"sheets": [{"name": "A"}, {"name": "B"}]},
+    })
+    .to_string();
+    let chunks = chunks_rs::chunk_document(&doc, "default", 3, 1, 3, 15).unwrap();
+    let got: Vec<_> = chunks
+        .iter()
+        .map(|c| (c.content.as_str(), c.metadata["sheet_name"].as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("word: first", Some("A")),
+            ("word: second", Some("B")),
+            ("word: third", Some("B"))
+        ]
+    );
+}
+
 /// A CSV document edited to hold two tables: each chunk names the one its
 /// rows came from.
 #[test]

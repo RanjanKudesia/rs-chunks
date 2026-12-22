@@ -114,13 +114,18 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
     let mut cells = CellBudget(budget);
     // Named tables, named ranges and print areas are sizes the modes walk too.
     let mut fact_cells = CellBudget(budget);
+    // A table that names no sheet is on the one of the table before it.
+    let mut last_sheet = sheets
+        .first()
+        .map_or_else(|| "Sheet1".to_string(), |s| s.name.clone());
     for b in &doc.blocks {
         let Block::Table { common, rows } = b else {
             continue;
         };
-        let Some(name) = common.location.sheet.clone() else {
-            continue;
-        };
+        if let Some(sheet) = &common.location.sheet {
+            last_sheet.clone_from(sheet);
+        }
+        let name = last_sheet.clone();
         let declared = common.location.range.as_deref().and_then(parse_range_ref);
         let (r0, c0, r1, c1) = declared.unwrap_or_default();
         // Rows and cells beyond the range are part of the table too.
