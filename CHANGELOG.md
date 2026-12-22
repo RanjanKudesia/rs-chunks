@@ -113,15 +113,39 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
     stream reads a page at a time, and block ids depend on the whole
     document. `default` without streaming has it, and so do the other modes'
     streams.
+- **JSON positions.** `.doc` documents say `pagination.basis: "breaks"`,
+  `.mbox` blocks carry `location.message` and `.odp` blocks `location.slide`.
 
 ### Changed — chunk output (0.7.0)
 
-Measured against 0.6.4 on every test file, in every mode and markdown: only
-the Word family (`.docx` `.docm` `.dotx` `.dotm`) and the PowerPoint family
-(`.pptx` `.potx` `.potm` `.ppsx` `.ppsm`) changed. No other format's output
-changed, apart from the new `metadata.blocks` key. In the Word family no text
-was lost or added; it moved, lost stray spaces, or gained structure.
+Measured against 0.6.4 on every test file, in every mode and markdown. Every
+text chunk gains `metadata.blocks`. Beyond that, output changed in Word and
+PowerPoint files, and in the formats read as HTML or Markdown: `.md`, `.html`,
+`.epub`, e-mail, `.rtf`, `.odt`, `.odp`, the JSON family and `.pdf`. In `.doc`
+and `.ppt` only `source` changed. Spreadsheets, `.txt`, `.ipynb` and `.msg`
+test files are unchanged. No text was lost in a changed file; HTML comments
+and tag attributes that leaked into chunks are gone.
 
+- **Characters that look like markup are kept.** Citations `[12]`, `arr[0]`,
+  `M*A*S*H`, `__init__`, `List<String>`, `<name>` and backslash paths came out
+  of e-mails, JSON, RTF, OpenDocument, PDF and HTML with characters missing.
+  Chunks now hold them as written, and markdown escapes them where a Markdown
+  reader would otherwise swallow them.
+- **A wrapped list item is one item.** A Markdown item typed over several
+  lines was cut into an item and a paragraph; it now stays together, on one
+  line. Lists give fewer, longer chunks.
+- **HTML: a line break in the source is a space.** It no longer splits a
+  heading, a list item or a table cell over two lines.
+- **HTML: table values stay in their column.** Empty cells keep their place,
+  `colspan` and `rowspan` are counted, and `<th>` and `<td>` keep their order.
+  Columns with no text at all are left out.
+- **HTML: `<` before a space or digit is text** (`3 < 4`), and a quoted
+  attribute may contain `>`.
+- **E-mail: a message with only an HTML body is read by the HTML reader**, so
+  headings and table cells no longer run together. `text/enriched` and
+  `text/richtext` bodies show their words, not their commands.
+- **`.doc` / `.ppt`: `source` is the file's name** in all three SDKs. Python
+  and Rust reported the path, JavaScript the name.
 - **Word: no phantom spaces inside words or before punctuation.** Runs are
   joined as written, not with a space. `Hope this works .` → `Hope this
   works.`; `[ править ]` → `[править]`.
@@ -150,6 +174,12 @@ was lost or added; it moved, lost stray spaces, or gained structure.
   `paragraph_count` follow.
 
 ### Fixed
+- **Word: the first footnote's text** was missing from `footnotes`.
+- **Word: non-breaking hyphens and line breaks in cells** are kept:
+  `555‑1234` came out as `5551234`.
+- **Word: a cell marked as merged with nothing above it** lost its text.
+- **CSV: a file whose every line starts with `#`** (a colour list) was read as
+  comments only and came out empty.
 - **PowerPoint image chunks: alt text is decoded.** `alt_text` came through
   with escapes such as `&#xA;` still in it. It is now decoded, with whitespace
   collapsed, as markdown already did (11 images, one test deck).
