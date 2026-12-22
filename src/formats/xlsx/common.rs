@@ -1,4 +1,5 @@
-use calamine::{Data, Reader};
+use super::grid::{check_ods, GridBudget, CFB_MAGIC, MAX_CELLS};
+use calamine::{Data, Reader, XlsOptions};
 use quick_xml::events::Event;
 use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
@@ -105,7 +106,7 @@ fn repair_ods_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(out.into_inner())
 }
 
-type Workbook = calamine::Sheets<std::io::Cursor<Vec<u8>>>;
+pub(super) type Workbook = calamine::Sheets<std::io::Cursor<Vec<u8>>>;
 
 pub fn open_spreadsheet(file_path: &str) -> Result<Workbook, String> {
     let bytes = std::fs::read(file_path).map_err(|e| format!("Failed to read spreadsheet: {e}"))?;
@@ -123,7 +124,18 @@ pub fn open_spreadsheet(file_path: &str) -> Result<Workbook, String> {
 pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, String> {
     let result = catch_calamine_panic({
         let owned = repaired_bytes(data, ext);
+        let ext = ext.to_string();
         move || {
+            // An encrypted .xlsx or .xlsb is such a container too: not for this reader.
+            if ext == "xls" && owned.starts_with(CFB_MAGIC) {
+                // Read whole at open, every sheet's grid included.
+                let mut options = XlsOptions::default();
+                options.max_cells = MAX_CELLS;
+                return calamine::Xls::new_with_options(std::io::Cursor::new(owned), options)
+                    .map(calamine::Sheets::Xls)
+                    .map_err(|e| format!("Failed to open workbook: {}", calamine::Error::Xls(e)));
+            }
+            check_ods(&owned)?;
             calamine::open_workbook_auto_from_rs(std::io::Cursor::new(owned))
                 .map_err(|e| format!("Failed to open workbook: {e}"))
         }
@@ -133,6 +145,9 @@ pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, S
         // Recomputed rather than cloned up front: the repair is pure, and the
         // success path must not pay a full copy of the workbook for a fallback
         // that only ever runs when the open already failed.
+        // Only when no reader was picked: reading again a file refused for its
+        // size would take the memory after all.
+        Ok(Err(generic)) if !generic.ends_with("Cannot detect file format") => Err(generic),
         Ok(Err(generic)) => {
             Err(specific_open_error(&repaired_bytes(data, ext), ext).unwrap_or(generic))
         }
@@ -189,8 +204,9 @@ fn specific_open_error(data: &[u8], ext: &str) -> Option<String> {
 pub fn read_worksheet_range(
     workbook: &mut Workbook,
     sheet_name: &str,
+    budget: &mut GridBudget,
 ) -> Result<calamine::Range<Data>, String> {
-    match catch_calamine_panic(|| workbook.worksheet_range(sheet_name)) {
+    match catch_calamine_panic(|| budget.range(workbook, sheet_name)) {
         Ok(Ok(range)) => Ok(range),
         Ok(Err(e)) => Err(format!("Failed to read sheet '{sheet_name}': {e}")),
         Err(_) => Err(format!(

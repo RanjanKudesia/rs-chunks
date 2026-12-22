@@ -4,6 +4,7 @@
 
 mod book;
 pub mod common;
+mod grid;
 pub mod images;
 mod json;
 mod lower;

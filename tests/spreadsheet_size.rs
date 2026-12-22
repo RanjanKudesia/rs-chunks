@@ -1,0 +1,208 @@
+//! A few cells far apart must not cost the memory of the grid between them.
+
+use std::io::{Cursor, Write};
+use std::time::Instant;
+
+use zip::write::SimpleFileOptions;
+
+fn zipped(parts: &[(&str, String)]) -> Vec<u8> {
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body) in parts {
+        z.start_file(*name, SimpleFileOptions::default()).unwrap();
+        z.write_all(body.as_bytes()).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+fn xlsx(sheets: &[String], strings: &str) -> Vec<u8> {
+    let main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    let rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let pkg = "http://schemas.openxmlformats.org/package/2006";
+    let numbered = |f: &dyn Fn(usize) -> String| (1..=sheets.len()).map(f).collect::<String>();
+    let mut parts = vec![
+        (
+            "[Content_Types].xml",
+            format!(
+                r#"<Types xmlns="{pkg}/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#
+            ),
+        ),
+        (
+            "_rels/.rels",
+            format!(
+                r#"<Relationships xmlns="{pkg}/relationships"><Relationship Id="r" Type="{rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>"#
+            ),
+        ),
+        (
+            "xl/workbook.xml",
+            format!(
+                r#"<workbook xmlns="{main}" xmlns:r="{rel}"><sheets>{}</sheets></workbook>"#,
+                numbered(&|i| format!(r#"<sheet name="S{i}" sheetId="{i}" r:id="r{i}"/>"#))
+            ),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            format!(
+                r#"<Relationships xmlns="{pkg}/relationships">{}<Relationship Id="s" Type="{rel}/sharedStrings" Target="sharedStrings.xml"/></Relationships>"#,
+                numbered(&|i| format!(
+                    r#"<Relationship Id="r{i}" Type="{rel}/worksheet" Target="worksheets/sheet{i}.xml"/>"#
+                ))
+            ),
+        ),
+        (
+            "xl/sharedStrings.xml",
+            format!(r#"<sst xmlns="{main}"><si><t>{strings}</t></si></sst>"#),
+        ),
+    ];
+    let names: Vec<String> = (1..=sheets.len())
+        .map(|i| format!("xl/worksheets/sheet{i}.xml"))
+        .collect();
+    for (name, rows) in names.iter().zip(sheets) {
+        parts.push((
+            name,
+            format!(r#"<worksheet xmlns="{main}"><sheetData>{rows}</sheetData></worksheet>"#),
+        ));
+    }
+    zipped(&parts)
+}
+
+/// `A1` and one far cell.
+fn corners(col: &str, row: usize) -> String {
+    format!(
+        r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="{row}"><c r="{col}{row}"><v>2</v></c></row>"#
+    )
+}
+
+fn ods(tables: &str) -> Vec<u8> {
+    let ns = "urn:oasis:names:tc:opendocument:xmlns";
+    zipped(&[
+        (
+            "mimetype",
+            "application/vnd.oasis.opendocument.spreadsheet".into(),
+        ),
+        (
+            "META-INF/manifest.xml",
+            format!(r#"<manifest:manifest xmlns:manifest="{ns}:manifest:1.0"/>"#),
+        ),
+        (
+            "content.xml",
+            format!(
+                r#"<office:document-content xmlns:office="{ns}:office:1.0" xmlns:table="{ns}:table:1.0" xmlns:text="{ns}:text:1.0"><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"#
+            ),
+        ),
+    ])
+}
+
+const ODS_CELL: &str =
+    r#"<table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell>"#;
+
+fn ods_table(name: usize, empty_rows: usize, empty_cols: usize) -> String {
+    format!(
+        r#"<table:table table:name="S{name}"><table:table-row>{ODS_CELL}</table:table-row><table:table-row table:number-rows-repeated="{empty_rows}"><table:table-cell/></table:table-row><table:table-row><table:table-cell table:number-columns-repeated="{empty_cols}"/>{ODS_CELL}</table:table-row></table:table>"#
+    )
+}
+
+/// An `.xls` whose every sheet fills its first and last cell.
+fn xls(sheets: usize) -> Vec<u8> {
+    let record = |typ: u16, data: &[u8]| {
+        let mut r = typ.to_le_bytes().to_vec();
+        r.extend((data.len() as u16).to_le_bytes());
+        r.extend(data);
+        r
+    };
+    let bof = |kind: u8| record(0x0809, &[0, 6, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let number = |row: u16, col: u16| {
+        let mut d = [row.to_le_bytes(), col.to_le_bytes(), [0, 0]].concat();
+        d.extend(1.0f64.to_le_bytes());
+        record(0x0203, &d)
+    };
+    let sheet = [
+        bof(0x10),
+        number(0, 0),
+        number(u16::MAX, 255),
+        record(0x0A, &[]),
+    ]
+    .concat();
+    let entry = |at: usize, i: usize| {
+        let mut d = (at as u32).to_le_bytes().to_vec();
+        d.extend([0, 0, 2, 0, b'S', b'1' + i as u8]);
+        record(0x85, &d)
+    };
+    let globals = bof(5).len() + sheets * entry(0, 0).len() + 4;
+    let mut stream = bof(5);
+    for i in 0..sheets {
+        stream.extend(entry(globals + i * sheet.len(), i));
+    }
+    stream.extend(record(0x0A, &[]));
+    stream.extend(sheet.repeat(sheets));
+    let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    file.create_stream("/Workbook")
+        .unwrap()
+        .write_all(&stream)
+        .unwrap();
+    file.into_inner().into_inner()
+}
+
+fn chunks(data: &[u8], ext: &str) -> chunks_rs::error::Result<Vec<chunks_rs::chunk::Chunk>> {
+    chunks_rs::dispatch::get_chunks_from_bytes(data, &format!("f.{ext}"), "default", 3, 1, 3, 5)
+}
+
+/// The error, which must come at once: filling the grids takes many seconds.
+fn refused(data: &[u8], ext: &str) -> String {
+    let start = Instant::now();
+    let err = chunks(data, ext)
+        .expect_err("too large to read")
+        .to_string();
+    assert!(
+        start.elapsed().as_secs() < 20,
+        "{ext} took {:?}",
+        start.elapsed()
+    );
+    err
+}
+
+#[test]
+fn far_apart_cells_are_refused() {
+    let far = xlsx(&[corners("XFD", 1_048_576)], "");
+    assert!(refused(&far, "xlsx").contains("too large"));
+    assert!(refused(&ods(&ods_table(1, 1_048_000, 16_300)), "ods").contains("too large"));
+    assert!(refused(&xls(4), "xls").contains("limit exceeded"));
+}
+
+#[test]
+fn the_limit_is_for_all_the_sheets_together() {
+    // Each is 40 million cells: one is allowed.
+    let one = corners("AN", 1_000_000);
+    let read = chunks(&xlsx(&[one.clone(), one], ""), "xlsx").unwrap();
+    assert_eq!(read[0].metadata["sheet_name"], "S1");
+    assert_eq!(
+        read[0].metadata["skipped_sheets"],
+        serde_json::json!(["S2"])
+    );
+    let two = [ods_table(1, 1_000_000, 39), ods_table(2, 1_000_000, 39)].concat();
+    assert!(refused(&ods(&two), "ods").contains("too large"));
+}
+
+#[test]
+fn a_long_string_in_many_cells_counts_every_time() {
+    let text = "x".repeat(1_000_000);
+    let row = (1..=5_000)
+        .map(|r| format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#))
+        .collect::<String>();
+    assert!(refused(&xlsx(&[row], &text), "xlsx").contains("too large"));
+    let cell = format!(
+        r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="5000"><table:table-cell office:value-type="string"><text:p>{text}</text:p></table:table-cell></table:table-row></table:table>"#
+    );
+    assert!(refused(&ods(&cell), "ods").contains("too large"));
+}
+
+#[test]
+fn ordinary_gaps_are_read() {
+    let ok = |data: &[u8], ext: &str| chunks(data, ext).unwrap();
+    assert!(!ok(&xlsx(&[corners("H", 200_000)], ""), "xlsx").is_empty());
+    assert!(!ok(&ods(&ods_table(1, 200_000, 7)), "ods").is_empty());
+    // Formatting down to the last row and column is not content.
+    let styled = format!(
+        r#"<table:table table:name="S"><table:table-row>{ODS_CELL}<table:table-cell table:number-columns-repeated="16383"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell table:number-columns-repeated="16384"/></table:table-row></table:table>"#
+    );
+    assert!(!ok(&ods(&styled), "ods").is_empty());
+}

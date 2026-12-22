@@ -20,13 +20,8 @@ use crate::document::{Block, Document};
 
 use super::book::{Book, BookSheet};
 use super::common::{parse_range_ref, OdsNamedRange, MAX_SHEET_COLS, MAX_SHEET_ROWS};
+use super::grid::grid_budget;
 use super::table_region::TableInfo;
-
-/// Cells a document's grids may cover, however few it lists: the grid is
-/// dense, so `A1:XFD1048576` is 17 billion of them.
-const GRID_CELLS: usize = 20_000_000;
-/// Further cells allowed for each one listed, for a large sheet.
-const CELLS_PER_LISTED: usize = 8;
 
 /// The cells still to be had.
 struct CellBudget(usize);
@@ -110,7 +105,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
             _ => None,
         })
         .sum();
-    let budget = GRID_CELLS.saturating_add(listed.saturating_mul(CELLS_PER_LISTED));
+    let budget = grid_budget(listed);
     let mut cells = CellBudget(budget);
     // Named tables, named ranges and print areas are sizes the modes walk too.
     let mut fact_cells = CellBudget(budget);

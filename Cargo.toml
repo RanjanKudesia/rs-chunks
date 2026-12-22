@@ -52,8 +52,8 @@ quick-xml = "0.38"
 # deflate-only: Office/ODF/epub ZIPs use deflate/store; dropping bzip2/zstd/lzma
 # keeps the dependency C-free so it compiles to wasm32.
 zip = { version = "2", default-features = false, features = ["deflate"] }
-calamine = { version = "0.35", features = ["dates"] }
-cfb = "0.10"
+calamine = { version = "0.40", features = ["dates"] }
+cfb = "0.17"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Exact pins: later 1.x releases of these have broken the build of their
@@ -68,4 +68,4 @@ flate2 = "1.1.9"
 
 [dev-dependencies]
 # For building crafted .msg specimens in tests (same crate the reader uses).
-cfb = "0.10"
+cfb = "0.17"

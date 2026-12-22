@@ -64,6 +64,7 @@ impl Book {
             Default::default()
         };
         let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
+        let mut budget = super::grid::GridBudget::default();
         let names = workbook.sheet_names().to_vec();
         let mut archive = if needs.tables {
             zip::ZipArchive::new(std::io::Cursor::new(data.to_vec())).ok()
@@ -81,7 +82,7 @@ impl Book {
                 index: i,
                 name: name.clone(),
                 table_id: i,
-                range: read_worksheet_range(&mut workbook, name),
+                range: read_worksheet_range(&mut workbook, name, &mut budget),
                 tables: match (&mut archive, ext == "ods") {
                     (Some(a), false) => {
                         super::table_region::read_named_tables_for_sheet(a, i + 1, name)
