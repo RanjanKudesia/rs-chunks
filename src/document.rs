@@ -151,6 +151,16 @@ pub struct Location {
     /// The record of a JSON / JSON Lines file the block came from, from 0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record: Option<u32>,
+    /// The first line of a `.txt` or `.md` file the block was read from,
+    /// from 1. Lines are those of the whole file once decoded (front matter
+    /// and blank lines count): CR LF, LF and a lone CR each end one line;
+    /// nothing else does, a form feed included. Informational: chunking and
+    /// rendering ignore it, so an edited document may carry a stale one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The block's last line, inclusive; absent when it is `line`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_end: Option<u32>,
 }
 
 impl Location {

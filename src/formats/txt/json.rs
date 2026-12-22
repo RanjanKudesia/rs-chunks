@@ -102,6 +102,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
             },
         });
     }
+    crate::formats::md::json::locate(&mut out, 1, false);
     Document {
         schema: SCHEMA.into(),
         format: "txt".into(),

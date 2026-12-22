@@ -10,24 +10,27 @@
 //! Front matter (`---` … `---`) is not body; its `title`, `author`,
 //! `description` and `tags`/`keywords` lines fill `metadata`.
 
-use crate::document::{Block, Cell, Common, Document, ListItem, Metadata, Row, SCHEMA};
+use crate::document::{Block, Cell, Common, Document, ListItem, Location, Metadata, Row, SCHEMA};
 
 use super::common::{
-    heading_level, heading_source, is_table_delimiter_row, list_items,
-    parse_markdown_blocks_unbounded, split_cells, strip_front_matter, strip_inline, MdBlock,
-    MdBlockType,
+    heading_level, heading_source, is_horizontal_rule, is_list_item_line, is_setext_underline,
+    is_table_delimiter_row, list_items, parse_markdown_blocks_unbounded, split_cells,
+    strip_front_matter, strip_inline, MdBlock, MdBlockType,
 };
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
     let raw = crate::text_encoding::decode_text(bytes).0;
     let body = strip_front_matter(&raw);
-    let metadata = front_matter(&raw[..raw.len() - body.len()]);
+    let front = &raw[..raw.len() - body.len()];
+    let metadata = front_matter(front);
+    let mut blocks = blocks(body);
+    locate(&mut blocks, 1 + front.matches('\n').count() as u32, true);
     Document {
         schema: SCHEMA.into(),
         format: "md".into(),
         metadata,
         pagination: None,
-        blocks: blocks(body),
+        blocks,
         annotations: Default::default(),
     }
 }
@@ -64,6 +67,74 @@ pub(crate) fn sources(body: &str, blocks: &[&str]) -> Vec<String> {
             body[from.min(to)..to].to_string()
         })
         .collect()
+}
+
+/// Set each block's source lines from its `source` span, for a document read
+/// straight from a file (not for text a format assembled). The spans are
+/// consecutive, the first starting on line `first`. `markdown`: horizontal
+/// rules belong to no block and a heading may be underlined.
+pub(crate) fn locate(blocks: &mut [Block], first: u32, markdown: bool) {
+    let mut at = first;
+    for block in blocks {
+        // Taken and put back: the block is written while its lines are read.
+        let Some(source) = block.common_mut().source.take() else {
+            continue;
+        };
+        // Only the ends of a block are read: most of one is never split up.
+        // In byte-wide sums, which vectorize.
+        let breaks: usize = source
+            .as_bytes()
+            .chunks(255)
+            .map(|c| usize::from(c.iter().map(|&b| u8::from(b == b'\n')).sum::<u8>()))
+            .sum();
+        let count = breaks + usize::from(!source.is_empty() && !source.ends_with('\n'));
+        let lines = || source.split_terminator('\n');
+        let inked = |l: &str| !l.trim().is_empty();
+        let text = |l: &str| inked(l) && !(markdown && is_horizontal_rule(l));
+        if let Some(a) = lines().position(text) {
+            let back = |keep: &dyn Fn(&str) -> bool| {
+                let from_end = source.rsplit_terminator('\n').position(keep);
+                from_end.map_or(a, |k| (count - 1 - k).max(a))
+            };
+            let b = match block {
+                Block::Heading { .. } if markdown => {
+                    a + usize::from(lines().nth(a + 1).is_some_and(is_setext_underline))
+                }
+                // A fence ends the block; unclosed, it runs to the end, rules and all.
+                Block::Code { .. } if markdown => lines()
+                    .skip(a + 1)
+                    .position(|l| l.trim().starts_with("```"))
+                    .map_or_else(|| back(&inked), |k| a + 1 + k),
+                _ => back(&text),
+            };
+            let set = |to: &mut Location, a: usize, b: usize| {
+                to.line = Some(at + a as u32);
+                to.line_end = (b > a).then(|| at + b as u32);
+            };
+            set(&mut block.common_mut().location, a, b);
+            if let Block::List { items, .. } = block {
+                // Items as `list_items` cuts them: each starts at a marker.
+                let mut items = items.iter_mut();
+                let mut open: Option<(&mut ListItem, usize)> = None;
+                for (i, l) in lines().enumerate().take(b + 1).skip(a) {
+                    match &mut open {
+                        _ if !inked(l) => {}
+                        Some((item, a)) if !is_list_item_line(l) => {
+                            set(&mut item.common.location, *a, i)
+                        }
+                        _ => {
+                            open = items.next().map(|item| {
+                                set(&mut item.common.location, i, i);
+                                (item, i)
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        block.common_mut().source = Some(source);
+        at += breaks as u32;
+    }
 }
 
 fn front_matter(fm: &str) -> Metadata {

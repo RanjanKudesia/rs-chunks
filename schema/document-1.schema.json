@@ -138,6 +138,16 @@
           "type": "integer",
           "minimum": 0,
           "description": "The record of a JSON / JSON Lines file the block came from, from 0."
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The first line of a .txt or .md file the block was read from, from 1. CR LF, LF and a lone CR each end one line."
+        },
+        "line_end": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "The block's last line, inclusive; absent when it is line."
         }
       },
       "required": [],
