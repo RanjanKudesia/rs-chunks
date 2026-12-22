@@ -781,7 +781,6 @@ fn edits(
 /// of it: the block's end opens the chunk, its start closes it, or one is
 /// inside the other (`_.`, `*/*`, half a word cut at a size limit).
 fn edges_meet(block: &str, chunk: &str) -> bool {
-    let block = bare(block);
     let meet = |a: &str, z: &str| {
         z.char_indices()
             .map(|(i, ch)| i + ch.len_utf8())
@@ -790,9 +789,9 @@ fn edges_meet(block: &str, chunk: &str) -> bool {
     };
     !block.is_empty()
         && (block.contains(chunk)
-            || chunk.contains(&block)
-            || meet(&block, chunk)
-            || meet(chunk, &block))
+            || chunk.contains(block)
+            || meet(block, chunk)
+            || meet(chunk, block))
 }
 
 /// Text without whitespace or the marks markdown adds.
@@ -808,6 +807,28 @@ fn only_labels(content: &str) -> bool {
     content.split(" | ").all(|cell| {
         cell.trim_start_matches(['|', ' ']).starts_with("Column ") && cell.trim_end().ends_with(':')
     })
+}
+
+/// The same of a block, and of its source.
+struct BlockText {
+    words: std::collections::HashSet<String>,
+    all: std::collections::HashSet<String>,
+    bare: String,
+    source: String,
+    blank: bool,
+}
+
+impl BlockText {
+    fn of(b: &serde_json::Value) -> BlockText {
+        let text = block_text(b, true);
+        BlockText {
+            words: words(&text),
+            all: all_words(&text),
+            bare: bare(&text),
+            source: bare(b["source"].as_str().unwrap_or("")),
+            blank: text.trim().is_empty(),
+        }
+    }
 }
 
 /// A chunk's text, read once however many blocks it names.
@@ -922,32 +943,25 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
             .map(|b| (b["id"].as_u64().unwrap(), b))
             .collect();
         // Once per block: a sheet's table is named by thousands of chunks.
-        let text_of: std::collections::HashMap<
-            u64,
-            (
-                std::collections::HashSet<String>,
-                std::collections::HashSet<String>,
-            ),
-        > = by_id
+        let text_of: std::collections::HashMap<u64, BlockText> = by_id
             .iter()
-            .map(|(id, b)| {
-                let t = block_text(b, true);
-                (*id, (words(&t), all_words(&t)))
-            })
+            .map(|(id, b)| (*id, BlockText::of(b)))
             .collect();
         // No word in common, long or short; nothing to compare is not a miss.
         let strangers = |id: u64, chunk: &Seen| {
-            let (want, any) = &text_of[&id];
-            !want.is_empty()
+            let block = &text_of[&id];
+            !block.words.is_empty()
                 && !chunk.words.is_empty()
-                && want.is_disjoint(&chunk.words)
-                && any.is_disjoint(&chunk.all)
-                && !edges_meet(&block_text(by_id[&id], true), &chunk.bare)
-                && !edges_meet(by_id[&id]["source"].as_str().unwrap_or(""), &chunk.bare)
+                && block.words.is_disjoint(&chunk.words)
+                && block.all.is_disjoint(&chunk.all)
+                && !edges_meet(&block.bare, &chunk.bare)
+                && !edges_meet(&block.source, &chunk.bare)
         };
-        for m in modes_for(&name) {
+        let check_mode = |m: &&str| {
+            let mut failures = Vec::new();
+            let mut without = None;
             let Ok(chunks) = chunks_rs::get_chunks(p, m, 3, 1, 3, 15) else {
-                continue;
+                return (failures, without);
             };
             let mut covered = std::collections::HashSet::new();
             // These modes read straight through, so chunks' blocks do too.
@@ -988,7 +1002,7 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
                             if matches!(
                                 b["type"].as_str(),
                                 Some("heading" | "paragraph" | "list")
-                            ) && block_text(b, true).trim().is_empty() =>
+                            ) && text_of[&id].blank =>
                         {
                             failures.push(format!("{name} {m} #{i}: block {id} has no text"));
                         }
@@ -1018,7 +1032,21 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
             if *m == "default" {
                 edits(&name, &doc, &by_id, &strangers, &mut failures);
             }
-        }
+            (failures, without)
+        };
+        // A thread per mode: each re-reads the file, which takes the engine
+        // half a minute on the largest.
+        std::thread::scope(|s| {
+            let running: Vec<_> = modes_for(&name)
+                .iter()
+                .map(|m| s.spawn(|| check_mode(m)))
+                .collect();
+            for mode in running {
+                let (found, none) = mode.join().unwrap();
+                failures.extend(found);
+                without = none.or(without.take());
+            }
+        });
     }
     (failures, without)
 }
