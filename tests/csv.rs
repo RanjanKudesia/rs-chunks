@@ -178,3 +178,27 @@ fn ebcdic_can_be_named() {
         assert_eq!(chunks[0].content, "a: 1 | b!: 2", "{encoding}");
     }
 }
+
+/// `latin-1` is windows-1252 (bytes 0x80-0x9F are punctuation), and a
+/// byte-order mark counts for the same in both paths.
+#[test]
+fn streaming_a_named_encoding_equals_batch() {
+    for (name, encoding, bytes) in [
+        ("latin", "latin-1", &b"a,b\n\x93q\x94,\x80 5\n"[..]),
+        ("mark", "latin-1", b"\xEF\xBB\xBFa,b\nZ\xC3\xBC,1\n"),
+        ("utf8", "utf-8", b"\xEF\xBB\xBFa,b\nx,1\n"),
+    ] {
+        let path = std::env::temp_dir().join(format!("named_{name}_{}.csv", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let p = path.to_str().unwrap();
+        let batch = csv::chunk(p, "row", 100, 5, 1, true, None, encoding, true).unwrap();
+        let streamed: Vec<_> = csv::stream(p, "row", 100, 5, 1, true, None, encoding, true)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(streamed[0].content, batch[0].content, "{name}");
+        assert_eq!(streamed[0].metadata, batch[0].metadata, "{name}");
+        assert!(!batch[0].content.contains('\u{feff}'), "{name}");
+    }
+}
