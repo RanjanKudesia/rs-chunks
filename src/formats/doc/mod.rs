@@ -324,7 +324,8 @@ pub fn stream(
 /// The structured document (`get_json`); `source` is the name chunks report.
 pub fn to_document_from_bytes(data: &[u8], source: &str) -> Result<crate::document::Document> {
     let paragraphs = structural::load_doc_paragraphs_bytes(data).map_err(ChunkError::Parse)?;
-    Ok(json::document(&paragraphs, source, "doc", None))
+    let doc = json::document(&paragraphs, source, "doc", None);
+    Ok(json::with_properties(doc, data))
 }
 
 /// Chunk a `.doc` structured document as [`chunk_from_bytes`] chunks the file.

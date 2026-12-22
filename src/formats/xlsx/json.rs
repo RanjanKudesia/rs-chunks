@@ -41,8 +41,8 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                 .map(|mut a| crate::formats::opc_props::read(&mut a))
                 .unwrap_or_default()
         }
-        // ponytail: .ods (meta.xml) and .xls (SummaryInformation) properties are a follow-up.
-        _ => Default::default(),
+        "ods" => crate::formats::odf::container::properties(data),
+        _ => crate::formats::ole_props::read(data),
     };
 
     let mut blocks = Vec::new();

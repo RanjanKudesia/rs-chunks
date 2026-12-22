@@ -187,3 +187,18 @@ fn every_block_knows_its_heading_path() {
     assert_eq!(block(23)["location"]["page"], 1);
     assert_eq!(block(25)["location"]["page"], 2);
 }
+
+#[test]
+fn binary_office_and_ods_report_document_properties() {
+    for (dir, name, author) in [
+        ("doc", "sample.doc", Some("yanqing")),
+        ("ods", "phpspreadsheet_DefinedNames.ods", Some("Mark Baker")),
+        ("excel", "poi_WithChart.xls", Some("Nick Burch")),
+    ] {
+        let meta = doc(dir, name)["metadata"].clone();
+        assert!(meta["created"].is_string(), "{name}: {meta}");
+        if let Some(author) = author {
+            assert_eq!(meta["author"], author, "{name}");
+        }
+    }
+}

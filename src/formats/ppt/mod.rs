@@ -357,12 +357,8 @@ pub fn stream(
 pub fn to_document_from_bytes(data: &[u8], source: &str) -> Result<crate::document::Document> {
     let (paragraphs, live_total) =
         structural::load_ppt_paragraphs_bytes(data).map_err(ChunkError::Parse)?;
-    Ok(crate::formats::doc::json::document(
-        &paragraphs,
-        source,
-        "ppt",
-        live_total,
-    ))
+    let doc = crate::formats::doc::json::document(&paragraphs, source, "ppt", live_total);
+    Ok(crate::formats::doc::json::with_properties(doc, data))
 }
 
 /// Chunk a `.ppt` structured document as [`chunk_from_bytes`] chunks the file.
