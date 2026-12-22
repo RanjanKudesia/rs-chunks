@@ -159,7 +159,35 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
 
         match b.kind {
             DocxBlockKind::Table => {
-                if let Some(t) = rich.and_then(|r| r.table.as_ref()) {
+                if let Some(c) = &b.chart {
+                    // After a section-ending paragraph, but of its section.
+                    let section = section - u32::from(c.ends_section && !in_box);
+                    let path = path_of(&outline);
+                    let mut id = || {
+                        next_id += 1;
+                        next_id - 1
+                    };
+                    let drawing = place(id(), section, page, &path, ctx);
+                    anchors.insert(idx, drawing.id);
+                    let mut inner = Vec::new();
+                    if let Some(title) = &c.title {
+                        inner.push(Block::Paragraph {
+                            common: place(id(), section, page, &path, ctx),
+                            text: title.clone(),
+                            spans: Vec::new(),
+                        });
+                    }
+                    inner.push(Block::Table {
+                        common: place(id(), section, page, &path, ctx),
+                        rows: c.rows.clone(),
+                    });
+                    target.push(Block::Drawing {
+                        common: drawing,
+                        alt: c.alt.clone().filter(|a| !a.trim().is_empty()),
+                        object: None,
+                        blocks: inner,
+                    });
+                } else if let Some(t) = rich.and_then(|r| r.table.as_ref()) {
                     anchors.insert(idx, next_id);
                     // Ids for everything it could nest, used or not (a cell
                     // covered by a merge nests nothing here), so the chunk
@@ -279,7 +307,11 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
         }
         // A drawing with no picture (chart, shape): every chunk mode marks it
         // with an image placeholder, so the document keeps it too.
-        if b.has_drawing && b.images.is_empty() && matches!(b.kind, DocxBlockKind::Paragraph) {
+        // An embedded object is one too, pictures beside it or not.
+        if b.has_drawing
+            && (b.images.is_empty() || b.object.is_some())
+            && matches!(b.kind, DocxBlockKind::Paragraph)
+        {
             let id = next_id;
             next_id += 1;
             anchors.entry(idx).or_insert(id);
@@ -289,6 +321,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                     ..place(id, section, page, &path, ctx)
                 },
                 alt: b.image_alt.clone().filter(|a| !a.trim().is_empty()),
+                object: b.object.clone(),
                 blocks: Vec::new(),
             });
         }

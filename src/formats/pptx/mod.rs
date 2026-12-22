@@ -2,7 +2,7 @@
 //! Every mode builds directly from the package bytes.
 
 mod archive;
-mod chart;
+pub(crate) mod chart;
 mod classify;
 pub mod common;
 mod diagram;

@@ -337,6 +337,10 @@ pub enum Block {
         common: Common,
         #[serde(skip_serializing_if = "Option::is_none")]
         alt: Option<String>,
+        /// ProgID of the embedded object the drawing stands for
+        /// ("Excel.Sheet.12"). The object's own file is not read.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        object: Option<String>,
         /// What the drawing holds as content: a chart's data table,
         /// SmartArt's text.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

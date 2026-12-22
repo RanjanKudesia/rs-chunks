@@ -299,6 +299,7 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     };
     drop(document_xml_file);
     let blocks = resolve_alt_chunks(archive, &main_part, blocks);
+    let blocks = resolve_charts(archive, &main_part, blocks);
     let styles = super::styles::read(archive);
     let blocks = apply_styles(blocks, &styles);
     if !numbered {
@@ -406,6 +407,104 @@ fn apply_styles(mut blocks: Vec<DocxBlock>, styles: &super::styles::Styles) -> V
     blocks
 }
 
+/// The main part's folder and its `Id -> Target` relationships, which are
+/// part-relative: `word/document.xml` -> `word/_rels/document.xml.rels`.
+fn part_rels<R: std::io::Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    main_part: &str,
+) -> (String, std::collections::HashMap<String, String>) {
+    let (dir, file) = main_part.rsplit_once('/').unwrap_or(("", main_part));
+    let rels_path = if dir.is_empty() {
+        format!("_rels/{file}.rels")
+    } else {
+        format!("{dir}/_rels/{file}.rels")
+    };
+    let rels = super::images_rels::parse_rels_targets(archive, &rels_path);
+    (dir.to_string(), rels)
+}
+
+/// Cap on one chart part, and on the text all charts of a document may add: a
+/// document can point at one large chart any number of times.
+const MAX_CHART_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Fill each chart block from its `word/charts/chartN.xml`. A chart with no
+/// readable cached data is dropped, leaving its paragraph the placeholder every
+/// drawing without a picture gets; a chart that is read replaces that one.
+fn resolve_charts<R: std::io::Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    main_part: &str,
+    blocks: Vec<DocxBlock>,
+) -> Vec<DocxBlock> {
+    use crate::document::{Cell, Row};
+    use crate::formats::pptx::chart;
+    if !blocks.iter().any(|b| b.chart.is_some()) {
+        return blocks;
+    }
+    let (dir, rels) = part_rels(archive, main_part);
+    let mut read = std::collections::HashMap::new();
+    let mut budget = MAX_CHART_BYTES as usize;
+    let mut paragraph = 0;
+    let mut out: Vec<DocxBlock> = Vec::with_capacity(blocks.len());
+    for mut block in blocks {
+        let Some(c) = block.chart.as_mut() else {
+            if !block.continuation {
+                paragraph = out.len();
+            }
+            out.push(block);
+            continue;
+        };
+        let (title, rows) = read.entry(c.rid.clone()).or_insert_with(|| {
+            let data = rels.get(&c.rid).and_then(|target| {
+                let path = crate::formats::pptx::common::resolve_relative_path(&dir, target);
+                read_capped(archive, &path, MAX_CHART_BYTES)
+            });
+            let Some(data) = data else {
+                return (None, Vec::new());
+            };
+            let rows: Vec<Row> = chart::parse_chart_xml(&data)
+                .into_iter()
+                .enumerate()
+                .map(|(r, cells)| Row {
+                    cells: cells
+                        .into_iter()
+                        .map(|text| Cell {
+                            text,
+                            kind: None,
+                            colspan: 1,
+                            rowspan: 1,
+                            blocks: Vec::new(),
+                        })
+                        .collect(),
+                    header: r == 0,
+                })
+                .collect();
+            (chart::parse_chart_title(&data), rows)
+        });
+        if rows.is_empty() {
+            continue;
+        }
+        let text = super::lower_table::chart_text(c.alt.as_deref(), title.as_deref(), rows);
+        let Some(left) = budget.checked_sub(text.len()) else {
+            continue;
+        };
+        budget = left;
+        c.title = title.clone();
+        c.rows = rows.clone();
+        if c.in_paragraph {
+            if let Some(p) = out.get_mut(paragraph) {
+                c.ends_section = p.section_break;
+                p.drawings = p.drawings.saturating_sub(1);
+                if p.drawings == 0 && p.images.is_empty() {
+                    p.has_drawing = false;
+                }
+            }
+        }
+        block.text = text;
+        out.push(block);
+    }
+    out
+}
+
 /// Cap on one imported altChunk part, matching `MAX_DOCX_AUX_XML_BYTES`.
 const MAX_ALT_CHUNK_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -428,17 +527,7 @@ fn resolve_alt_chunks<R: std::io::Read + std::io::Seek>(
     if !blocks.iter().any(|b| b.alt_chunk_rid.is_some()) {
         return blocks;
     }
-    // Relationships are part-relative: `word/document.xml` -> `word/_rels/document.xml.rels`.
-    let (dir, file) = match main_part.rsplit_once('/') {
-        Some((d, f)) => (d.to_string(), f.to_string()),
-        None => (String::new(), main_part.to_string()),
-    };
-    let rels_path = if dir.is_empty() {
-        format!("_rels/{file}.rels")
-    } else {
-        format!("{dir}/_rels/{file}.rels")
-    };
-    let rels = super::images_rels::parse_rels_targets(archive, &rels_path);
+    let (dir, rels) = part_rels(archive, main_part);
 
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {

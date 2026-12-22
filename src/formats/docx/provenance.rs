@@ -81,7 +81,11 @@ pub(super) fn assign_ids(blocks: &mut [DocxBlock], mut ordered: impl FnMut(&Docx
         let list = &mut lists[b.in_text_box as usize];
         let paragraph = b.kind == DocxBlockKind::Paragraph;
         let mut own = first;
-        if !paragraph {
+        if let Some(c) = &b.chart {
+            // The drawing, its title paragraph and its table.
+            next += 2 + c.title.is_some() as usize;
+            *list = None;
+        } else if !paragraph {
             // A table reserves an id for everything it could nest.
             next += 1 + (b.pictures + b.nested_tables) as usize;
             *list = None;
@@ -105,8 +109,10 @@ pub(super) fn assign_ids(blocks: &mut [DocxBlock], mut ordered: impl FnMut(&Docx
         // Pictures (or the drawing without one), then breaks.
         let media = match paragraph {
             false => 0,
-            true if b.images.is_empty() => b.has_drawing as usize,
-            true => b.images.len(),
+            true => {
+                let drawing = b.has_drawing && (b.images.is_empty() || b.object.is_some());
+                b.images.len() + drawing as usize
+            }
         };
         let image_ids: Vec<usize> = if b.in_text_box {
             Vec::new()

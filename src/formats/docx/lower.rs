@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::document::{Block, Common, Document, Span};
 
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
-use super::lower_table::{grid, table_images};
+use super::lower_table::{chart_text, grid, table_images};
 use super::runs::Runs;
 use super::source::{header_line, running, Aux, Source};
 use super::table_render::render_table_markdown;
@@ -61,38 +61,6 @@ struct Lower {
     ids: HashMap<usize, usize>,
     /// Id of the top-level block being lowered: what chunks name.
     top: usize,
-}
-
-fn empty(kind: DocxBlockKind, page: Option<u32>) -> DocxBlock {
-    DocxBlock {
-        kind,
-        text: String::new(),
-        has_drawing: false,
-        is_list: false,
-        list_level: 0,
-        heading_style: None,
-        outline_level: None,
-        page_break: false,
-        section_break: false,
-        rendered_page_break: false,
-        image_alt: None,
-        image_rid: None,
-        images: Vec::new(),
-        footnote_refs: Vec::new(),
-        endnote_refs: Vec::new(),
-        num_id: None,
-        hyperlinks: Vec::new(),
-        alt_chunk_rid: None,
-        continuation: false,
-        number: None,
-        page,
-        pictures: 0,
-        nested_tables: 0,
-        in_text_box: false,
-        json_id: 0,
-        image_ids: Vec::new(),
-        rich: None,
-    }
 }
 
 /// A paragraph's chunk text, one string per soft-line segment.
@@ -190,7 +158,7 @@ impl Lower {
         let links = hyperlinks(spans, &mut self.links);
         self.ids.insert(c.id, self.out.len());
         for (i, seg) in segments(text, spans).into_iter().enumerate() {
-            let mut b = empty(DocxBlockKind::Paragraph, page);
+            let mut b = DocxBlock::empty(DocxBlockKind::Paragraph, page);
             b.text = seg;
             b.json_id = self.top;
             b.continuation = i > 0;
@@ -216,7 +184,7 @@ impl Lower {
             _ => {
                 self.out.push(DocxBlock {
                     json_id: self.top,
-                    ..empty(DocxBlockKind::Paragraph, c.location.page)
+                    ..DocxBlock::empty(DocxBlockKind::Paragraph, c.location.page)
                 });
                 self.out.len() - 1
             }
@@ -272,7 +240,7 @@ impl Lower {
                 }
             }
             Block::Table { common, rows } => {
-                let mut t = empty(DocxBlockKind::Table, common.location.page);
+                let mut t = DocxBlock::empty(DocxBlockKind::Table, common.location.page);
                 t.json_id = self.top;
                 t.text = render_table_markdown(&grid(rows));
                 t.pictures = table_images(rows, &mut t.images);
@@ -296,7 +264,26 @@ impl Lower {
                     .push((name.clone().unwrap_or_default(), alt.clone()));
                 p.pictures += 1;
             }
-            Block::Drawing { common, alt, .. } => {
+            Block::Drawing {
+                common,
+                alt,
+                blocks,
+                ..
+            } => {
+                if let Some(rows) = blocks.iter().find_map(|b| match b {
+                    Block::Table { rows, .. } => Some(rows),
+                    _ => None,
+                }) {
+                    let title = blocks.iter().find_map(|b| match b {
+                        Block::Paragraph { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    });
+                    let mut t = DocxBlock::empty(DocxBlockKind::Table, common.location.page);
+                    t.json_id = self.top;
+                    t.text = chart_text(alt.as_deref(), title, rows);
+                    self.out.push(t);
+                    return;
+                }
                 let top = self.top;
                 let p = self.holder(common);
                 p.image_ids.push(top);

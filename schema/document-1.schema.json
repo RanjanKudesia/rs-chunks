@@ -823,6 +823,10 @@
             "alt": {
               "type": "string"
             },
+            "object": {
+              "type": "string",
+              "description": "ProgID of the embedded object the drawing stands for (Excel.Sheet.12)."
+            },
             "blocks": {
               "type": "array",
               "items": {

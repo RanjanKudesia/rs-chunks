@@ -144,3 +144,108 @@ fn image_adjacent_text_still_reaches_the_chunks() {
         "image-adjacent body text vanished from the chunks"
     );
 }
+
+const MODES: [&str; 7] = [
+    "default",
+    "structural",
+    "section",
+    "semantic",
+    "sentence",
+    "page_aware",
+    "sliding_window",
+];
+
+/// A .docx around `body`, with `chart` (if any) as `word/charts/chart1.xml`
+/// behind relationship `rId9`.
+fn build(body: &str, chart: Option<&str>) -> Vec<u8> {
+    use std::io::Write;
+    const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let document =
+        format!(r#"<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{body}</w:body></w:document>"#);
+    let rels = format!(
+        r#"<Relationships><Relationship Id="rId9" Type="{R}/chart" Target="charts/chart1.xml"/></Relationships>"#
+    );
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let mut parts = vec![
+        ("word/document.xml", document.as_str()),
+        ("word/_rels/document.xml.rels", rels.as_str()),
+    ];
+    parts.extend(chart.map(|c| ("word/charts/chart1.xml", c)));
+    for (name, content) in parts {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(content.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// `(json, markdown, chunk texts per mode)`, having checked that chunking and
+/// rendering the JSON gives what the file gives.
+fn read(bytes: &[u8]) -> (String, String, Vec<Vec<String>>) {
+    let json = chunks_rs::get_json_from_bytes(bytes, "t.docx").unwrap();
+    let md = chunks_rs::get_markdown_from_bytes(bytes, "t.docx").unwrap();
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), md);
+    let chunks = MODES
+        .iter()
+        .map(|m| {
+            let a = chunks_rs::get_chunks_from_bytes(bytes, "t.docx", m, 3, 1, 3, 15).unwrap();
+            let b = chunks_rs::chunk_document(&json, m, 3, 1, 3, 15).unwrap();
+            assert_eq!(
+                serde_json::to_string(&a).unwrap(),
+                serde_json::to_string(&b).unwrap(),
+                "{m}"
+            );
+            a.into_iter().map(|c| c.content).collect()
+        })
+        .collect();
+    (json, md, chunks)
+}
+
+fn drawing(inner: &str) -> String {
+    format!(r#"<w:r><w:drawing><wp:docPr id="1" name="Chart 1"/>{inner}</w:drawing></w:r>"#)
+}
+
+/// A chart's title and data reach the JSON, the markdown and every mode; a
+/// chart with nothing to read, and an embedded object, keep the placeholder.
+#[test]
+fn charts_and_embedded_objects_are_in_every_output() {
+    let chart = r#"<c:chartSpace xmlns:c="c" xmlns:a="a"><c:chart>
+      <c:title><c:tx><c:rich><a:p><a:r><a:t>Revenue by quarter</a:t></a:r></a:p></c:rich></c:tx></c:title>
+      <c:plotArea><c:barChart><c:ser>
+      <c:tx><c:v>Sales</c:v></c:tx>
+      <c:cat><c:strLit><c:pt idx="0"><c:v>Q1</c:v></c:pt></c:strLit></c:cat>
+      <c:val><c:numLit><c:pt idx="0"><c:v>120</c:v></c:pt></c:numLit></c:val>
+      </c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>"#;
+    let body = format!(
+        r#"<w:p>{}</w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell beside a chart</w:t></w:r></w:p><w:p>{}</w:p></w:tc></w:tr></w:tbl>
+        <w:p><w:r><w:object><o:OLEObject ProgID="Excel.Sheet.12" r:id="rId1"/></w:object></w:r></w:p>"#,
+        drawing(r#"<c:chart r:id="rId9"/>"#),
+        drawing(r#"<c:chart r:id="rId9"/>"#),
+    );
+    let (json, md, chunks) = read(&build(&body, Some(chart)));
+    let table = "Revenue by quarter\n\n| Category | Sales |\n| --- | --- |\n| Q1 | 120 |";
+    assert_eq!(md.matches(table).count(), 2, "{md}");
+    assert_eq!(md.matches("[Image]").count(), 1, "the object only: {md}");
+    assert!(json.contains(r#""object":"Excel.Sheet.12""#), "{json}");
+    for (mode, c) in MODES.iter().zip(&chunks) {
+        // `sentence` and friends flatten a table onto one line.
+        assert!(c.concat().contains("| Q1 | 120 |"), "{mode}: {c:?}");
+    }
+
+    let (json, md, _) = read(&build(&body, None));
+    assert!(!json.contains("\"rows\":[{\"cells\":[{\"text\":\"Category\""));
+    assert_eq!(md.matches("[Image]").count(), 2, "{md}");
+}
+
+/// A chart's point indices size its category list, so they are bounded.
+#[test]
+fn a_huge_chart_point_index_is_bounded() {
+    let chart = r#"<c:chartSpace xmlns:c="c"><c:chart><c:plotArea><c:ser>
+      <c:val><c:pt idx="4000000000"><c:v>1</c:v></c:pt></c:val>
+      </c:ser></c:plotArea></c:chart></c:chartSpace>"#;
+    let body = format!("<w:p>{}</w:p>", drawing(r#"<c:chart r:id="rId9"/>"#));
+    let (_, md, _) = read(&build(&body, Some(chart)));
+    assert!(md.lines().count() < 250, "{}", md.lines().count());
+}
