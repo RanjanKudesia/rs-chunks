@@ -611,6 +611,35 @@ fn an_xlsx_edit_is_chunked_as_edited() {
     assert!(at("Paris") < at("Lima") && at("Lima") < at("plum"), "{md}");
 }
 
+/// The ranges in a document are the caller's: a whole-sheet one over two
+/// cells costs two cells, in the grid and in the named things over it.
+#[test]
+fn an_xlsx_range_is_not_an_allocation_request() {
+    let all = "A1:XFD1048576";
+    let doc = serde_json::json!({
+        "schema": "chunk-engine/document@1", "format": "xlsx", "metadata": {},
+        "blocks": [{"type": "table", "id": 0, "location": {"sheet": "S", "range": all},
+            "rows": [{"cells": [{"text": "city"}]}, {"cells": [{"text": "Lima"}]}]}],
+        "annotations": {"sheets": [{"name": "S", "print_areas": [all],
+            "tables": [{"name": "T", "range": all, "columns": ["city"]}],
+            "named_ranges": [{"name": "N", "range": all}]}]},
+    })
+    .to_string();
+    for mode in [
+        "default",
+        "table",
+        "sheet",
+        "semantic",
+        "page_aware",
+        "sliding_window",
+    ] {
+        let chunks = chunks_rs::chunk_document(&doc, mode, 3, 1, 3, 15).unwrap();
+        assert!(chunks.iter().any(|c| c.content.contains("Lima")), "{mode}");
+        assert!(chunks.iter().all(|c| c.content.len() < 100), "{mode}");
+    }
+    assert!(chunks_rs::render_markdown(&doc).unwrap().len() < 100);
+}
+
 /// A CSV document edited to hold two tables: each chunk names the one its
 /// rows came from.
 #[test]
