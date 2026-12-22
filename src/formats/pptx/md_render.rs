@@ -25,7 +25,7 @@ fn render_table_md(rows: &[Vec<String>], has_header: bool) -> String {
     let mut out = String::new();
     for (i, row) in rows.iter().enumerate() {
         out.push('|');
-        for col in 0..max_cols {
+        for col in 0..crate::shared::row_width(row.len(), rows.len(), max_cols) {
             let cell = row.get(col).map(String::as_str).unwrap_or("");
             out.push(' ');
             out.push_str(&escape_pipe(cell));

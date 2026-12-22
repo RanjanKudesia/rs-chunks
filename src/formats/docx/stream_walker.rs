@@ -8,6 +8,7 @@ use quick_xml::Reader;
 use crate::entities::read_event_folding_entities;
 
 use crate::document::Revision;
+use crate::shared::{repeated, MAX_REPEATED_BYTES};
 
 use super::block_model::{Chart, DocxBlock, DocxBlockKind};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
@@ -151,6 +152,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     // (or any shape text) once per branch.
     let mut alt_taken: Vec<bool> = Vec::new();
     let mut skip_depth: usize = 0;
+    let mut repeat_budget = MAX_REPEATED_BYTES;
     // Set while the skipped subtree is a `<w:del>` / `<w:moveFrom>`: text the
     // document no longer has, read only for its revision entry.
     let mut removed: Option<Revision> = None;
@@ -337,6 +339,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         top.rich_row.clear();
                         top.col = 0;
                     }
+                } else if qname_eq(name, b"gridCol") {
+                    if let Some(top) = table_stack.last_mut() {
+                        top.grid_cols += 1;
+                    }
                 } else if qname_eq(name, b"trPr") {
                     if let Some(top) = table_stack.last_mut() {
                         top.in_tr_pr = true;
@@ -360,20 +366,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"gridSpan") {
                     if let Some(top) = table_stack.last_mut() {
-                        if top.in_cell {
-                            for attr in e.attributes().flatten() {
-                                if qname_eq(attr.key, b"val") {
-                                    let raw =
-                                        String::from_utf8_lossy(attr.value.as_ref()).to_string();
-                                    if let Ok(v) = raw.trim().parse::<usize>() {
-                                        if v > 1 {
-                                            top.cell_span = v;
-                                        }
-                                    }
-                                    break;
-                                }
-                            }
-                        }
+                        cell_span(top, &e);
                     }
                 } else if qname_eq(name, b"vMerge") {
                     if let Some(top) = table_stack.last_mut() {
@@ -800,20 +793,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"gridSpan") {
                     if let Some(top) = table_stack.last_mut() {
-                        if top.in_cell {
-                            for attr in e.attributes().flatten() {
-                                if qname_eq(attr.key, b"val") {
-                                    let raw =
-                                        String::from_utf8_lossy(attr.value.as_ref()).to_string();
-                                    if let Ok(v) = raw.trim().parse::<usize>() {
-                                        if v > 1 {
-                                            top.cell_span = v;
-                                        }
-                                    }
-                                    break;
-                                }
-                            }
-                        }
+                        cell_span(top, &e);
+                    }
+                } else if qname_eq(name, b"gridCol") {
+                    if let Some(top) = table_stack.last_mut() {
+                        top.grid_cols += 1;
                     }
                 } else if qname_eq(name, b"vMerge") {
                     if let Some(top) = table_stack.last_mut() {
@@ -1030,9 +1014,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else if RICH && qname_eq(name, b"gridBefore") {
                     if let Some(top) = table_stack.last_mut() {
                         if top.in_tr_pr {
-                            top.col = attr_val(&e)
-                                .and_then(|v| v.trim().parse().ok())
-                                .unwrap_or(0);
+                            let before = attr_val(&e).and_then(|v| v.trim().parse::<usize>().ok());
+                            top.col = before.unwrap_or(0).min(top.max_span()) as u32;
                         }
                     }
                 } else if sdt_pr_depth > 0 {
@@ -1217,7 +1200,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             table_images.truncate(top.pictures_mark.0);
                             table_pictures = top.pictures_mark.1;
                         }
-                        let cell = above.unwrap_or_else(|| raw_cell.clone());
+                        let cell = above.unwrap_or_else(|| raw_cell.as_str().into());
 
                         let span = top.cell_span.max(1);
                         for i in 0..span {
@@ -1228,9 +1211,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     top.vmerge_col_content.resize(abs_col + 1, None);
                                 }
                                 top.vmerge_col_content[abs_col] =
-                                    (top.vmerge == VMerge::Restart).then(|| raw_cell.clone());
+                                    (top.vmerge == VMerge::Restart).then(|| cell.clone());
                             }
-                            top.current_row.push(cell.clone());
+                            let copy = match i == 0 && !continues {
+                                true => cell.to_string(),
+                                false => repeated(&cell, &mut repeat_budget).unwrap_or_default(),
+                            };
+                            top.current_row.push(copy);
                         }
 
                         top.in_cell = false;
@@ -1522,6 +1509,15 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     }
 
     Ok((blocks, pager, sections.finish()))
+}
+
+/// `<w:gridSpan w:val="N"/>` on the open cell.
+fn cell_span(top: &mut TableState, e: &quick_xml::events::BytesStart<'_>) {
+    if let Some(v) = attr_val(e).and_then(|v| v.parse::<usize>().ok()) {
+        if top.in_cell && v > 1 {
+            top.cell_span = v.min(top.max_span());
+        }
+    }
 }
 
 fn revision(kind: &str, e: &quick_xml::events::BytesStart<'_>) -> Revision {

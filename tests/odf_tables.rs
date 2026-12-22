@@ -143,3 +143,20 @@ fn tracked_changes_are_annotations_only() {
         ])
     );
 }
+
+/// A repeated cell is copied only so far.
+#[test]
+fn repeated_columns_are_bounded() {
+    let row = format!(
+        "<table:table-row><table:table-cell table:number-columns-repeated=\"16384\"><text:p>{}</text:p></table:table-cell></table:table-row>",
+        "word ".repeat(2_000)
+    );
+    let empties = "<table:table-row><table:table-cell table:number-columns-repeated=\"16000\"/><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>";
+    let odt = build_odt(&format!(
+        r#"<office:document-content xmlns:office="o" xmlns:text="t" xmlns:table="a"><office:body><office:text><table:table>{}{}</table:table></office:text></office:body></office:document-content>"#,
+        row.repeat(4),
+        empties.repeat(20_000)
+    ));
+    let md = chunks_rs::get_markdown_from_bytes(&odt, "a.odt").unwrap();
+    assert!(md.len() < 40 << 20, "{}", md.len());
+}

@@ -13,6 +13,7 @@ use crate::document::Revision;
 use crate::formats::md::common::is_list_item_line;
 use crate::formats::md::inline::{mark, settle};
 use crate::formats::md::list::MdList;
+use crate::shared::{repeated, row_width, MAX_REPEATED_BYTES};
 
 /// Collapse runs of whitespace to a single space and trim. ODF flow text treats
 /// inter-element indentation whitespace (from pretty-printed content.xml) as
@@ -70,21 +71,31 @@ impl TableState {
     /// Empty cells are deferred rather than pushed: a run of them at the end of
     /// a row is grid padding, and a declared repeat of 16,384 would otherwise
     /// build a row no document actually has.
-    fn push_cell(&mut self, cell: String, repeat: usize) {
+    fn push_cell(&mut self, cell: String, repeat: usize, budget: &mut usize) {
         let repeat = repeat.max(1);
         if cell.is_empty() {
             self.pending_empty = self.pending_empty.saturating_add(repeat);
             return;
         }
         let pending = std::mem::take(&mut self.pending_empty);
-        let room = MAX_TABLE_COLS.saturating_sub(self.current_row.len());
-        for _ in 0..pending.min(room) {
-            self.current_row.push(String::new());
+        self.pad(pending, budget);
+        if self.current_row.len() >= MAX_TABLE_COLS {
+            return;
         }
+        let room = MAX_TABLE_COLS - self.current_row.len() - 1;
+        let copies = (1..repeat)
+            .take(room)
+            .map_while(|_| repeated(&cell, budget));
+        let copies: Vec<String> = copies.collect();
+        self.current_row.push(cell);
+        self.current_row.extend(copies);
+    }
+
+    /// `count` empty cells: repeats too.
+    fn pad(&mut self, count: usize, budget: &mut usize) {
         let room = MAX_TABLE_COLS.saturating_sub(self.current_row.len());
-        for _ in 0..repeat.min(room) {
-            self.current_row.push(cell.clone());
-        }
+        let empty = (0..count.min(room)).map_while(|_| repeated("", budget));
+        self.current_row.extend(empty);
     }
 
     /// Close a row, keeping authored trailing columns and dropping padding.
@@ -94,12 +105,9 @@ impl TableState {
     /// row in that case made a table of entirely empty cells disappear:
     /// caught on `odftoolkit_simple-table.odt`, one row, one empty cell,
     /// n 1 -> 0.
-    fn end_row(&mut self) {
+    fn end_row(&mut self, budget: &mut usize) {
         let pad = std::mem::take(&mut self.pending_empty).min(MAX_TRAILING_EMPTY_COLS);
-        let room = MAX_TABLE_COLS.saturating_sub(self.current_row.len());
-        for _ in 0..pad.min(room) {
-            self.current_row.push(String::new());
-        }
+        self.pad(pad, budget);
         if !self.current_row.is_empty() {
             self.rows.push(std::mem::take(&mut self.current_row));
         }
@@ -150,6 +158,7 @@ struct Walker {
     link: Option<(String, usize)>,
     slide_count: usize,
     changes: Changes,
+    repeat_budget: usize,
 }
 
 pub(super) fn local(name: &[u8]) -> &[u8] {
@@ -189,6 +198,7 @@ impl Walker {
             link: None,
             slide_count: 0,
             changes: Changes::default(),
+            repeat_budget: MAX_REPEATED_BYTES,
         }
     }
 
@@ -249,7 +259,7 @@ impl Walker {
         let Some(mut t) = self.tables.pop() else {
             return;
         };
-        t.end_row();
+        t.end_row(&mut self.repeat_budget);
         if t.rows.is_empty() {
             return;
         }
@@ -278,7 +288,7 @@ impl Walker {
         let mut md = String::new();
         for (i, row) in t.rows.iter().enumerate() {
             md.push('|');
-            for c in 0..cols {
+            for c in 0..row_width(row.len(), t.rows.len(), cols) {
                 let cell = row.get(c).map(String::as_str).unwrap_or("");
                 md.push(' ');
                 md.push_str(&cell.replace('|', "\\|").replace('\n', " "));
@@ -524,7 +534,7 @@ pub fn content_to_markdown(
                         if let Some(t) = w.tables.last_mut() {
                             let cell = collapse_ws(&t.cell_text);
                             let rep = t.cell_repeat;
-                            t.push_cell(cell, rep);
+                            t.push_cell(cell, rep, &mut w.repeat_budget);
                             t.in_cell = false;
                             t.cell_text.clear();
                             t.cell_repeat = 1;
@@ -532,7 +542,7 @@ pub fn content_to_markdown(
                     }
                     b"table-row" => {
                         if let Some(t) = w.tables.last_mut() {
-                            t.end_row();
+                            t.end_row(&mut w.repeat_budget);
                         }
                     }
                     b"table" => w.flush_table(),
@@ -562,7 +572,7 @@ pub fn content_to_markdown(
                 b"table-cell" | b"covered-table-cell" => {
                     if let Some(t) = w.tables.last_mut() {
                         let rep = cell_repeat(&e);
-                        t.push_cell(String::new(), rep);
+                        t.push_cell(String::new(), rep, &mut w.repeat_budget);
                     }
                 }
                 _ => {}

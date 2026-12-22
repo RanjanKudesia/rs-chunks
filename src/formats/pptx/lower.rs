@@ -284,13 +284,15 @@ fn grid(rows: &[Row]) -> Vec<Vec<Cell>> {
                     continue;
                 }
                 let Some(c) = cells.next() else { break };
-                let span = c.colspan.max(1) as usize;
+                // The JSON may come from anywhere: a span is bounded here too.
+                let colspan = c.colspan.clamp(1, super::slide_walk::MAX_COLUMNS);
+                let span = colspan as usize;
                 if below.len() < col + span {
                     below.resize(col + span, 0);
                 }
                 out.push(Cell {
                     text: c.text.clone(),
-                    grid_span: c.colspan.max(1),
+                    grid_span: colspan,
                     row_span: c.rowspan.max(1),
                     ..Cell::default()
                 });
@@ -301,4 +303,25 @@ fn grid(rows: &[Row]) -> Vec<Vec<Cell>> {
             out
         })
         .collect()
+}
+
+#[cfg(test)]
+mod span_tests {
+    use crate::document::{Cell, Row};
+
+    /// A span in hand-written JSON cannot size an allocation.
+    #[test]
+    fn a_huge_colspan_is_bounded() {
+        let row = Row {
+            cells: vec![Cell {
+                text: "x".into(),
+                kind: None,
+                colspan: u32::MAX,
+                rowspan: u32::MAX,
+                blocks: Vec::new(),
+            }],
+            header: false,
+        };
+        assert_eq!(super::grid(&[row])[0].len(), 75);
+    }
 }

@@ -503,3 +503,40 @@ fn moved_and_deleted_text_is_annotations_only() {
         ])
     );
 }
+
+/// A span covers no more columns than the table has, and no more than Word's
+/// 63 where the grid does not say.
+#[test]
+fn a_huge_grid_span_is_bounded() {
+    let table = |grid: &str| {
+        format!(
+            r#"<w:tbl>{grid}<w:tr><w:trPr><w:gridBefore w:val="4000000000"/></w:trPr><w:tc><w:tcPr><w:gridSpan w:val="3000000"/></w:tcPr><w:p><w:r><w:t>Spanned cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+        )
+    };
+    let grid = "<w:tblGrid><w:gridCol/><w:gridCol w:w=\"1\"></w:gridCol></w:tblGrid>";
+    for (grid, columns) in [(grid, 2), ("", 63)] {
+        let (json, md, chunks) = read(&build(&table(grid), None));
+        assert_eq!(md.matches("Spanned cell").count(), columns, "{md}");
+        assert!(chunks.iter().all(|c| c.concat().len() < 6000));
+        assert!(json.contains(&format!("\"colspan\":{columns}")), "{json}");
+    }
+}
+
+/// Merged cells repeat their text; all the copies together are bounded.
+#[test]
+fn repeated_cell_text_is_bounded() {
+    let cell = |merge: &str, text: &str| {
+        format!("<w:tc><w:tcPr>{merge}</w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>")
+    };
+    let mut body = format!(
+        "<w:tbl><w:tr>{}</w:tr>",
+        cell("<w:vMerge w:val=\"restart\"/>", &"word ".repeat(20_000))
+    );
+    body += &format!("<w:tr>{}</w:tr>", cell("<w:vMerge/>", "")).repeat(2_000);
+    body += "</w:tbl>";
+    let data = build(&body, None);
+    let md = chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap();
+    assert!(md.len() < 20 << 20, "{}", md.len());
+    let json = chunks_rs::get_json_from_bytes(&data, "a.docx").unwrap();
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), md);
+}

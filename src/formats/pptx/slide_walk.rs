@@ -97,6 +97,9 @@ pub(super) struct Walked {
     pub hidden: bool,
 }
 
+/// PowerPoint's own limit on a table's columns, and so on a span.
+pub(super) const MAX_COLUMNS: u32 = 75;
+
 fn local(name: &[u8]) -> &[u8] {
     name.rsplit(|b| *b == b':').next().unwrap_or(name)
 }
@@ -294,7 +297,7 @@ impl State {
             b"tc" if self.in_tbl => {
                 let n = |k: &[u8]| attr(e, k).and_then(|v| v.parse().ok()).unwrap_or(1);
                 self.cell = Some(Cell {
-                    grid_span: n(b"gridSpan"),
+                    grid_span: n(b"gridSpan").min(MAX_COLUMNS),
                     row_span: n(b"rowSpan"),
                     h_merge: attr(e, b"hMerge").is_some_and(|v| truthy(&v)),
                     v_merge: attr(e, b"vMerge").is_some_and(|v| truthy(&v)),

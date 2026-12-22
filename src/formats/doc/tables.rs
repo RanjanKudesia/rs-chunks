@@ -103,7 +103,7 @@ impl DocTable {
         let mut out = String::new();
         for (i, row) in self.rows.iter().enumerate() {
             out.push('|');
-            for col in 0..max_cols {
+            for col in 0..crate::shared::row_width(row.len(), self.rows.len(), max_cols) {
                 out.push(' ');
                 out.push_str(&escape_cell(row.get(col).map(String::as_str).unwrap_or("")));
                 out.push_str(" |");
