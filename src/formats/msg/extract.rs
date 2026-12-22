@@ -182,7 +182,7 @@ fn read_u32_prop(cfb: &mut Cfb<'_>, prefix: &str, pid: u16, header: usize) -> Op
 
 /// FILETIME (100 ns since 1601-01-01) → "YYYY-MM-DD HH:MM:SS" (UTC).
 /// Converts to Unix time, then uses Howard Hinnant's civil-from-days algorithm.
-fn filetime_to_iso(ft: u64) -> Option<String> {
+pub(crate) fn filetime_to_iso(ft: u64) -> Option<String> {
     if ft == 0 {
         return None;
     }

@@ -4,7 +4,12 @@
 
 use std::io::{Cursor, Read};
 
+use quick_xml::events::BytesStart;
+use serde_json::Value;
 use zip::ZipArchive;
+
+use crate::document::Metadata;
+use crate::formats::opc_props::{leaves, local, read_part};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum OdfKind {
@@ -103,17 +108,98 @@ pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
     })
 }
 
-/// Extract `dc:title` and `dc:creator` from `meta.xml` if present.
-pub fn parse_meta(meta_xml: &str) -> (Option<String>, Option<String>) {
-    let title = extract_between(meta_xml, "<dc:title>", "</dc:title>");
-    let creator = extract_between(meta_xml, "<dc:creator>", "</dc:creator>");
-    (title, creator)
+/// Document properties from `meta.xml`, with the meanings the OOXML formats
+/// give the same fields: ODF's `dc:creator` is whoever saved last, so `author`
+/// is `meta:initial-creator` when the file has one. Dates lose their fraction
+/// of a second; one written without a zone stays without.
+pub(crate) fn parse_meta(meta_xml: &str) -> Metadata {
+    let mut meta = Metadata::default();
+    let attr = |el: &BytesStart, key: &str| {
+        el.attributes()
+            .flatten()
+            .find(|a| local(a.key.as_ref()) == key)
+            .map(|a| crate::entities::decode_attr(&a))
+    };
+    for (el, text) in leaves(meta_xml, &[]) {
+        let name = local(el.name().as_ref());
+        if name == "document-statistic" {
+            for (source, key) in [
+                ("page-count", "pages"),
+                ("word-count", "words"),
+                ("character-count", "characters"),
+                ("paragraph-count", "paragraphs"),
+            ] {
+                if let Some(n) = attr(&el, source).and_then(|v| v.parse::<i64>().ok()) {
+                    meta.stats.insert(key.into(), n.into());
+                }
+            }
+        }
+        if text.is_empty() {
+            continue;
+        }
+        let slot = match name.as_str() {
+            "title" => &mut meta.title,
+            "subject" => &mut meta.subject,
+            "description" => &mut meta.description,
+            "language" => &mut meta.language,
+            "initial-creator" => &mut meta.author,
+            "creator" => &mut meta.last_modified_by,
+            "editing-cycles" => &mut meta.revision,
+            "generator" => &mut meta.application,
+            "creation-date" | "date" => {
+                let slot = if name == "date" {
+                    &mut meta.modified
+                } else {
+                    &mut meta.created
+                };
+                *slot = Some(without_fraction(&text));
+                continue;
+            }
+            "keyword" => {
+                meta.keywords.push(text);
+                continue;
+            }
+            "user-defined" => {
+                if let Some(key) = attr(&el, "name") {
+                    let value = match attr(&el, "value-type").as_deref() {
+                        Some("float") => text.parse::<i64>().map(Value::from).ok().or_else(|| {
+                            let n = text.parse().ok().and_then(serde_json::Number::from_f64);
+                            n.map(Value::Number)
+                        }),
+                        Some("boolean") => Some(Value::Bool(text == "true")),
+                        _ => None,
+                    };
+                    meta.custom
+                        .insert(key, value.unwrap_or(Value::String(text)));
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        *slot = Some(text);
+    }
+    if meta.author.is_none() {
+        meta.author = meta.last_modified_by.clone();
+    }
+    meta
 }
 
-fn extract_between(haystack: &str, open: &str, close: &str) -> Option<String> {
-    let start = haystack.find(open)? + open.len();
-    let end = haystack[start..].find(close)? + start;
-    let val = crate::formats::odf::text::decode_entities(&haystack[start..end]);
-    let val = val.trim().to_string();
-    (!val.is_empty()).then_some(val)
+/// `2023-04-04T09:50:19.754590121Z` → `2023-04-04T09:50:19Z`.
+fn without_fraction(date: &str) -> String {
+    match date.split_once('.') {
+        Some((head, tail)) => {
+            let zone = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+            format!("{head}{zone}")
+        }
+        None => date.to_string(),
+    }
+}
+
+/// `meta.xml` properties of an ODF package held in memory.
+pub(crate) fn properties(data: &[u8]) -> Metadata {
+    ZipArchive::new(Cursor::new(data))
+        .ok()
+        .and_then(|mut a| read_part(&mut a, "meta.xml"))
+        .map(|xml| parse_meta(&xml))
+        .unwrap_or_default()
 }

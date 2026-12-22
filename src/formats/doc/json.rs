@@ -17,6 +17,15 @@ use crate::document::{
 use super::tables::DocTable;
 use super::text_extractor::{DocParagraph, ParagraphType};
 
+/// `doc` with the file's OLE properties; `custom.source` outranks a
+/// user-defined property of the same name.
+pub(crate) fn with_properties(mut doc: Document, data: &[u8]) -> Document {
+    let mut metadata = crate::formats::ole_props::read(data);
+    metadata.custom.append(&mut doc.metadata.custom);
+    doc.metadata = metadata;
+    doc
+}
+
 pub(crate) fn document(
     paragraphs: &[DocParagraph],
     source: &str,

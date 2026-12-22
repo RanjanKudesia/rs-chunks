@@ -153,11 +153,13 @@ fn load_bytes(bytes: &[u8], filename: &str) -> Result<Loaded> {
     let (markdown, slide_count) =
         content_to_markdown(&container.content_xml, kind, &container.image_names)
             .map_err(ChunkError::Parse)?;
-    let (title, creator) = container
+    let meta = container
         .meta_xml
         .as_deref()
         .map(parse_meta)
-        .unwrap_or((None, None));
+        .unwrap_or_default();
+    // Chunk metadata reports `dc:creator`, the last modifier.
+    let (title, creator) = (meta.title, meta.last_modified_by);
     let metadata = match kind {
         OdfKind::Text => serde_json::json!({
             "source_type": "odt", "title": title, "creator": creator,
