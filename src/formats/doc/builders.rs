@@ -505,7 +505,8 @@ pub(crate) fn build_sliding_window_chunks(
 }
 
 /// A sentence with what its paragraph says about it: text, heading level, type,
-/// position, JSON block, and what joins it to the sentence before.
+/// position, JSON block, what joins it to the sentence before, and which
+/// paragraph it is in.
 type Sentence = (
     String,
     Option<u8>,
@@ -513,6 +514,7 @@ type Sentence = (
     ChunkContext,
     usize,
     &'static str,
+    usize,
 );
 
 pub(crate) fn build_sentence_chunks(
@@ -524,7 +526,7 @@ pub(crate) fn build_sentence_chunks(
     }
 
     let mut sentences: Vec<Sentence> = Vec::new();
-    for item in position(paragraphs) {
+    for (paragraph, item) in position(paragraphs).into_iter().enumerate() {
         let p = &item.paragraph;
         if matches!(p.paragraph_type, ParagraphType::PageBreak) {
             continue;
@@ -541,6 +543,7 @@ pub(crate) fn build_sentence_chunks(
                 item.context.clone(),
                 item.json_id,
                 s.sep,
+                paragraph,
             ));
         }
     }
@@ -550,7 +553,8 @@ pub(crate) fn build_sentence_chunks(
     while idx < sentences.len() {
         let end = (idx + sentences_per_chunk).min(sentences.len());
         let window = &sentences[idx..end];
-        let parts: Vec<_> = window.iter().map(|s| (s.4, s.0.as_str(), s.5)).collect();
+        let parts =
+            crate::shared::join_sentences(window.iter().map(|s| (s.4, s.6, s.0.as_str(), s.5)));
         for (content, ids) in crate::shared::cap_joined(&parts) {
             out.push(
                 ChunkRecord::new(

@@ -17,21 +17,24 @@ pub fn build_sentence_chunks(
     // Collect all sentences with their source slide number.
     // Title and body are split separately so a title ending with ':' cannot
     // fuse with the first body bullet.
-    let mut all_sentences: Vec<(&str, String, usize)> = Vec::new();
+    let mut all_sentences: Vec<(usize, &str, String, usize)> = Vec::new();
+    let mut paragraph = 0usize;
     for (slide_num, slide) in src.slide_contents() {
         // Treat the slide title as one standalone sentence unit.
         if let Some(ref title) = slide.title {
             let t = title.trim().to_string();
             if !t.is_empty() {
-                all_sentences.push((" ", t, slide_num));
+                all_sentences.push((paragraph, " ", t, slide_num));
+                paragraph += 1;
             }
         }
         // Split each body paragraph independently.
         for body_para in &slide.body_paragraphs {
+            paragraph += 1;
             let trimmed = body_para.trim();
             if !trimmed.is_empty() {
                 for s in crate::shared::sentences(trimmed) {
-                    all_sentences.push((s.sep, s.text.to_string(), slide_num));
+                    all_sentences.push((paragraph, s.sep, s.text.to_string(), slide_num));
                 }
             }
         }
@@ -47,9 +50,14 @@ pub fn build_sentence_chunks(
     while i < all_sentences.len() {
         let end = (i + sentences_per_chunk).min(all_sentences.len());
         let window = &all_sentences[i..end];
+        let parts = crate::shared::join_sentences(
+            window
+                .iter()
+                .map(|(p, sep, s, _)| (*p, *p, s.as_str(), *sep)),
+        );
         let mut content = String::new();
-        for (sep, s, _) in window {
-            if !content.is_empty() {
+        for (i, (_, s, sep)) in parts.into_iter().enumerate() {
+            if i > 0 {
                 content.push_str(sep);
             }
             content.push_str(s);
@@ -62,8 +70,8 @@ pub fn build_sentence_chunks(
                     "sentences_per_chunk":    sentences_per_chunk,
                     "actual_sentence_count":  window.len(),
                     "chunk_index":            chunk_index,
-                    "source_slide":           window[0].2,
-                    "slide_range":            [window[0].2, window.last().unwrap().2],
+                    "source_slide":           window[0].3,
+                    "slide_range":            [window[0].3, window.last().unwrap().3],
                     "document_metadata": { "source_type": "pptx", "total_slides": total_slides }
                 }),
             });

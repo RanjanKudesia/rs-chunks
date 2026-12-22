@@ -280,3 +280,25 @@ fn sentences_without_spaces_are_sentences() {
         assert!(parts.iter().all(|c| c.content.ends_with('。')), "{name}");
     }
 }
+
+/// A `sentence` chunk may span paragraphs, and then keeps the break between
+/// them; a paragraph too long for one block is not broken by that.
+#[test]
+fn a_sentence_chunk_keeps_the_paragraph_break() {
+    let prose = "First one. Second one.\n\nThird one. Fourth one.\n";
+    for name in ["a.txt", "a.md"] {
+        assert_eq!(
+            chunks(prose.as_bytes(), name, "sentence")[0].content,
+            "First one. Second one.\n\nThird one.",
+            "{name}"
+        );
+        let long = "Word after word is written here. ".repeat(100);
+        let got = chunks(long.as_bytes(), name, "sentence");
+        assert!(got.iter().all(|c| !c.content.contains('\n')), "{name}");
+    }
+    let html = b"<p>First one. Second one.</p><p>Third one.</p>";
+    assert_eq!(
+        chunks(html, "a.html", "sentence")[0].content,
+        "First one. Second one.\n\nThird one."
+    );
+}

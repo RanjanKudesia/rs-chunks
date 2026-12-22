@@ -400,6 +400,27 @@ pub(crate) fn cap_parts(parts: &[(usize, &str)], sep: &str) -> Vec<(String, Vec<
     cap_joined(&parts)
 }
 
+/// The sentences of one chunk, each as `(block, paragraph, text, separator)`,
+/// ready for [`cap_joined`]: where the chunk goes into another paragraph, the
+/// text keeps the paragraph break.
+pub(crate) fn join_sentences<'a>(
+    window: impl IntoIterator<Item = (usize, usize, &'a str, &'static str)>,
+) -> Vec<(usize, &'a str, &'static str)> {
+    let mut before: Option<(usize, usize, &str)> = None;
+    window
+        .into_iter()
+        .map(|(block, paragraph, text, sep)| {
+            let sep = match before.replace((block, paragraph, text)) {
+                Some((_, p, _)) if p != paragraph => "\n\n",
+                // A long paragraph arrives as several blocks.
+                Some((b, _, t)) if b != block && sep != "\n" => sentences::rejoin(t, text),
+                _ => sep,
+            };
+            (block, text, sep)
+        })
+        .collect()
+}
+
 /// [`cap_parts`] where each part says what joins it to the one before.
 pub(crate) fn cap_joined(parts: &[(usize, &str, &str)]) -> Vec<(String, Vec<usize>)> {
     let mut content = String::new();

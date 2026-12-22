@@ -45,10 +45,11 @@ fn build_sentence_chunks(
     while start < sentences.len() {
         let end = (start + sentences_per_chunk).min(sentences.len());
         let window = &sentences[start..end];
-        let parts: Vec<_> = window
-            .iter()
-            .map(|s| (s.json_id, s.text.as_str(), s.sep))
-            .collect();
+        let parts = crate::shared::join_sentences(
+            window
+                .iter()
+                .map(|s| (s.json_id, s.paragraph_index, s.text.as_str(), s.sep)),
+        );
         for (content, ids) in super::runs::cap_joined(&parts) {
             let mut record = ChunkRecordInput {
                 content,

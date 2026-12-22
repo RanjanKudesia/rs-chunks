@@ -9,6 +9,8 @@ struct IndexedSentence {
     text: String,
     sep: &'static str,
     source: usize,
+    /// The paragraph as written: a long one arrives as several blocks.
+    paragraph: usize,
     paragraph_index: usize,
     section_heading: Option<String>,
     heading_path: Vec<String>,
@@ -37,10 +39,11 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let parts: Vec<_> = window
-                .iter()
-                .map(|s| (s.source, s.text.as_str(), s.sep))
-                .collect();
+            let parts = crate::shared::join_sentences(
+                window
+                    .iter()
+                    .map(|s| (s.source, s.paragraph, s.text.as_str(), s.sep)),
+            );
             for (content, blocks) in crate::shared::cap_joined(&parts) {
                 result.push(ChunkRecordInput {
                     content_type: ContentType::Sentence,
@@ -130,8 +133,9 @@ pub fn build_sentence_chunks(
                 if !t.is_empty() {
                     sentences.push(IndexedSentence {
                         text: t,
-                        sep: " ",
+                        sep: "\n",
                         source: block.index,
+                        paragraph: block.source,
                         paragraph_index: pi,
                         section_heading: sh.clone(),
                         heading_path: hp.clone(),
@@ -148,6 +152,7 @@ pub fn build_sentence_chunks(
                     text: s.text.to_string(),
                     sep: s.sep,
                     source: block.index,
+                    paragraph: block.source,
                     paragraph_index: pi,
                     section_heading: sh.clone(),
                     heading_path: hp.clone(),

@@ -37,10 +37,11 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let parts: Vec<_> = window
-                .iter()
-                .map(|s| (s.block, s.text.as_str(), s.sep))
-                .collect();
+            let parts = crate::shared::join_sentences(
+                window
+                    .iter()
+                    .map(|s| (s.block, s.block, s.text.as_str(), s.sep)),
+            );
             for (content, blocks) in crate::shared::cap_joined(&parts) {
                 result.push(ChunkRecordInput {
                     content_type: ContentType::Sentence, content,
@@ -115,7 +116,7 @@ pub fn build_sentence_chunks(
                     if !t.is_empty() {
                         sentences.push(IndexedSentence {
                             text: t,
-                            sep: " ",
+                            sep: "\n",
                             block: block.id,
                             para_index: pi,
                             section_heading: sh.clone(),

@@ -110,6 +110,8 @@ struct IndexedSentence {
     sep: &'static str,
     /// The markdown block this sentence was split out of.
     block: usize,
+    /// The paragraph as written: a long one arrives as several blocks.
+    paragraph: usize,
     paragraph_index: usize,
     section_heading: Option<String>,
     heading_path: Vec<String>,
@@ -143,10 +145,11 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let parts: Vec<_> = window
-                .iter()
-                .map(|s| (s.block, s.text.as_str(), s.sep))
-                .collect();
+            let parts = crate::shared::join_sentences(
+                window
+                    .iter()
+                    .map(|s| (s.block, s.paragraph, s.text.as_str(), s.sep)),
+            );
             for (content, blocks) in crate::shared::cap_joined(&parts) {
                 result.push(SpannedRecord::spanning(
                     ChunkRecordInput {
@@ -284,6 +287,7 @@ pub fn build_sentence_chunks(
                         text,
                         sep,
                         block: block.index,
+                        paragraph: block.source,
                         paragraph_index: current_para_index,
                         section_heading: sh.clone(),
                         heading_path: hp.clone(),

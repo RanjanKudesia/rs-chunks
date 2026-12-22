@@ -59,6 +59,17 @@ fn end_at(text: &str, at: usize) -> Option<usize> {
     Some(text.len() - rest.len())
 }
 
+/// What joins two sentences of one paragraph that a size limit had already cut
+/// into separate blocks.
+pub(crate) fn rejoin(before: &str, after: &str) -> &'static str {
+    let spaceless = last_end(before, before.len()) == Some(before.len());
+    if spaceless && after.starts_with(unspaced) {
+        ""
+    } else {
+        " "
+    }
+}
+
 /// The last place at or before `limit` where [`split`] would end a sentence
 /// that needs no space.
 pub(crate) fn last_end(text: &str, limit: usize) -> Option<usize> {
