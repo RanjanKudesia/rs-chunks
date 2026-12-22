@@ -120,17 +120,20 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
         let Some(&id) = anchors.get(&idx) else {
             continue;
         };
-        for n in footnotes
-            .iter_mut()
-            .filter(|n| b.footnote_refs.contains(&n.id))
-        {
-            n.block.get_or_insert(id);
-        }
-        for n in endnotes
-            .iter_mut()
-            .filter(|n| b.endnote_refs.contains(&n.id))
-        {
-            n.block.get_or_insert(id);
+        for (notes, refs, end) in [
+            (&mut footnotes, &b.footnote_refs, false),
+            (&mut endnotes, &b.endnote_refs, true),
+        ] {
+            for n in notes
+                .iter_mut()
+                .filter(|n| n.block.is_none() && refs.contains(&n.id))
+            {
+                n.block = Some(id);
+                n.offset = b.notes.as_ref().and_then(|r| {
+                    let at = r.at.iter().find(|a| a.0 == end && a.1 == n.id);
+                    at.map(|a| a.2)
+                });
+            }
         }
         if let Some(r) = b.rich.as_deref() {
             for c in comments.iter_mut().filter(|c| r.comments.contains(&c.id)) {

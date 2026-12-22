@@ -12,6 +12,7 @@ mod images_rels;
 mod json;
 mod lower;
 mod lower_table;
+mod notes;
 mod numbering;
 mod page_aware;
 mod para_state;

@@ -420,10 +420,7 @@ pub(super) fn join_heading_lines(blocks: Vec<DocxBlock>) -> Vec<DocxBlock> {
         let heading = b.continuation
             && docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_some();
         match out.last_mut().filter(|_| heading) {
-            Some(head) => {
-                head.text.push(' ');
-                head.text.push_str(&b.text);
-            }
+            Some(head) => super::notes::join_line(head, b),
             None => out.push(b),
         }
     }

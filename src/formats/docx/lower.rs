@@ -7,10 +7,11 @@
 
 use std::collections::HashMap;
 
-use crate::document::{Block, Common, Document, Span};
+use crate::document::{Annotations, Block, Common, Document, Span};
 
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
 use super::lower_table::{chart_text, grid, table_images};
+use super::notes::NoteRef;
 use super::runs::Runs;
 use super::source::{header_line, running, Aux, Source};
 use super::table_render::render_table_markdown;
@@ -29,6 +30,7 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         links: HashMap::new(),
         ids: HashMap::new(),
         top: 0,
+        notes: &doc.annotations,
     };
     for b in &doc.blocks {
         l.top = b.common().id;
@@ -52,7 +54,7 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
     })
 }
 
-struct Lower {
+struct Lower<'a> {
     out: Vec<DocxBlock>,
     /// Link "relationship id" -> URL. The JSON carries the URL itself, so the
     /// URL is its own id.
@@ -61,10 +63,15 @@ struct Lower {
     ids: HashMap<usize, usize>,
     /// Id of the top-level block being lowered: what chunks name.
     top: usize,
+    notes: &'a Annotations,
 }
 
 /// A paragraph's chunk text, one string per soft-line segment.
 pub(super) fn segments(text: &str, spans: &[Span]) -> Vec<String> {
+    runs_of(text, spans).segments()
+}
+
+fn runs_of(text: &str, spans: &[Span]) -> Runs {
     let mut runs = Runs::default();
     if spans.is_empty() {
         runs.push_str(text);
@@ -75,7 +82,7 @@ pub(super) fn segments(text: &str, spans: &[Span]) -> Vec<String> {
             runs.close(s.bold, s.italic);
         }
     }
-    runs.segments()
+    runs
 }
 
 /// `<w:hyperlink r:id>` runs: the only links markdown writes. A HYPERLINK
@@ -146,7 +153,33 @@ fn counter_of(marker: &str) -> u32 {
     }
 }
 
-impl Lower {
+impl Lower<'_> {
+    /// The references of the block `c` stands for, at the byte offsets in
+    /// `text` the document gives (at the end where it gives none).
+    fn note_refs(&self, c: &Common, text: &str) -> Vec<NoteRef> {
+        [
+            (&c.footnotes, &self.notes.footnotes, false),
+            (&c.endnotes, &self.notes.endnotes, true),
+        ]
+        .into_iter()
+        .flat_map(|(ids, notes, end)| {
+            ids.iter().map(move |id| {
+                let at = notes
+                    .iter()
+                    .find(|n| n.id == *id && n.block == Some(c.id))
+                    .and_then(|n| n.offset)
+                    .and_then(|o| text.char_indices().nth(o))
+                    .map_or(text.len(), |(at, _)| at);
+                NoteRef {
+                    at,
+                    end,
+                    id: id.clone(),
+                }
+            })
+        })
+        .collect()
+    }
+
     fn paragraph(
         &mut self,
         c: &Common,
@@ -157,7 +190,9 @@ impl Lower {
         let page = c.location.page;
         let links = hyperlinks(spans, &mut self.links);
         self.ids.insert(c.id, self.out.len());
-        for (i, seg) in segments(text, spans).into_iter().enumerate() {
+        let runs = runs_of(text, spans);
+        let first = self.out.len();
+        for (i, seg) in runs.segments().into_iter().enumerate() {
             let mut b = DocxBlock::empty(DocxBlockKind::Paragraph, page);
             b.text = seg;
             b.json_id = self.top;
@@ -172,6 +207,8 @@ impl Lower {
             }
             self.out.push(b);
         }
+        let refs = self.note_refs(c, runs.text());
+        super::notes::attach(&mut self.out[first..], &runs, refs);
     }
 
     /// The paragraph a picture or break sits in: the one its `paragraph`

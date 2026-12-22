@@ -1,7 +1,8 @@
 use crate::entities::read_event_folding_entities;
 use std::collections::HashMap;
 
-use super::source::{Needs, Source};
+use super::notes::{Noted, NOTE};
+use super::source::{Aux, Needs, Source};
 use std::io::Cursor;
 
 use quick_xml::events::Event as XmlEvent;
@@ -91,14 +92,57 @@ fn list_line(md: &mut crate::formats::md::list::MdList, block: &DocxBlock, text:
     )
 }
 
+/// The notes referred to so far, numbered as a reader sees them: footnotes
+/// and endnotes apart, each in order of first reference.
+// ponytail: a custom mark (`w:customMarkFollows`) is not read; such a note is
+// numbered like the rest.
+#[derive(Default)]
+struct Notes {
+    labels: HashMap<(bool, String), String>,
+    counts: [usize; 2],
+    defs: Vec<String>,
+}
+
+impl Notes {
+    fn write(&mut self, marked: &str, noted: Option<&Noted>, aux: &Aux) -> String {
+        let mut refs = noted.into_iter().flat_map(|n| &n.refs);
+        let mut out = String::with_capacity(marked.len());
+        for c in marked.chars() {
+            if c != NOTE {
+                out.push(c);
+                continue;
+            }
+            let Some((end, id)) = refs.next() else {
+                continue;
+            };
+            let map = if *end { &aux.endnotes } else { &aux.footnotes };
+            let Some(text) = map.get(id) else {
+                continue;
+            };
+            let key = (*end, id.clone());
+            let label = self.labels.entry(key).or_insert_with(|| {
+                self.counts[usize::from(*end)] += 1;
+                let e = if *end { "e" } else { "" };
+                let label = format!("[^{e}{}]", self.counts[usize::from(*end)]);
+                // A note's further lines are indented, to stay part of it.
+                let text = text.replace('\n', "\n    ");
+                self.defs.push(format!("{label}: {text}"));
+                label
+            });
+            out.push_str(label);
+        }
+        out
+    }
+}
+
+/// `picture` writes one image slot: its relationship id and alt text.
 fn blocks_to_markdown(
     blocks: &[DocxBlock],
-    footnote_map: &HashMap<String, String>,
-    endnote_map: &HashMap<String, String>,
-    rels_map: &HashMap<String, String>,
+    aux: &Aux,
+    picture: &mut dyn FnMut(Option<&str>, Option<&str>) -> String,
 ) -> String {
     let mut out = String::new();
-    let mut footnote_queue: Vec<(String, String)> = Vec::new();
+    let mut notes = Notes::default();
     // Counter per (num_id, list_level) for ordered lists.
     let mut list_counters = crate::formats::md::list::MdList::default();
     let mut prev_was_list = false;
@@ -116,8 +160,8 @@ fn blocks_to_markdown(
                 }
                 // A pipe table cannot hold a picture: its cells' images follow
                 // it, in order, as the chunk modes emit them.
-                for (_, alt) in super::image_list::image_slots(block) {
-                    out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref())));
+                for (rid, alt) in super::image_list::image_slots(block) {
+                    out.push_str(&picture(rid.as_deref(), alt.as_deref()));
                 }
                 list_counters.clear();
                 prev_was_list = false;
@@ -129,23 +173,17 @@ fn blocks_to_markdown(
                     continue;
                 }
 
-                // Collect footnote/endnote refs
-                for id in &block.footnote_refs {
-                    if let Some(t) = footnote_map.get(id) {
-                        footnote_queue.push((id.clone(), t.clone()));
-                    }
-                }
-                for id in &block.endnote_refs {
-                    if let Some(t) = endnote_map.get(id) {
-                        footnote_queue.push((id.clone(), t.clone()));
-                    }
-                }
+                // Each reference becomes its mark, `[^1]` / `[^e1]`.
+                let noted = block.notes.as_deref();
+                let raw = noted
+                    .and_then(|n| n.marked.as_deref())
+                    .map_or(raw.to_string(), |m| notes.write(m.trim(), noted, aux));
 
                 // Apply hyperlink substitutions: replace anchor text with [text](url)
                 let text = if !block.hyperlinks.is_empty() {
-                    let mut t = raw.to_string();
+                    let mut t = raw.clone();
                     for (anchor, rid) in &block.hyperlinks {
-                        if let Some(url) = rels_map.get(rid) {
+                        if let Some(url) = aux.hyperlinks.get(rid) {
                             let a = anchor.trim();
                             if !a.is_empty() {
                                 t = t.replacen(a, &format!("[{}]({})", a, url), 1);
@@ -154,7 +192,7 @@ fn blocks_to_markdown(
                     }
                     t
                 } else {
-                    raw.to_string()
+                    raw
                 };
 
                 let heading_level =
@@ -168,8 +206,8 @@ fn blocks_to_markdown(
                     list_counters.clear();
                     let hashes = "#".repeat((level as usize).min(6));
                     out.push_str(&format!("{} {}\n\n", hashes, text));
-                    for (_, alt) in super::image_list::image_slots(block) {
-                        out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref())));
+                    for (rid, alt) in super::image_list::image_slots(block) {
+                        out.push_str(&picture(rid.as_deref(), alt.as_deref()));
                     }
                     prev_was_list = false;
                 } else if block.has_drawing {
@@ -185,8 +223,8 @@ fn blocks_to_markdown(
                     if !text.is_empty() {
                         out.push_str(&format!("{}\n\n", text));
                     }
-                    for (_, alt) in super::image_list::image_slots(block) {
-                        out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref())));
+                    for (rid, alt) in super::image_list::image_slots(block) {
+                        out.push_str(&picture(rid.as_deref(), alt.as_deref()));
                     }
                     prev_was_list = false;
                 } else if block.is_list {
@@ -217,11 +255,12 @@ fn blocks_to_markdown(
         }
     }
 
-    // Append footnotes/endnotes
-    if !footnote_queue.is_empty() {
+    // Definitions, in the order the text first refers to them.
+    if !notes.defs.is_empty() {
         out.push_str("---\n\n");
-        for (id, text) in &footnote_queue {
-            out.push_str(&format!("[^{}]: {}\n", id, text));
+        for def in &notes.defs {
+            out.push_str(def);
+            out.push('\n');
         }
         out.push('\n');
     }
@@ -245,201 +284,14 @@ fn blocks_to_markdown(
     result.trim_end().to_string()
 }
 
-// Takes the five DOCX aux maps plus the render flags; see `DocxAuxParts`.
-#[allow(clippy::too_many_arguments)]
-fn blocks_to_markdown_with_images(
-    blocks: &[DocxBlock],
-    footnote_map: &HashMap<String, String>,
-    endnote_map: &HashMap<String, String>,
-    rels_map: &HashMap<String, String>,
-    image_rids_map: &HashMap<String, String>,
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
-    image_out: &mut crate::chunk::ExtractedImages,
-) -> String {
-    let mut out = String::new();
-    let mut footnote_queue: Vec<(String, String)> = Vec::new();
-    let mut list_counters = crate::formats::md::list::MdList::default();
-    let mut prev_was_list = false;
-
-    for block in blocks {
-        match block.kind {
-            DocxBlockKind::Table => {
-                if !block.text.trim().is_empty() {
-                    if prev_was_list {
-                        out.push('\n');
-                    }
-                    out.push('\n');
-                    out.push_str(block.text.trim());
-                    out.push_str("\n\n");
-                }
-                // A pipe table cannot hold a picture: its cells' images follow
-                // it, in order, as the chunk modes emit them.
-                for (rid, alt) in super::image_list::image_slots(block) {
-                    let name = rid.as_deref().and_then(|rid| {
-                        super::image_list::extract_named(rid, image_rids_map, archive, image_out)
-                    });
-                    match name {
-                        Some(name) => out.push_str(&format!("![]({name})\n\n")),
-                        None => out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref()))),
-                    }
-                }
-                list_counters.clear();
-                prev_was_list = false;
-            }
-            DocxBlockKind::Paragraph => {
-                let raw = block.text.trim();
-
-                if raw.is_empty() && !block.has_drawing {
-                    continue;
-                }
-
-                for id in &block.footnote_refs {
-                    if let Some(t) = footnote_map.get(id) {
-                        footnote_queue.push((id.clone(), t.clone()));
-                    }
-                }
-                for id in &block.endnote_refs {
-                    if let Some(t) = endnote_map.get(id) {
-                        footnote_queue.push((id.clone(), t.clone()));
-                    }
-                }
-
-                let text = if !block.hyperlinks.is_empty() {
-                    let mut t = raw.to_string();
-                    for (anchor, rid) in &block.hyperlinks {
-                        if let Some(url) = rels_map.get(rid) {
-                            let a = anchor.trim();
-                            if !a.is_empty() {
-                                t = t.replacen(a, &format!("[{}]({})", a, url), 1);
-                            }
-                        }
-                    }
-                    t
-                } else {
-                    raw.to_string()
-                };
-
-                let heading_level =
-                    docx_heading_level(block.heading_style.as_deref(), block.outline_level);
-
-                // A heading with no text is only its pictures, rendered below.
-                if let Some(level) = heading_level.filter(|_| !text.is_empty()) {
-                    if prev_was_list {
-                        out.push('\n');
-                    }
-                    list_counters.clear();
-                    let hashes = "#".repeat((level as usize).min(6));
-                    out.push_str(&format!("{} {}\n\n", hashes, text));
-                    for (rid, alt) in super::image_list::image_slots(block) {
-                        let name = rid.as_deref().and_then(|rid| {
-                            super::image_list::extract_named(
-                                rid,
-                                image_rids_map,
-                                archive,
-                                image_out,
-                            )
-                        });
-                        match name {
-                            Some(name) => out.push_str(&format!("![]({name})\n\n")),
-                            None => {
-                                out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref())))
-                            }
-                        }
-                    }
-                    prev_was_list = false;
-                } else if block.has_drawing {
-                    if prev_was_list {
-                        out.push('\n');
-                    }
-                    list_counters.clear();
-                    // Same as the text-only renderer above: keep the paragraph's
-                    // text as well as its image (TECH_DEBT #2).
-                    if !text.is_empty() {
-                        out.push_str(&format!("{}\n\n", text));
-                    }
-
-                    for (rid, alt) in super::image_list::image_slots(block) {
-                        let name = rid.as_deref().and_then(|rid| {
-                            super::image_list::extract_named(
-                                rid,
-                                image_rids_map,
-                                archive,
-                                image_out,
-                            )
-                        });
-                        match name {
-                            Some(name) => out.push_str(&format!("![]({name})\n\n")),
-                            None => {
-                                out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref())))
-                            }
-                        }
-                    }
-                    prev_was_list = false;
-                } else if block.is_list {
-                    out.push_str(&list_line(&mut list_counters, block, &text));
-                    prev_was_list = true;
-                } else {
-                    if prev_was_list {
-                        out.push('\n');
-                    }
-                    list_counters.clear();
-                    let style_lc = block
-                        .heading_style
-                        .as_deref()
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if style_lc.contains("code") || text.contains("```") {
-                        out.push_str(&format!("```\n{}\n```\n\n", text));
-                    } else {
-                        if block.page_break || block.section_break {
-                            out.push_str("---\n\n");
-                        }
-                        out.push_str(&text);
-                        out.push_str("\n\n");
-                    }
-                    prev_was_list = false;
-                }
-            }
-        }
-    }
-
-    if !footnote_queue.is_empty() {
-        out.push_str("---\n\n");
-        for (id, text) in &footnote_queue {
-            out.push_str(&format!("[^{}]: {}\n", id, text));
-        }
-        out.push('\n');
-    }
-
-    let mut result = String::with_capacity(out.len());
-    let mut blank_count = 0u32;
-    for line in out.lines() {
-        if line.trim().is_empty() {
-            blank_count += 1;
-            if blank_count <= 1 {
-                result.push('\n');
-            }
-        } else {
-            blank_count = 0;
-            result.push_str(line);
-            result.push('\n');
-        }
-    }
-
-    result.trim_end().to_string()
-}
-
 // ── PyO3 entry point ──────────────────────────────────────────────────────────
 
 /// Markdown from a [`Source`] — the same function whether the source was read
 /// from the file or (`chunk_document`) built from a JSON document.
 pub(super) fn markdown_from_source(src: &Source) -> String {
-    let body = blocks_to_markdown(
-        &src.blocks,
-        &src.aux.footnotes,
-        &src.aux.endnotes,
-        &src.aux.hyperlinks,
-    );
+    let body = blocks_to_markdown(&src.blocks, &src.aux, &mut |_, alt| {
+        format!("{}\n\n", image_placeholder(alt))
+    });
     with_header(&src.aux.md_header, body)
 }
 
@@ -474,14 +326,14 @@ pub(super) fn to_markdown_with_images(
     .map(parse_rels_xml_images)
     .unwrap_or_default();
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
-    let body = blocks_to_markdown_with_images(
-        &src.blocks,
-        &src.aux.footnotes,
-        &src.aux.endnotes,
-        &src.aux.hyperlinks,
-        &image_rids_map,
-        &mut archive,
-        &mut image_out,
-    );
+    let body = blocks_to_markdown(&src.blocks, &src.aux, &mut |rid, alt| {
+        let name = rid.and_then(|rid| {
+            super::image_list::extract_named(rid, &image_rids_map, &mut archive, &mut image_out)
+        });
+        match name {
+            Some(name) => format!("![]({name})\n\n"),
+            None => format!("{}\n\n", image_placeholder(alt)),
+        }
+    });
     Ok((with_header(&src.aux.md_header, body), image_out))
 }

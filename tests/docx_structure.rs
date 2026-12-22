@@ -147,14 +147,21 @@ fn image_adjacent_text_still_reaches_the_chunks() {
 
 /// A one-part package holding `body`.
 fn package(body: &str) -> Vec<u8> {
+    package_with(body, &[])
+}
+
+/// A package of `body` and further parts, each `(name, root tag, content)`.
+fn package_with(body: &str, parts: &[(&str, &str, &str)]) -> Vec<u8> {
     use std::io::Write;
+    const NS: &str = "xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"";
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    zip.start_file(
-        "word/document.xml",
-        zip::write::SimpleFileOptions::default(),
-    )
-    .unwrap();
-    write!(zip, "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}</w:body></w:document>").unwrap();
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("word/document.xml", options).unwrap();
+    write!(zip, "<w:document {NS}><w:body>{body}</w:body></w:document>").unwrap();
+    for (name, root, content) in parts {
+        zip.start_file(*name, options).unwrap();
+        write!(zip, "<w:{root} {NS}>{content}</w:{root}>").unwrap();
+    }
     zip.finish().unwrap().into_inner()
 }
 
@@ -165,7 +172,10 @@ fn p(text: &str) -> String {
 /// The JSON of `body`, after checking that markdown and every chunk mode read
 /// the same from it as from the file.
 fn json_equal_to_file(body: &str) -> serde_json::Value {
-    let data = package(body);
+    json_equal_to(package(body))
+}
+
+fn json_equal_to(data: Vec<u8>) -> serde_json::Value {
     let json = chunks_rs::get_json_from_bytes(&data, "a.docx").unwrap();
     assert_eq!(
         chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap(),
@@ -495,4 +505,36 @@ fn a_line_break_in_a_heading_keeps_one_heading() {
         md,
         "# Alpha section title continued here\n\nBody text of the section."
     );
+}
+
+#[test]
+fn a_note_is_marked_where_it_is_referred_to() {
+    let body = "<w:p><w:r><w:t xml:space=\"preserve\"> First claim</w:t></w:r>\
+        <w:r><w:footnoteReference w:id=\"7\"/></w:r>\
+        <w:r><w:t xml:space=\"preserve\"> and second</w:t></w:r>\
+        <w:r><w:endnoteReference w:id=\"7\"/></w:r>\
+        <w:r><w:br/><w:t>on the next line</w:t></w:r>\
+        <w:r><w:footnoteReference w:id=\"3\"/></w:r></w:p>";
+    let note =
+        |tag: &str, id: u32, text: &str| format!("<w:{tag} w:id=\"{id}\">{}</w:{tag}>", p(text));
+    let foot = note("footnote", 3, "Later note.") + &note("footnote", 7, "Early note.");
+    let end = note("endnote", 7, "The end note.");
+    let data = package_with(
+        body,
+        &[
+            ("word/footnotes.xml", "footnotes", &foot),
+            ("word/endnotes.xml", "endnotes", &end),
+        ],
+    );
+    let md = chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap();
+    assert_eq!(
+        md,
+        "First claim[^1] and second[^e1]\n\non the next line[^2]\n\n---\n\n\
+         [^1]: Early note.\n[^e1]: The end note.\n[^2]: Later note."
+    );
+    for c in chunks_rs::get_chunks_from_bytes(&data, "a.docx", "sentence", 3, 1, 3, 15).unwrap() {
+        assert!(!c.content.contains("[^"), "{}", c.content);
+    }
+    let json = json_equal_to(data);
+    assert_eq!(json["annotations"]["footnotes"][1]["offset"], 11);
 }

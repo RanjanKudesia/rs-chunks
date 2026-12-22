@@ -36,6 +36,7 @@ pub(super) fn read_notes<R: Read + Seek>(archive: &mut ZipArchive<R>, which: &st
             id,
             text,
             block: None,
+            offset: None,
         })
         .collect();
     notes.sort_by_key(|n| n.id.parse::<i64>().unwrap_or(i64::MAX));

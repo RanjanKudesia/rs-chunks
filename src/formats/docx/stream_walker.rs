@@ -11,6 +11,7 @@ use crate::document::Revision;
 
 use super::block_model::{Chart, DocxBlock, DocxBlockKind};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
+use super::notes::NoteRef;
 use super::para_state::ParaState;
 use super::rich::{
     coalesce, CellBlock, Pager, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge,
@@ -382,6 +383,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.pending_alt = None;
                         ps.footnote_refs.clear();
                         ps.endnote_refs.clear();
+                        ps.note_refs.clear();
                         ps.num_id = None;
                         ps.in_hyperlink = false;
                         ps.hyperlink_rid.clear();
@@ -488,10 +490,20 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"footnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
+                        ps.note_refs.push(NoteRef {
+                            at: ps.runs.text().len(),
+                            end: false,
+                            id: id.clone(),
+                        });
                         ps.footnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"endnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
+                        ps.note_refs.push(NoteRef {
+                            at: ps.runs.text().len(),
+                            end: true,
+                            id: id.clone(),
+                        });
                         ps.endnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
@@ -868,10 +880,20 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"footnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
+                        ps.note_refs.push(NoteRef {
+                            at: ps.runs.text().len(),
+                            end: false,
+                            id: id.clone(),
+                        });
                         ps.footnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"endnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
+                        ps.note_refs.push(NoteRef {
+                            at: ps.runs.text().len(),
+                            end: true,
+                            id: id.clone(),
+                        });
                         ps.endnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
@@ -1267,6 +1289,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     images: std::mem::take(&mut table_images),
                                     footnote_refs: Vec::new(),
                                     endnote_refs: Vec::new(),
+                                    notes: None,
                                     num_id: None,
                                     hyperlinks: Vec::new(),
                                     alt_chunk_rid: None,
@@ -1323,7 +1346,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         });
 
                         let mut segments = ps.runs.segments();
-                        ps.runs.clear();
+                        let first_block = blocks.len();
                         // Before `images` is moved out below.
                         let pictures = ps.images.len() as u32;
                         if segments.len() <= 1 {
@@ -1344,6 +1367,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 images: std::mem::take(&mut ps.images),
                                 footnote_refs: std::mem::take(&mut ps.footnote_refs),
                                 endnote_refs: std::mem::take(&mut ps.endnote_refs),
+                                notes: None,
                                 num_id: ps.num_id,
                                 hyperlinks: std::mem::take(&mut ps.hyperlinks),
                                 alt_chunk_rid: None,
@@ -1393,6 +1417,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     } else {
                                         Vec::new()
                                     },
+                                    notes: None,
                                     num_id: ps.num_id,
                                     hyperlinks: if i == 0 {
                                         ps.hyperlinks.clone()
@@ -1422,6 +1447,12 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.endnote_refs.clear();
                             ps.hyperlinks.clear();
                         }
+                        super::notes::attach(
+                            &mut blocks[first_block..],
+                            &ps.runs,
+                            std::mem::take(&mut ps.note_refs),
+                        );
+                        ps.runs.clear();
 
                         for chart in std::mem::take(&mut ps.charts) {
                             blocks.push(chart_block(chart, true, ps.page, txbx_depth > 0));

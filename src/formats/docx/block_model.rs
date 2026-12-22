@@ -170,6 +170,8 @@ pub(super) struct DocxBlock {
     /// Same as `footnote_refs` but for `<w:endnoteReference>` →
     /// `word/endnotes.xml`.
     pub endnote_refs: Vec<String>,
+    /// Where in the text those references sit (see `notes`).
+    pub notes: Option<Box<super::notes::Noted>>,
     /// `<w:numId w:val="N"/>` from `<w:numPr>`. Used by `to_markdown` to look
     /// up the list format (ordered vs bullet) in `word/numbering.xml`.
     /// `None` for non-list paragraphs and table blocks.
@@ -262,6 +264,7 @@ impl DocxBlock {
             images: Vec::new(),
             footnote_refs: Vec::new(),
             endnote_refs: Vec::new(),
+            notes: None,
             num_id: None,
             hyperlinks: Vec::new(),
             alt_chunk_rid: None,
