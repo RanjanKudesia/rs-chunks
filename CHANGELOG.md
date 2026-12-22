@@ -14,7 +14,7 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
 
 ## [Unreleased]
 
-## [Unreleased]
+## [0.7.1] - 2026-12-22
 
 ### Fixed
 
