@@ -110,7 +110,15 @@ fn strip(c: &[char], out: &mut String) {
                 }
             },
             '[' if i + 1 < n && c[i + 1] == '^' && footnote_end(c, i).is_some() => {
+                let definition = i == 0 || c[i - 1] == '\n';
                 i = footnote_end(c, i).unwrap_or(n);
+                // A note's own line is its text, without the label.
+                if definition && c.get(i) == Some(&':') {
+                    i += 1;
+                    while c.get(i) == Some(&' ') {
+                        i += 1;
+                    }
+                }
             }
             '[' if !no_bracket => match link(c, i, false) {
                 Some((text_end, end)) => {

@@ -96,6 +96,12 @@ impl Out {
         self.text.push_str(s);
     }
 
+    /// Append a note's mark, ours and not the document's text.
+    pub fn push_mark(&mut self, mark: &str) {
+        self.flush_prefix();
+        self.text.push_str(mark);
+    }
+
     /// Open a markdown link: `[`, remembering where the label starts.
     pub fn open_link(&mut self) {
         self.close_span();

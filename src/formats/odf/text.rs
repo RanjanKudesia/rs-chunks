@@ -137,8 +137,12 @@ struct Walker {
     /// `None`. A stack flattens the inner table into its parent cell instead,
     /// which is what docx already does (`docx/table_render.rs`).
     tables: Vec<TableState>,
-    // Footnotes collected for a trailing "## Notes" section.
+    // Note definitions, in order of reference, written after the body.
     notes: Vec<String>,
+    note_counts: [usize; 2],
+    /// The open note is an endnote; its citation text is being skipped.
+    endnote: bool,
+    in_note_citation: bool,
     in_note_body: bool,
     note_buf: String,
     // ODP speaker notes for the current slide.
@@ -179,6 +183,9 @@ impl Walker {
             list_styles: std::collections::HashMap::new(),
             tables: Vec::new(),
             notes: Vec::new(),
+            note_counts: [0; 2],
+            endnote: false,
+            in_note_citation: false,
             in_note_body: false,
             note_buf: String::new(),
             in_pres_notes: false,
@@ -191,16 +198,38 @@ impl Walker {
     /// Text from the document: `content_to_markdown` escapes any of it that
     /// would read as markup.
     fn push_text(&mut self, s: &str) {
-        let s = &*mark(s);
-        if self.in_note_body {
-            self.note_buf.push_str(s);
-        } else if let Some(t) = self.tables.last_mut().filter(|t| t.in_cell) {
-            t.cell_text.push_str(s);
-        } else if self.in_pres_notes {
-            self.slide_notes.push_str(s);
-        } else {
-            self.text.push_str(s);
+        // The citation is the producer's label; ours is written instead.
+        if !self.in_note_citation {
+            self.sink().push_str(&mark(s));
         }
+    }
+
+    /// Where text read now goes.
+    fn sink(&mut self) -> &mut String {
+        if self.in_note_body {
+            &mut self.note_buf
+        } else if let Some(t) = self.tables.last_mut().filter(|t| t.in_cell) {
+            &mut t.cell_text
+        } else if self.in_pres_notes {
+            &mut self.slide_notes
+        } else {
+            &mut self.text
+        }
+    }
+
+    /// Put the closed note's mark where it was referred to, `[^1]` or
+    /// `[^e1]`, and keep its text for the end.
+    fn end_note(&mut self) {
+        let note = collapse_ws(&self.note_buf);
+        self.note_buf.clear();
+        if note.is_empty() {
+            return;
+        }
+        let n = &mut self.note_counts[usize::from(self.endnote)];
+        *n += 1;
+        let label = format!("[^{}{n}]", if self.endnote { "e" } else { "" });
+        self.notes.push(format!("{label}: {note}"));
+        self.sink().push_str(&label);
     }
 
     /// Flush the current inline `text` as a block (paragraph / heading / list item).
@@ -435,6 +464,10 @@ pub fn content_to_markdown(
                             t.cell_repeat = cell_repeat(&e);
                         }
                     }
+                    b"note" => {
+                        w.endnote = attr(&e, b"text:note-class").is_some_and(|c| c == "endnote");
+                    }
+                    b"note-citation" => w.in_note_citation = true,
                     b"note-body" => w.in_note_body = true,
                     b"notes" => w.in_pres_notes = true,
                     b"page" if kind == OdfKind::Presentation => w.start_slide(),
@@ -449,6 +482,8 @@ pub fn content_to_markdown(
                 depth -= 1;
                 let name = e.name();
                 match local(name.as_ref()) {
+                    // A note's paragraphs stay out of the one that refers to it.
+                    b"p" | b"h" if w.in_note_body => w.note_buf.push(' '),
                     b"p" | b"h" => w.flush_paragraph(),
                     b"a" => {
                         if let Some((href, start)) = w.link.take() {
@@ -486,14 +521,9 @@ pub fn content_to_markdown(
                         }
                     }
                     b"table" => w.flush_table(),
-                    b"note-body" => {
-                        w.in_note_body = false;
-                        let note = collapse_ws(&w.note_buf);
-                        w.note_buf.clear();
-                        if !note.is_empty() {
-                            w.notes.push(note);
-                        }
-                    }
+                    b"note-citation" => w.in_note_citation = false,
+                    b"note-body" => w.in_note_body = false,
+                    b"note" => w.end_note(),
                     b"notes" => w.in_pres_notes = false,
                     b"page" if kind == OdfKind::Presentation => w.end_slide(),
                     _ => {}
@@ -539,13 +569,7 @@ pub fn content_to_markdown(
         buf.clear();
     }
 
-    // Trailing footnotes.
-    if !w.notes.is_empty() {
-        w.blocks.push("## Notes".to_string());
-        for (i, note) in w.notes.iter().enumerate() {
-            w.blocks.push(format!("{}. {note}", i + 1));
-        }
-    }
+    w.blocks.append(&mut w.notes);
 
     Ok((
         settle(&join_blocks(&w.blocks)).trim().to_string(),

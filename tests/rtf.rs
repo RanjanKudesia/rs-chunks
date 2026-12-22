@@ -429,3 +429,16 @@ fn a_line_break_in_a_heading_keeps_one_heading() {
     let md = chunks_rs::formats::rtf::to_markdown_from_bytes(rtf).unwrap();
     assert_eq!(md, "# Alpha Beta\nBody.");
 }
+
+#[test]
+fn a_footnote_is_marked_in_the_text_and_defined_at_the_end() {
+    let rtf = br"{\rtf1\ansi Body word{\super\chftn}{\footnote\pard{\super\chftn} Foot one.} and{\footnote\ftnalt End one.} more.\par}";
+    let md = chunks_rs::formats::rtf::to_markdown_from_bytes(rtf).unwrap();
+    assert_eq!(
+        md,
+        "Body word[^1] and[^e1] more.\n\n[^1]: Foot one.\n[^e1]: End one."
+    );
+    let chunks = chunks_rs::get_chunks_from_bytes(rtf, "a.rtf", "default", 3, 1, 3, 15).unwrap();
+    let text: String = chunks.iter().map(|c| c.content.as_str()).collect();
+    assert_eq!(text, "Body word and more.\nFoot one.\nEnd one.");
+}

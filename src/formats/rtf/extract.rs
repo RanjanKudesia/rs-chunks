@@ -67,12 +67,49 @@ struct Ctx {
     heading_level: Option<u8>,
     uc_pending: i32,
     pending_surrogate: Option<u16>,
+    /// The footnote group being read, if any.
+    note: Option<Note>,
+    /// Note definitions, in order of reference, and how many of each kind.
+    notes: Vec<String>,
+    note_counts: [usize; 2],
     /// A table row is open, i.e. its leading `|` has been written.
     row_open: bool,
     /// Cells seen in the row being built — the column count for the delimiter.
     row_cells: usize,
     /// Rows emitted in the current table; 0 means the next row is the header.
     table_rows: usize,
+}
+
+/// An open `\footnote` group, and the body state set aside while its text is
+/// read into an output of its own.
+struct Note {
+    depth: usize,
+    end: bool,
+    body: Out,
+    listtext: String,
+    heading_level: Option<u8>,
+    row: (bool, usize, usize),
+}
+
+/// Put the mark of the note that just closed, `[^1]` or `[^e1]`, where its
+/// group stood, and keep its text for the end.
+fn end_note(ctx: &mut Ctx) {
+    let Some(n) = ctx.note.take() else {
+        return;
+    };
+    let text = std::mem::replace(&mut ctx.out, n.body).finish();
+    ctx.listtext = n.listtext;
+    ctx.heading_level = n.heading_level;
+    (ctx.row_open, ctx.row_cells, ctx.table_rows) = n.row;
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return;
+    }
+    let count = &mut ctx.note_counts[usize::from(n.end)];
+    *count += 1;
+    let label = format!("[^{}{count}]", if n.end { "e" } else { "" });
+    ctx.notes.push(format!("{label}: {text}"));
+    ctx.out.push_mark(&label);
 }
 
 impl Ctx {
@@ -113,6 +150,9 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
         listtext: String::new(),
         fldinst: String::new(),
         pending_link: None,
+        note: None,
+        notes: Vec::new(),
+        note_counts: [0; 2],
         fonts: fonts::parse(bytes, default_enc),
         heading_styles: styles::parse(bytes, default_enc),
         heading_level: None,
@@ -147,6 +187,9 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
                 }
                 if let Some(url) = &top.link {
                     ctx.out.close_link(url);
+                }
+                if ctx.note.as_ref().is_some_and(|n| n.depth == stack.len()) {
+                    end_note(&mut ctx);
                 }
                 if stack.len() > 1 {
                     stack.pop();
@@ -202,7 +245,12 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
     }
     let top = stack.last().unwrap().clone();
     flush_raw(&mut raw, &top, &mut ctx);
+    end_note(&mut ctx);
     doc.text = ctx.out.finish();
+    if !ctx.notes.is_empty() {
+        doc.text.push_str("\n\n");
+        doc.text.push_str(&ctx.notes.join("\n"));
+    }
     doc
 }
 
@@ -392,6 +440,23 @@ fn handle_control_word(
         | b"footerr"
         | b"footerf" => {
             stack[top_idx].skip = true;
+        }
+        b"footnote" if !top.skip && ctx.note.is_none() => {
+            flush_raw(raw, &top, ctx);
+            ctx.note = Some(Note {
+                depth: stack.len(),
+                end: false,
+                body: std::mem::take(&mut ctx.out),
+                listtext: std::mem::take(&mut ctx.listtext),
+                heading_level: ctx.heading_level.take(),
+                row: (ctx.row_open, ctx.row_cells, ctx.table_rows),
+            });
+            (ctx.row_open, ctx.row_cells, ctx.table_rows) = (false, 0, 0);
+        }
+        b"ftnalt" => {
+            if let Some(n) = &mut ctx.note {
+                n.end = true;
+            }
         }
         b"info" => {
             // Skip the entire \info group. Title and author are recovered by the
