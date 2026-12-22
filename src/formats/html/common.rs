@@ -830,14 +830,28 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
             }
         }
         HtmlBlockType::List => {
-            let mut items = Vec::new();
+            let mut items: Vec<String> = Vec::new();
+            // Lists open around the current position, this one included.
+            let (mut open, mut seen, mut level) = (0usize, 0usize, None);
             for li_raw in extract_tag_blocks(raw, "li") {
+                let at = li_raw.as_ptr() as usize - raw.as_ptr() as usize;
+                list_parts(&raw[seen..at], &mut open, |_, _| {});
+                seen = at + li_raw.len();
                 if let Some(inner) = extract_inner_html(li_raw, "li") {
-                    // Items of a list inside this one are lines of their own.
-                    let item = lines_of(&inner, |t| matches!(t, "li" | "ul" | "ol"));
-                    if !item.is_empty() {
-                        items.push(item);
-                    }
+                    // Items of a list inside this one are lines of their own,
+                    // indented by how deep they sit.
+                    list_parts(&inner, &mut open, |part, open| {
+                        for line in lines_of(part, |t| t == "li").lines() {
+                            // No level is skipped: the first item is a
+                            // top-level one, and a child is one below.
+                            let depth = open
+                                .saturating_sub(1)
+                                .min(level.map_or(0, |l| l + 1))
+                                .min(MAX_LIST_LEVEL);
+                            level = Some(depth);
+                            items.push(format!("{}{line}", "  ".repeat(depth)));
+                        }
+                    });
                 }
             }
             if items.is_empty() {
@@ -849,6 +863,40 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
         HtmlBlockType::Table => render_table_with(raw, "\n", None),
         HtmlBlockType::Image => None,
     }
+}
+
+/// The deepest list level told apart; deeper items are shown at it.
+pub(crate) const MAX_LIST_LEVEL: usize = 8;
+
+/// Cut `html` at each list tag, keeping count of the lists `open`, and give
+/// every part between them to `part`.
+fn list_parts(html: &str, open: &mut usize, mut part: impl FnMut(&str, usize)) {
+    let (mut from, mut i) = (0, 0);
+    while i < html.len() {
+        if html.as_bytes()[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if let Some(after) = skip_non_element_markup(html, i) {
+            i = after;
+            continue;
+        }
+        let Some(tag) = parse_tag_at(html, i) else {
+            i += 1;
+            continue;
+        };
+        if matches!(tag.name.as_str(), "ul" | "ol") {
+            part(&html[from..i], *open);
+            from = tag.end;
+            if tag.is_closing {
+                *open = open.saturating_sub(1);
+            } else if !tag.is_self_closing {
+                *open += 1;
+            }
+        }
+        i = tag.end;
+    }
+    part(&html[from..], *open);
 }
 
 /// Blocks of `tag` that are *direct* content of `html` — occurrences inside a
@@ -1200,6 +1248,12 @@ pub fn strip_tags(input: &str, breaks: fn(&str) -> bool) -> String {
         out.push_str(&input[text_start..i]);
     }
     decode_html_entities(&out)
+}
+
+/// A list item line as `(level, text)`: two spaces of indent per level.
+pub(crate) fn list_item(line: &str) -> (usize, &str) {
+    let text = line.trim_start_matches(' ');
+    (((line.len() - text.len()) / 2).min(MAX_LIST_LEVEL), text)
 }
 
 /// Text that has to stay on one line — a heading, a table cell — or, with

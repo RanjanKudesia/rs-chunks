@@ -10,7 +10,7 @@
 use crate::document::{Block, Cell, Common, Document, ListItem, Location, Metadata, Row, SCHEMA};
 
 use super::common::{
-    collapse_whitespace, decode_html_entities, HtmlBlock, HtmlBlockType, HtmlImage,
+    collapse_whitespace, decode_html_entities, list_item, HtmlBlock, HtmlBlockType, HtmlImage,
 };
 
 #[derive(Default)]
@@ -85,8 +85,9 @@ impl Builder {
                     let items = b
                         .content
                         .split('\n')
-                        .map(|t| ListItem {
-                            level: 0,
+                        .map(list_item)
+                        .map(|(level, t)| ListItem {
+                            level: level as u32,
                             text: t.to_string(),
                             marker: None,
                             spans: Vec::new(),

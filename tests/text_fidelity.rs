@@ -149,7 +149,10 @@ fn enriched_mail_shows_its_words_not_its_commands() {
 fn a_line_break_in_html_source_ends_no_item_row_or_heading() {
     let html = "<h2>A\nb</h2><ul><li>x\ny<br>z<ul><li>in</li></ul></li></ul>\
         <table><tr><th>p\nq</th><td><div>5</div><div>6</div></td></tr></table>";
-    assert_eq!(text(html.as_bytes(), "a.html"), "A b\nx y z\nin\np q | 5 6");
+    assert_eq!(
+        text(html.as_bytes(), "a.html"),
+        "A b\nx y z\n  in\np q | 5 6"
+    );
 }
 
 #[test]

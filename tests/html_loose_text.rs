@@ -239,3 +239,25 @@ fn images_are_placed_in_the_structured_document_only() {
     let ids: Vec<usize> = doc.blocks.iter().map(|b| b.common().id).collect();
     assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
 }
+
+#[test]
+fn a_nested_list_keeps_its_levels() {
+    use chunks_rs::document::Block;
+    let body = "<ol><li>a<ul><li>b<ul><li>c</li></ul></li></ul> tail</li><li>d</li></ol>";
+    let p = html_file("nested_list.html", body);
+    let path = p.to_str().unwrap();
+    let doc = chunks_rs::get_json(path).unwrap();
+    let doc = chunks_rs::document::Document::from_json(&doc).unwrap();
+    let md = chunks_rs::get_markdown(path).unwrap();
+    let chunks = chunks_rs::get_chunks(path, "default", 3, 1, 3, 15).unwrap();
+    let again = chunks_rs::document::Document::from_json(&doc.to_json()).unwrap();
+    let _ = std::fs::remove_file(&p);
+    let Block::List { items, .. } = &doc.blocks[0] else {
+        panic!("{:?}", doc.blocks);
+    };
+    let got: Vec<(u32, &str)> = items.iter().map(|i| (i.level, i.text.as_str())).collect();
+    assert_eq!(got, [(0, "a"), (1, "b"), (2, "c"), (0, "tail"), (0, "d")]);
+    assert_eq!(md, "1. a\n   1. b\n      1. c\n2. tail\n3. d");
+    assert_eq!(chunks[0].content, "a\n  b\n    c\ntail\nd");
+    assert_eq!(chunks_rs::formats::html::markdown_from_document(&again), md);
+}
