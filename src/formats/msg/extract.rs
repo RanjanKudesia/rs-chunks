@@ -12,7 +12,7 @@ use encoding_rs::{Encoding, BIG5, GBK, SHIFT_JIS, UTF_8, WINDOWS_1251, WINDOWS_1
 
 use super::rtf::compressed_rtf_to_text;
 use crate::formats::html::to_markdown::html_to_markdown_str;
-use crate::formats::md::inline::literal;
+use crate::formats::md::inline::{literal, literal_address};
 
 type Cfb<'a> = cfb::CompoundFile<std::io::Cursor<&'a [u8]>>;
 
@@ -420,10 +420,10 @@ fn read_attachments(
                     head.push(format!("**Subject:** {}", literal(s)));
                 }
                 if let Some(f) = &sub.from {
-                    head.push(format!("**From:** {}", literal(f)));
+                    head.push(format!("**From:** {}", literal_address(f)));
                 }
                 if !sub.to.is_empty() {
-                    head.push(format!("**To:** {}", literal(&sub.to.join(", "))));
+                    head.push(format!("**To:** {}", literal_address(&sub.to.join(", "))));
                 }
                 if let Some(d) = &sub.sent_date {
                     head.push(format!("**Sent:** {d}"));
@@ -734,13 +734,13 @@ pub fn document_to_markdown(doc: &MsgDocument) -> String {
 
     let mut hdr: Vec<String> = Vec::new();
     if let Some(from) = &doc.from {
-        hdr.push(format!("**From:** {}", literal(from)));
+        hdr.push(format!("**From:** {}", literal_address(from)));
     }
     if !doc.to.is_empty() {
-        hdr.push(format!("**To:** {}", literal(&doc.to.join(", "))));
+        hdr.push(format!("**To:** {}", literal_address(&doc.to.join(", "))));
     }
     if !doc.cc.is_empty() {
-        hdr.push(format!("**Cc:** {}", literal(&doc.cc.join(", "))));
+        hdr.push(format!("**Cc:** {}", literal_address(&doc.cc.join(", "))));
     }
     if let Some(d) = &doc.sent_date {
         hdr.push(format!("**Sent:** {d}"));

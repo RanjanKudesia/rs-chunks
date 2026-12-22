@@ -139,3 +139,18 @@ fn mbox_corpus_chunks_cleanly() {
         "no chunks produced from the whole .mbox corpus"
     );
 }
+
+#[test]
+fn an_address_header_keeps_its_brackets() {
+    let eml = b"From: Ann <ann@example.com>\r\nTo: <bo@example.com>, Cy <cy@example.com>\r\nSubject: s\r\n\r\nhi\r\n";
+    let p = std::env::temp_dir().join("address_brackets.eml");
+    std::fs::write(&p, eml).unwrap();
+    let path = p.to_str().unwrap();
+    let chunks = chunks_rs::get_chunks(path, "default", 3, 1, 3, 15).unwrap();
+    let md = chunks_rs::get_markdown(path).unwrap();
+    let _ = std::fs::remove_file(&p);
+    let text: String = chunks.iter().map(|c| c.content.clone()).collect();
+    assert!(text.contains("From: Ann <ann@example.com>"), "{text}");
+    assert!(text.contains("Cy <cy@example.com>"), "{text}");
+    assert!(md.contains("**From:** Ann \\<ann@example.com>"), "{md}");
+}

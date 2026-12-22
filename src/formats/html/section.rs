@@ -136,6 +136,7 @@ fn block_type_str(bt: HtmlBlockType) -> &'static str {
         HtmlBlockType::Code => "code_block",
         HtmlBlockType::Table => "table",
         HtmlBlockType::Heading => "heading",
+        HtmlBlockType::Image => "image",
     }
 }
 

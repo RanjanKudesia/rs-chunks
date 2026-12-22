@@ -92,6 +92,7 @@ pub(crate) fn build_records(
         sentences_per_chunk,
         paragraphs_per_page,
         &ids.for_body(markdown, &text),
+        false,
     )
 }
 
@@ -100,6 +101,7 @@ pub(crate) fn build_records(
 ///
 /// Every record's metadata gains `blocks`, the structured document's ids of
 /// the blocks its span covers, unless `ids` says there is no document.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn records_from_text(
     text: &str,
     mode: &str,
@@ -108,6 +110,7 @@ pub(crate) fn records_from_text(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
     ids: &origins::BlockIds,
+    loose_lists: bool,
 ) -> Result<Vec<SpannedRecord>> {
     // Empty input is not a failure: a blank document has nothing to chunk
     // (TECH_DEBT T6).
@@ -115,7 +118,7 @@ pub(crate) fn records_from_text(
         return Ok(Vec::new());
     }
     inline::with_definitions(text, || {
-        let (blocks, mut ids) = ids.parse(text);
+        let (blocks, mut ids) = ids.parse(text, loose_lists);
         // A block with no text of its own is in no chunk, whatever spans it.
         ids.iter_mut()
             .flatten()
@@ -213,6 +216,7 @@ pub fn chunk_from_bytes(
         sentences_per_chunk,
         paragraphs_per_page,
         &origins::BlockIds::Own,
+        true,
     )?;
     // A `.md` file has no records to point at, so the spans are dropped here.
     Ok(records_to_chunks(
@@ -256,6 +260,7 @@ pub fn chunk_document(
         sentences_per_chunk,
         paragraphs_per_page,
         &origins::BlockIds::At(at),
+        true,
     )?;
     Ok(records_to_chunks(
         records.into_iter().map(|r| r.record).collect(),

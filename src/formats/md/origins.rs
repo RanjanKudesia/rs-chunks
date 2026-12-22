@@ -53,7 +53,17 @@ pub(crate) fn starts(body: &str, blocks: &[&str]) -> Vec<usize> {
             let start = (cursor..lines.len())
                 .find(|&j| lines[j].trim() == first)
                 .unwrap_or(cursor);
-            cursor = start + b.lines().count().max(1);
+            // A loose list's blank lines are not in its text.
+            cursor = start;
+            for line in b.lines() {
+                while !line.trim().is_empty()
+                    && lines.get(cursor).is_some_and(|l| l.trim().is_empty())
+                {
+                    cursor += 1;
+                }
+                cursor += 1;
+            }
+            cursor = cursor.max(start + 1);
             offsets.get(start).copied().unwrap_or(body.len())
         })
         .collect()
@@ -167,8 +177,12 @@ impl BlockIds {
     }
 
     /// Parse `text` and size-bound its blocks, with the ids behind each.
-    pub(super) fn parse(&self, text: &str) -> (Vec<MdBlock>, Option<Vec<Vec<usize>>>) {
-        let unbounded = super::common::parse_markdown_blocks_unbounded(text);
+    pub(super) fn parse(
+        &self,
+        text: &str,
+        loose_lists: bool,
+    ) -> (Vec<MdBlock>, Option<Vec<Vec<usize>>>) {
+        let unbounded = super::common::read_blocks(text, loose_lists);
         match self {
             BlockIds::Unknown => (bounded(unbounded, 0), None),
             BlockIds::Own => {
@@ -254,7 +268,7 @@ mod tests {
         let raw = "---\ntitle: X\n---\n\nOne.\n\nTwo.\n";
         let body = "\nOne.\n\nTwo.\n";
         let ids = BlockIds::Own.for_body(raw, body);
-        let own: Vec<usize> = super::super::json::blocks(raw)
+        let own: Vec<usize> = super::super::json::blocks(raw, false)
             .iter()
             .rev()
             .take(2)
@@ -262,7 +276,7 @@ mod tests {
             .map(|b| b.common().id)
             .collect();
         assert_eq!(
-            ids.parse(body).1.unwrap(),
+            ids.parse(body, false).1.unwrap(),
             own.iter().map(|id| vec![*id]).collect::<Vec<_>>()
         );
     }

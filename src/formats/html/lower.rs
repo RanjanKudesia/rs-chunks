@@ -4,7 +4,7 @@
 
 use crate::document::Block;
 
-use super::common::{HtmlBlock, HtmlBlockType};
+use super::common::{HtmlBlock, HtmlBlockType, MAX_LIST_LEVEL};
 
 pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<HtmlBlock> {
     let block = |block_type, content: String, heading_level: u8, is_ordered| HtmlBlock {
@@ -13,6 +13,7 @@ pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Ve
         heading_level,
         is_ordered,
         id: 0,
+        images: Vec::new(),
     };
     blocks
         .into_iter()
@@ -36,7 +37,13 @@ pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Ve
                         HtmlBlockType::List,
                         items
                             .iter()
-                            .map(|i| i.text.as_str())
+                            .map(|i| {
+                                format!(
+                                    "{}{}",
+                                    "  ".repeat((i.level as usize).min(MAX_LIST_LEVEL)),
+                                    i.text
+                                )
+                            })
                             .collect::<Vec<_>>()
                             .join("\n"),
                         0,

@@ -120,6 +120,7 @@ pub fn build_sentence_chunks(
                 }
                 para_index += 1;
             }
+            HtmlBlockType::Image => {}
             HtmlBlockType::Paragraph => {
                 let clean = block.content.trim().to_string();
                 if clean.is_empty() {

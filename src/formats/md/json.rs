@@ -14,8 +14,8 @@ use crate::document::{Block, Cell, Common, Document, ListItem, Location, Metadat
 
 use super::common::{
     heading_level, heading_source, is_horizontal_rule, is_list_item_line, is_setext_underline,
-    is_table_delimiter_row, list_items, parse_markdown_blocks_unbounded, split_cells,
-    strip_front_matter, strip_inline, MdBlock, MdBlockType,
+    is_table_delimiter_row, list_items, read_blocks, split_cells, strip_front_matter, strip_inline,
+    MdBlock, MdBlockType,
 };
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
@@ -23,7 +23,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
     let body = strip_front_matter(&raw);
     let front = &raw[..raw.len() - body.len()];
     let metadata = front_matter(front);
-    let mut blocks = blocks(body);
+    let mut blocks = blocks(body, true);
     locate(&mut blocks, 1 + front.matches('\n').count() as u32, true);
     Document {
         schema: SCHEMA.into(),
@@ -37,9 +37,9 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
 
 /// A markdown text's blocks (before size bounding), each with its `source`
 /// span: joined in order, the sources are `text`.
-pub(crate) fn blocks(text: &str) -> Vec<Block> {
+pub(crate) fn blocks(text: &str, loose_lists: bool) -> Vec<Block> {
     super::inline::with_definitions(text, || {
-        let parsed = parse_markdown_blocks_unbounded(text);
+        let parsed = read_blocks(text, loose_lists);
         let sources = sources(
             text,
             &parsed

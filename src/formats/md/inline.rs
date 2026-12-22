@@ -555,6 +555,22 @@ pub(crate) fn literal(s: &str) -> String {
     }
 }
 
+/// [`literal`] for an address header: `Name <a@b.c>` keeps its brackets,
+/// where a Markdown reader would take them for an autolink's.
+pub(crate) fn literal_address(s: &str) -> String {
+    let c: Vec<char> = literal(s).chars().collect();
+    let mut out = String::with_capacity(c.len());
+    let mut escaped = false;
+    for (i, &x) in c.iter().enumerate() {
+        if x == '<' && !escaped && autolink_end(&c, i).is_some() {
+            out.push('\\');
+        }
+        escaped = x == '\\' && !escaped;
+        out.push(x);
+    }
+    out
+}
+
 /// Backslash escapes undone, nothing else: for text a chunk shows with its
 /// Markdown on (a heading's, and with `keep_pipes` a table's).
 pub(crate) fn unescape(s: &str, keep_pipes: bool) -> String {

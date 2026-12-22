@@ -111,3 +111,26 @@ fn images_arrive_in_manifest_document_order() {
         "images not in manifest document order"
     );
 }
+
+#[test]
+fn an_inserted_block_without_a_chapter_is_kept() {
+    use chunks_rs::document::Block;
+    use chunks_rs::formats::epub;
+    let mut doc = epub::to_document_from_bytes(&build_epub()).unwrap();
+    for (at, text) in [(0, "Inserted first."), (2, "Inserted last.")] {
+        doc.blocks.insert(
+            at,
+            Block::Paragraph {
+                common: Default::default(),
+                text: text.into(),
+                spans: Vec::new(),
+            },
+        );
+    }
+    let md = epub::markdown_from_document(&doc);
+    let chunks = epub::chunk_document(&doc, "default", 3, 1, 5, 3).unwrap();
+    for text in ["Inserted first.", "Inserted last."] {
+        assert!(md.contains(text), "{md}");
+        assert!(chunks.iter().any(|c| c.content.contains(text)));
+    }
+}

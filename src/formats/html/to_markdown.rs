@@ -1,5 +1,6 @@
-use super::common::{parse_html_blocks, remove_comments, HtmlBlockType};
+use super::common::{list_item, parse_html_blocks, remove_comments, HtmlBlockType};
 use crate::formats::md::inline::literal;
+use crate::formats::md::list::MdList;
 
 fn escape_pipe(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
@@ -10,6 +11,7 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
 
     for block in blocks {
         let md = match block.block_type {
+            HtmlBlockType::Image => continue,
             HtmlBlockType::Heading => {
                 let level = (block.heading_level as usize).clamp(1, 6);
                 let hashes = "#".repeat(level);
@@ -20,22 +22,17 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
                 format!("```\n{}\n```", block.content.trim_end())
             }
             HtmlBlockType::List => {
-                let mut lines = Vec::new();
-                for (i, item) in block.content.lines().enumerate() {
-                    let t = item.trim();
-                    if t.is_empty() {
-                        continue;
-                    }
-                    if block.is_ordered {
-                        lines.push(format!("{}. {}", i + 1, literal(t)));
-                    } else {
-                        lines.push(format!("- {}", literal(t)));
+                let mut list = MdList::default();
+                let mut out = String::new();
+                for item in block.content.lines() {
+                    let (level, text) = list_item(item);
+                    let text = text.trim_end();
+                    if !text.is_empty() {
+                        let level = level as u8;
+                        out.push_str(&list.line(0, level, block.is_ordered, None, &literal(text)));
                     }
                 }
-                if lines.is_empty() {
-                    continue;
-                }
-                lines.join("\n")
+                out.trim_end().to_string()
             }
             HtmlBlockType::Table => {
                 let rows: Vec<Vec<String>> = block

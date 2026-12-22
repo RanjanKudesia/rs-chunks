@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use mail_parser::{Address, Encoding, Message, MessageParser, MessagePart, MimeHeaders, PartType};
 
 use crate::formats::html::to_markdown::html_to_markdown_str;
-use crate::formats::md::inline::literal;
+use crate::formats::md::inline::{literal, literal_address};
 
 #[derive(Default, Clone)]
 pub struct EmlAttachment {
@@ -423,13 +423,13 @@ pub fn document_to_markdown(doc: &EmlDocument, heading_level: usize) -> String {
 
     let mut hdr: Vec<String> = Vec::new();
     if let Some(from) = &doc.from {
-        hdr.push(format!("**From:** {}", literal(from)));
+        hdr.push(format!("**From:** {}", literal_address(from)));
     }
     if !doc.to.is_empty() {
-        hdr.push(format!("**To:** {}", literal(&doc.to.join(", "))));
+        hdr.push(format!("**To:** {}", literal_address(&doc.to.join(", "))));
     }
     if !doc.cc.is_empty() {
-        hdr.push(format!("**Cc:** {}", literal(&doc.cc.join(", "))));
+        hdr.push(format!("**Cc:** {}", literal_address(&doc.cc.join(", "))));
     }
     if let Some(d) = &doc.date {
         hdr.push(format!("**Date:** {d}"));
