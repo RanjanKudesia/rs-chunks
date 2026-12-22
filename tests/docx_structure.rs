@@ -144,3 +144,109 @@ fn image_adjacent_text_still_reaches_the_chunks() {
         "image-adjacent body text vanished from the chunks"
     );
 }
+
+/// A one-part package holding `body`.
+fn package(body: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zip.start_file(
+        "word/document.xml",
+        zip::write::SimpleFileOptions::default(),
+    )
+    .unwrap();
+    write!(zip, "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>{body}</w:body></w:document>").unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+fn p(text: &str) -> String {
+    format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")
+}
+
+/// The JSON of `body`, after checking that markdown and every chunk mode read
+/// the same from it as from the file.
+fn json_equal_to_file(body: &str) -> serde_json::Value {
+    let data = package(body);
+    let json = chunks_rs::get_json_from_bytes(&data, "a.docx").unwrap();
+    assert_eq!(
+        chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap(),
+        chunks_rs::render_markdown(&json).unwrap()
+    );
+    for mode in [
+        "default",
+        "structural",
+        "section",
+        "semantic",
+        "sentence",
+        "page_aware",
+        "sliding_window",
+    ] {
+        let file = chunks_rs::get_chunks_from_bytes(&data, "a.docx", mode, 3, 1, 3, 15);
+        let from_json = chunks_rs::chunk_document(&json, mode, 3, 1, 3, 15);
+        assert_eq!(
+            format!("{:?}", file.unwrap()),
+            format!("{:?}", from_json.unwrap()),
+            "{mode}"
+        );
+    }
+    serde_json::from_str(&json).unwrap()
+}
+
+/// The JSON keeps where a nested table sat among its cell's lines.
+#[test]
+fn a_nested_table_keeps_its_place_in_the_cell() {
+    let table = |cell: &str| format!("<w:tbl><w:tr><w:tc>{cell}</w:tc></w:tr></w:tbl>");
+    let inner = table(&p("inner cell of the nested table."));
+    for (cell, line) in [
+        (
+            format!("{inner}{}{}", p("Alpha sentence."), p("Beta sentence.")),
+            Some(0),
+        ),
+        (
+            format!("{}{inner}{}", p("Alpha sentence."), p("Beta sentence.")),
+            Some(1),
+        ),
+        (
+            format!("{}{}{inner}", p("Alpha sentence."), p("Beta sentence.")),
+            None,
+        ),
+    ] {
+        let doc = json_equal_to_file(&table(&cell));
+        let nested = &doc["blocks"][0]["rows"][0]["cells"][0]["blocks"][0];
+        assert_eq!(nested["cell_line"].as_u64(), line, "{nested}");
+    }
+}
+
+/// Numbering written on the paragraph does not make a heading a list item.
+#[test]
+fn a_heading_with_direct_numbering_is_a_heading() {
+    let body = format!(
+        "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/><w:numPr><w:ilvl w:val=\"0\"/>\
+         <w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>Scope of work</w:t></w:r></w:p>{}",
+        p("The body text under the heading.")
+    );
+    json_equal_to_file(&body);
+    let data = package(&body);
+    let chunks = chunks_rs::get_chunks_from_bytes(&data, "a.docx", "semantic", 3, 1, 3, 15);
+    let chunks = chunks.unwrap();
+    assert!(
+        chunks[0].content.starts_with("Scope of work"),
+        "{:?}",
+        chunks[0].content
+    );
+}
+
+/// A heading that holds only a picture still opens its section from JSON.
+#[test]
+fn an_image_only_heading_keeps_its_section() {
+    for level in [
+        "<w:pStyle w:val=\"Heading1\"/>",
+        "<w:pStyle w:val=\"Custom\"/><w:outlineLvl w:val=\"1\"/>",
+    ] {
+        let body = format!(
+            "<w:p><w:pPr>{level}</w:pPr><w:r><w:drawing><a:blip r:embed=\"rId9\"/></w:drawing></w:r></w:p>{}",
+            p("The body text under the heading.")
+        );
+        let doc = json_equal_to_file(&body);
+        assert!(doc["blocks"][0]["heading_level"].is_u64(), "{doc}");
+    }
+}

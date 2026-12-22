@@ -254,6 +254,21 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             first.get_or_insert(id);
             p
         };
+        // A heading with no text is no `heading` block: its first picture
+        // carries the level and style, so the section it opens survives.
+        let mut bare = docx_heading_level(b.heading_style.as_deref(), b.outline_level)
+            .filter(|_| !anchors.contains_key(&idx));
+        let mut media = |id: usize, paragraph: Option<usize>| {
+            let level = bare.take();
+            Common {
+                paragraph,
+                heading_level: level,
+                style: level
+                    .and(b.heading_style.as_deref())
+                    .map(|s| ctx.styles.name(s).unwrap_or(s).to_string()),
+                ..place(id, section, page, &path, ctx)
+            }
+        };
         // A table's images already sit in their cells (table::build).
         let loose =
             if matches!(b.kind, DocxBlockKind::Table) && rich.is_some_and(|r| r.table.is_some()) {
@@ -266,10 +281,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             next_id += 1;
             anchors.entry(idx).or_insert(id);
             target.push(Block::Image {
-                common: Common {
-                    paragraph: joined(id),
-                    ..place(id, section, page, &path, ctx)
-                },
+                common: media(id, joined(id)),
                 alt: alt
                     .clone()
                     .or_else(|| b.image_alt.clone())
@@ -284,10 +296,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             next_id += 1;
             anchors.entry(idx).or_insert(id);
             target.push(Block::Drawing {
-                common: Common {
-                    paragraph: joined(id),
-                    ..place(id, section, page, &path, ctx)
-                },
+                common: media(id, joined(id)),
                 alt: b.image_alt.clone().filter(|a| !a.trim().is_empty()),
                 blocks: Vec::new(),
             });

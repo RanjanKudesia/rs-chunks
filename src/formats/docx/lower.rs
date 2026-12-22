@@ -214,8 +214,13 @@ impl Lower {
         let i = match c.paragraph.and_then(|p| self.ids.get(&p).copied()) {
             Some(i) if Some(i) == latest => i,
             _ => {
+                let (heading_style, outline_level) = c
+                    .heading_level
+                    .map_or((None, None), |l| heading_style(c, l));
                 self.out.push(DocxBlock {
                     json_id: self.top,
+                    heading_style,
+                    outline_level,
                     ..empty(DocxBlockKind::Paragraph, c.location.page)
                 });
                 self.out.len() - 1
@@ -335,8 +340,8 @@ fn heading_style(c: &Common, level: u32) -> (Option<String>, Option<u32>) {
     let id = style_id(c);
     match docx_heading_level(id.as_deref(), None) {
         Some(l) if l == level => (id, None),
-        Some(_) => (None, Some(level - 1)),
-        None => (id, Some(level - 1)),
+        Some(_) => (None, Some(level.saturating_sub(1))),
+        None => (id, Some(level.saturating_sub(1))),
     }
 }
 

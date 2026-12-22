@@ -403,6 +403,11 @@ fn apply_styles(mut blocks: Vec<DocxBlock>, styles: &super::styles::Styles) -> V
             }
         }
     }
+    // Likewise for numbering written on the paragraph itself (`w:numPr`): a
+    // heading stays a heading, never a list item.
+    for b in blocks.iter_mut().filter(|b| b.is_list) {
+        b.is_list = docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_none();
+    }
     blocks
 }
 

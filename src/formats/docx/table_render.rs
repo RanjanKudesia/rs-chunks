@@ -34,10 +34,30 @@ pub(super) struct TableState {
     /// Next grid column in the current row (advanced by gridBefore and spans).
     pub(super) col: u32,
     pub(super) vmerge: super::rich::VMerge,
-    /// Tables finished inside the current cell.
-    pub(super) nested: Vec<super::rich::RichTable>,
-    /// Images in the current cell: `(rid, alt)`, in order.
-    pub(super) cell_images: Vec<(String, Option<String>)>,
+    /// Nested tables and images of the current cell, as `RichCell::blocks`.
+    pub(super) cell_blocks: Vec<(u32, super::rich::CellBlock)>,
+}
+
+impl TableState {
+    /// Record a nested table or picture at this point of the current cell.
+    pub(super) fn push_cell_block(&mut self, block: super::rich::CellBlock) {
+        let started = !self.cell_raw.is_empty() && !self.cell_raw.ends_with('\n');
+        let lines = self.cell_raw.matches('\n').count() + usize::from(started);
+        self.cell_blocks.push((lines as u32, block));
+    }
+
+    /// The current cell's verbatim text and blocks. The text is trimmed, so
+    /// leading blank lines no longer count before a block.
+    pub(super) fn take_rich_cell(&mut self) -> (String, Vec<(u32, super::rich::CellBlock)>) {
+        let raw = std::mem::take(&mut self.cell_raw);
+        let lead = &raw[..raw.len() - raw.trim_start().len()];
+        let lead = lead.matches('\n').count() as u32;
+        let mut blocks = std::mem::take(&mut self.cell_blocks);
+        for (lines, _) in &mut blocks {
+            *lines = lines.saturating_sub(lead);
+        }
+        (raw.trim().to_string(), blocks)
+    }
 }
 
 fn escape_md_cell(s: &str) -> String {

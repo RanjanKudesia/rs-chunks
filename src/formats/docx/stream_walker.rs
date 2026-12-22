@@ -11,7 +11,7 @@ use super::block_model::{DocxBlock, DocxBlockKind};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
 use super::para_state::ParaState;
 use super::rich::{
-    coalesce, Pager, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge,
+    coalesce, CellBlock, Pager, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge,
 };
 use super::sym_table::sym_lookup;
 use super::table_render::{render_table_inline, render_table_markdown, TableState};
@@ -251,7 +251,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         top.cur_cell_is_vmerge_continuation = false;
                         top.cell_raw.clear();
                         top.vmerge = VMerge::None;
-                        top.nested.clear();
+                        top.cell_blocks.clear();
                     }
                 } else if qname_eq(name, b"gridSpan") {
                     if let Some(top) = table_stack.last_mut() {
@@ -390,8 +390,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         // The JSON table places each image in its own cell.
                         // A clone, so the chunking path below is untouched.
                         if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
-                            top.cell_images
-                                .push((rid.clone(), table_pending_alt.clone()));
+                            let alt = table_pending_alt.clone();
+                            top.push_cell_block(CellBlock::Image(rid.clone(), alt));
                         }
                         if !table_images.iter().any(|(r, _)| *r == rid) {
                             table_images.push((rid, table_pending_alt.take()));
@@ -767,8 +767,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         // The JSON table places each image in its own cell.
                         // A clone, so the chunking path below is untouched.
                         if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
-                            top.cell_images
-                                .push((rid.clone(), table_pending_alt.clone()));
+                            let alt = table_pending_alt.clone();
+                            top.push_cell_block(CellBlock::Image(rid.clone(), alt));
                         }
                         if !table_images.iter().any(|(r, _)| *r == rid) {
                             table_images.push((rid, table_pending_alt.take()));
@@ -1033,13 +1033,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else if qname_eq(name, b"tc") {
                     if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
                         let span = top.cell_span.max(1) as u32;
+                        let (text, blocks) = top.take_rich_cell();
                         let cell = RichCell {
-                            text: std::mem::take(&mut top.cell_raw).trim().to_string(),
+                            text,
                             colspan: span,
                             vmerge: top.vmerge,
                             col: top.col,
-                            nested: std::mem::take(&mut top.nested),
-                            images: std::mem::take(&mut top.cell_images),
+                            blocks,
                         };
                         top.rich_row.push(cell);
                         top.col += span;
@@ -1100,7 +1100,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         };
                         if let Some(parent) = table_stack.last_mut() {
                             table_nested += 1;
-                            parent.nested.push(rich_table.clone());
+                            parent.push_cell_block(CellBlock::Table(rich_table.clone()));
                             // Nested table: inline-flatten into the cell
                             // currently being built in the parent.
                             let inline = render_table_inline(&state);
