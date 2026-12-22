@@ -10,6 +10,9 @@
 //! A document edited to hold several tables on one sheet keeps them all, each
 //! its own [`BookSheet`] in block order, and a table with more rows or columns
 //! than its range says keeps those too.
+//!
+//! Ranges are the caller's words, not a size to believe: past [`CellBudget`]
+//! a grid is cut to the rows the document holds.
 
 use calamine::{CellErrorType, Data, Range};
 
@@ -19,7 +22,30 @@ use super::book::{Book, BookSheet};
 use super::common::{parse_range_ref, OdsNamedRange, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::table_region::TableInfo;
 
-pub(super) fn book(doc: &Document) -> Book {
+/// Cells a document's grids may cover, however few it lists: the grid is
+/// dense, so `A1:XFD1048576` is 17 billion of them.
+const GRID_CELLS: usize = 20_000_000;
+/// Further cells allowed for each one listed, for a large sheet.
+const CELLS_PER_LISTED: usize = 8;
+
+/// The cells still to be had.
+struct CellBudget(usize);
+
+impl CellBudget {
+    fn take(&mut self, (r0, c0, r1, c1): Rect) -> bool {
+        // A range cut short may end before it starts: it covers nothing.
+        let cells = (r1 + 1)
+            .saturating_sub(r0)
+            .saturating_mul((c1 + 1).saturating_sub(c0));
+        let fits = cells <= self.0;
+        if fits {
+            self.0 -= cells;
+        }
+        fits
+    }
+}
+
+pub(super) fn book(doc: &Document) -> Result<Book, String> {
     let ext = doc.format.clone();
     let mut sheets: Vec<BookSheet> = doc
         .annotations
@@ -76,23 +102,50 @@ pub(super) fn book(doc: &Document) -> Book {
         })
         .collect();
     let mut grids: Vec<Vec<Grid>> = sheets.iter().map(|_| Vec::new()).collect();
+    let listed: usize = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Table { rows, .. } => Some(rows.iter().map(|r| r.cells.len()).sum::<usize>()),
+            _ => None,
+        })
+        .sum();
+    let budget = GRID_CELLS.saturating_add(listed.saturating_mul(CELLS_PER_LISTED));
+    let mut cells = CellBudget(budget);
+    // Named tables, named ranges and print areas are sizes the modes walk too.
+    let mut fact_cells = CellBudget(budget);
+    // A table that names no sheet is on the one of the table before it.
+    let mut last_sheet = sheets
+        .first()
+        .map_or_else(|| "Sheet1".to_string(), |s| s.name.clone());
     for b in &doc.blocks {
         let Block::Table { common, rows } = b else {
             continue;
         };
-        let Some(name) = common.location.sheet.clone() else {
-            continue;
-        };
+        if let Some(sheet) = &common.location.sheet {
+            last_sheet.clone_from(sheet);
+        }
+        let name = last_sheet.clone();
         let declared = common.location.range.as_deref().and_then(parse_range_ref);
         let (r0, c0, r1, c1) = declared.unwrap_or_default();
         // Rows and cells beyond the range are part of the table too.
         let width = rows.iter().map(|r| r.cells.len()).max().unwrap_or(0);
-        let end = (
-            r1.max((r0 + rows.len()).saturating_sub(1))
-                .min(MAX_SHEET_ROWS - 1),
-            c1.max((c0 + width).saturating_sub(1))
-                .min(MAX_SHEET_COLS - 1),
+        let held = (
+            (r0 + rows.len().max(1) - 1).min(MAX_SHEET_ROWS - 1),
+            (c0 + width.max(1) - 1).min(MAX_SHEET_COLS - 1),
         );
+        let mut end = (r1.max(held.0), c1.max(held.1));
+        if !cells.take((r0, c0, end.0, end.1)) {
+            end = held;
+            if !cells.take((r0, c0, end.0, end.1)) {
+                return Err(format!(
+                    "Table block {} is too large: {} rows by {} columns",
+                    common.id,
+                    end.0 - r0 + 1,
+                    end.1 - c0 + 1
+                ));
+            }
+        }
         let mut range = Range::new((r0 as u32, c0 as u32), (end.0 as u32, end.1 as u32));
         for (r, row) in rows.iter().enumerate().take(end.0 - r0 + 1) {
             for (c, cell) in row.cells.iter().enumerate().take(end.1 - c0 + 1) {
@@ -129,9 +182,9 @@ pub(super) fn book(doc: &Document) -> Book {
     let sheets = sheets
         .into_iter()
         .zip(grids)
-        .flat_map(|(sheet, grids)| tables_of(sheet, grids))
+        .flat_map(|(sheet, grids)| tables_of(sheet, grids, &mut fact_cells))
         .collect();
-    Book { ext, sheets }
+    Ok(Book { ext, sheets })
 }
 
 /// One `table` block, placed.
@@ -148,7 +201,7 @@ type Rect = (usize, usize, usize, usize);
 /// A sheet as one [`BookSheet`] per table block (itself if it has none). A
 /// named table, named range or print area goes with the block whose range
 /// holds its first cell, and grows with that block if it reached its edge.
-fn tables_of(sheet: BookSheet, grids: Vec<Grid>) -> Vec<BookSheet> {
+fn tables_of(sheet: BookSheet, grids: Vec<Grid>, cells: &mut CellBudget) -> Vec<BookSheet> {
     if grids.is_empty() {
         return vec![sheet];
     }
@@ -172,12 +225,21 @@ fn tables_of(sheet: BookSheet, grids: Vec<Grid>) -> Vec<BookSheet> {
                     None => (r0, c0, r1, c1),
                 })
             };
+            // A range too large to believe ends where the block's rows do.
+            let mut bound = |rect: Rect| {
+                if cells.take(rect) {
+                    rect
+                } else {
+                    (rect.0, rect.1, rect.2.min(g.end.0), rect.3.min(g.end.1))
+                }
+            };
             let mut part = sheet.clone();
             part.table_id = g.id;
             part.range = Ok(g.range);
             if let Ok(tables) = &mut part.tables {
                 tables.retain_mut(|t| {
-                    let rect = fit((t.start_row, t.start_col, t.end_row, t.end_col));
+                    let rect =
+                        fit((t.start_row, t.start_col, t.end_row, t.end_col)).map(&mut bound);
                     if let Some(r) = rect {
                         (t.end_row, t.end_col) = (r.2, r.3);
                     }
@@ -186,7 +248,8 @@ fn tables_of(sheet: BookSheet, grids: Vec<Grid>) -> Vec<BookSheet> {
             }
             if let Ok(names) = &mut part.ods_ranges {
                 names.retain_mut(|n| {
-                    let rect = fit((n.start_row, n.start_col, n.end_row, n.end_col));
+                    let rect =
+                        fit((n.start_row, n.start_col, n.end_row, n.end_col)).map(&mut bound);
                     if let Some(r) = rect {
                         (n.end_row, n.end_col) = (r.2, r.3);
                     }
@@ -195,7 +258,12 @@ fn tables_of(sheet: BookSheet, grids: Vec<Grid>) -> Vec<BookSheet> {
             }
             part.print_areas = part
                 .print_areas
-                .map(|a| a.into_iter().filter_map(fit).collect::<Vec<_>>())
+                .map(|a| {
+                    a.into_iter()
+                        .filter_map(fit)
+                        .map(&mut bound)
+                        .collect::<Vec<_>>()
+                })
                 .filter(|a| !a.is_empty());
             part
         })

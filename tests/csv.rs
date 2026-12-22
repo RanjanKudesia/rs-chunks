@@ -143,10 +143,18 @@ fn streaming_with_auto_equals_batch() {
         .into_iter()
         .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
         .collect();
+    // ASCII as BOM-less UTF-16 is valid UTF-8 too.
+    let ascii_utf16: Vec<u8> = text
+        .replace('é', "e")
+        .replace('ü', "u")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
     let cp1252: Vec<u8> = text.chars().map(|c| c as u8).collect();
     for (name, bytes) in [
         ("utf8", text.into_bytes()),
         ("utf16", utf16),
+        ("utf16-no-mark", ascii_utf16),
         ("cp1252", cp1252),
     ] {
         let path = std::env::temp_dir().join(format!("auto_{name}_{}.csv", std::process::id()));
@@ -158,7 +166,13 @@ fn streaming_with_auto_equals_batch() {
             .collect::<Result<_, _>>()
             .unwrap();
         std::fs::remove_file(&path).unwrap();
-        assert!(batch[0].content.contains("Zürich"), "{name}");
+        let city = if name == "utf16-no-mark" {
+            "Zurich"
+        } else {
+            "Zürich"
+        };
+        assert!(batch[0].content.contains(city), "{name}");
+        assert!(!batch[0].content.contains('\0'), "{name}");
         let pairs = |c: &[chunks_rs::Chunk]| -> Vec<_> {
             c.iter()
                 .map(|c| (c.content.clone(), c.metadata.clone()))
@@ -176,5 +190,29 @@ fn ebcdic_can_be_named() {
         let chunks =
             csv::chunk_from_bytes(&bytes, "row", 10, 5, 1, true, None, encoding, true).unwrap();
         assert_eq!(chunks[0].content, "a: 1 | b!: 2", "{encoding}");
+    }
+}
+
+/// `latin-1` is windows-1252 (bytes 0x80-0x9F are punctuation), and a
+/// byte-order mark counts for the same in both paths.
+#[test]
+fn streaming_a_named_encoding_equals_batch() {
+    for (name, encoding, bytes) in [
+        ("latin", "latin-1", &b"a,b\n\x93q\x94,\x80 5\n"[..]),
+        ("mark", "latin-1", b"\xEF\xBB\xBFa,b\nZ\xC3\xBC,1\n"),
+        ("utf8", "utf-8", b"\xEF\xBB\xBFa,b\nx,1\n"),
+    ] {
+        let path = std::env::temp_dir().join(format!("named_{name}_{}.csv", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let p = path.to_str().unwrap();
+        let batch = csv::chunk(p, "row", 100, 5, 1, true, None, encoding, true).unwrap();
+        let streamed: Vec<_> = csv::stream(p, "row", 100, 5, 1, true, None, encoding, true)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(streamed[0].content, batch[0].content, "{name}");
+        assert_eq!(streamed[0].metadata, batch[0].metadata, "{name}");
+        assert!(!batch[0].content.contains('\u{feff}'), "{name}");
     }
 }

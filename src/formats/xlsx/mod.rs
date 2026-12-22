@@ -134,7 +134,7 @@ pub fn chunk_document(
 ) -> Result<Vec<Chunk>> {
     check_args(mode, rows_per_chunk, window_size, overlap, 2000)?;
     records(
-        &lower::book(doc),
+        &lower::book(doc).map_err(ChunkError::Parse)?,
         mode,
         rows_per_chunk,
         window_size,
@@ -150,7 +150,9 @@ pub fn chunk_document(
 
 /// Markdown for a spreadsheet structured document.
 pub fn markdown_from_document(doc: &crate::document::Document) -> Result<String> {
-    to_markdown::markdown_from_book(&lower::book(doc)).map_err(ChunkError::Parse)
+    lower::book(doc)
+        .and_then(|book| to_markdown::markdown_from_book(&book))
+        .map_err(ChunkError::Parse)
 }
 
 /// The mode and its parameters, checked before the workbook is read.
