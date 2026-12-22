@@ -540,3 +540,28 @@ fn repeated_cell_text_is_bounded() {
     let json = chunks_rs::get_json_from_bytes(&data, "a.docx").unwrap();
     assert_eq!(chunks_rs::render_markdown(&json).unwrap(), md);
 }
+
+/// A row that starts past the first grid column keeps its vertical merges in
+/// their columns, from the file and from the JSON.
+#[test]
+fn a_merged_row_after_grid_before_reads_alike() {
+    let tc = |merge: &str, text: &str| {
+        format!("<w:tc><w:tcPr>{merge}</w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>")
+    };
+    let body = format!(
+        "<w:tbl><w:tblGrid><w:gridCol/><w:gridCol/><w:gridCol/></w:tblGrid><w:tr>{}{}{}</w:tr>\
+         <w:tr><w:trPr><w:gridBefore w:val=\"1\"/></w:trPr>{}{}</w:tr></w:tbl>",
+        tc("", "Name"),
+        tc("<w:vMerge w:val=\"restart\"/>", "Shared"),
+        tc("", "Notes"),
+        tc("<w:vMerge/>", ""),
+        tc("", "Last"),
+    );
+    let (json, md, _) = read(&build(&body, None));
+    assert_eq!(
+        md.trim(),
+        "| Name | Shared | Notes |\n| --- | --- | --- |\n|  | Shared | Last |"
+    );
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(doc["blocks"][0]["rows"][1]["before"], 1);
+}

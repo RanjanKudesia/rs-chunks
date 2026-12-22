@@ -189,6 +189,7 @@ impl Builder {
                         .iter()
                         .enumerate()
                         .map(|(r, cells)| Row {
+                            before: 0,
                             cells: cells
                                 .iter()
                                 .filter(|c| !c.h_merge && !c.v_merge)
@@ -261,6 +262,7 @@ impl Builder {
                     .iter()
                     .enumerate()
                     .map(|(r, cells)| Row {
+                        before: 0,
                         cells: cells
                             .iter()
                             .map(|t| Cell {

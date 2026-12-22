@@ -76,6 +76,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
                 rows: content
                     .lines()
                     .map(|l| Row {
+                        before: 0,
                         cells: l
                             .split('|')
                             .map(|c| Cell {

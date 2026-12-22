@@ -75,6 +75,8 @@ pub(super) fn build(
             });
         }
         rows.push(Row {
+            // Every `<w:tc>` is in `row`, so the first one says where it starts.
+            before: row.cells.first().map_or(0, |c| c.col),
             cells,
             header: leading,
         });

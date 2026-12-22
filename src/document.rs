@@ -43,6 +43,10 @@ fn basis_of<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 fn is_false(b: &bool) -> bool {
     !*b
 }
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 fn is_one(n: &u32) -> bool {
     *n == 1
 }
@@ -296,6 +300,10 @@ pub struct Cell {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Row {
+    /// Grid columns the row skips ahead of its first cell (DOCX
+    /// `w:gridBefore`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub before: u32,
     pub cells: Vec<Cell>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub header: bool,

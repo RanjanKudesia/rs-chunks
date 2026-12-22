@@ -18,6 +18,7 @@ pub(crate) fn document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<
             .iter()
             .enumerate()
             .map(|(i, r)| Row {
+                before: 0,
                 cells: r
                     .iter()
                     .map(|t| Cell {

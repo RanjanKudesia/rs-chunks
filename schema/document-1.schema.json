@@ -259,6 +259,11 @@
     "row": {
       "type": "object",
       "properties": {
+        "before": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Grid columns the row skips ahead of its first cell (DOCX w:gridBefore)."
+        },
         "cells": {
           "type": "array",
           "items": {

@@ -313,6 +313,7 @@ mod span_tests {
     #[test]
     fn a_huge_colspan_is_bounded() {
         let row = Row {
+            before: 0,
             cells: vec![Cell {
                 text: "x".into(),
                 kind: None,

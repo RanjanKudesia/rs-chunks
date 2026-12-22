@@ -217,6 +217,7 @@ impl Builder {
                 let rows = rows
                     .into_iter()
                     .map(|r| Row {
+                        before: 0,
                         cells: r
                             .into_iter()
                             .map(|c| Cell {

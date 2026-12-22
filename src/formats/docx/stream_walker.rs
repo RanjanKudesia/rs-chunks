@@ -1011,7 +1011,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         }
                         _ => {}
                     }
-                } else if RICH && qname_eq(name, b"gridBefore") {
+                } else if qname_eq(name, b"gridBefore") {
                     if let Some(top) = table_stack.last_mut() {
                         if top.in_tr_pr {
                             let before = attr_val(&e).and_then(|v| v.trim().parse::<usize>().ok());
@@ -1169,6 +1169,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         top.in_tr_pr = false;
                     }
                 } else if qname_eq(name, b"tc") {
+                    // The cell's first grid column.
+                    let at = table_stack.last().map_or(0, |top| top.col as usize);
                     if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
                         let span = top.cell_span.max(1) as u32;
                         let (text, blocks) = top.take_rich_cell();
@@ -1180,10 +1182,18 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             blocks,
                         };
                         top.rich_row.push(cell);
-                        top.col += span;
                     }
                     if let Some(top) = table_stack.last_mut() {
-                        let col_index = top.current_row.len();
+                        // Columns `w:gridBefore` skipped are empty, and end
+                        // any merge above them.
+                        while top.current_row.len() < at {
+                            if let Some(above) =
+                                top.vmerge_col_content.get_mut(top.current_row.len())
+                            {
+                                *above = None;
+                            }
+                            top.current_row.push(String::new());
+                        }
                         let raw_cell = super::runs::plain(&std::mem::take(&mut top.current_cell));
 
                         // A merged cell repeats the text it is merged with. One
@@ -1191,7 +1201,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         // text would be lost.
                         let above = top
                             .cur_cell_is_vmerge_continuation
-                            .then(|| top.vmerge_col_content.get(col_index).cloned().flatten())
+                            .then(|| top.vmerge_col_content.get(at).cloned().flatten())
                             .flatten();
                         let continues = above.is_some();
                         // Word shows the merged cell's content only: this
@@ -1205,7 +1215,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         let span = top.cell_span.max(1);
                         for i in 0..span {
                             // Update vmerge_col_content for each spanned column
-                            let abs_col = col_index + i;
+                            let abs_col = at + i;
                             if !continues {
                                 if top.vmerge_col_content.len() <= abs_col {
                                     top.vmerge_col_content.resize(abs_col + 1, None);
@@ -1220,6 +1230,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             top.current_row.push(copy);
                         }
 
+                        top.col = top.col.saturating_add(span as u32);
                         top.in_cell = false;
                         top.cell_span = 1;
                         top.cur_cell_is_vmerge_continuation = false;

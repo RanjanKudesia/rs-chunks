@@ -471,6 +471,7 @@ fn resolve_charts<R: std::io::Read + std::io::Seek>(
                 .into_iter()
                 .enumerate()
                 .map(|(r, cells)| Row {
+                    before: 0,
                     cells: cells
                         .into_iter()
                         .map(|text| Cell {

@@ -106,6 +106,7 @@ impl Builder {
                         .content
                         .split('\n')
                         .map(|r| Row {
+                            before: 0,
                             cells: r
                                 .split(" | ")
                                 .map(|t| Cell {

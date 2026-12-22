@@ -55,9 +55,10 @@ pub(super) fn grid(rows: &[Row], budget: &mut usize) -> TableState {
     // Column -> (text, rows still covered below).
     let mut down: HashMap<usize, (Rc<str>, u32)> = HashMap::new();
     for row in rows {
-        let mut out: Vec<String> = Vec::new();
+        let before = (row.before as usize).min(MAX_COLUMNS);
+        let mut out: Vec<String> = vec![String::new(); before];
         let mut cells = row.cells.iter();
-        let mut col = 0usize;
+        let mut col = before;
         loop {
             if let Some((text, left)) = down.get_mut(&col).filter(|(_, n)| *n > 0) {
                 out.push(repeated(text, budget).unwrap_or_default());
@@ -79,7 +80,7 @@ pub(super) fn grid(rows: &[Row], budget: &mut usize) -> TableState {
                 col += 1;
             }
         }
-        if !out.is_empty() {
+        if out.len() > before {
             st.header_row_flags.push(row.header);
             st.rows.push(out);
         }
