@@ -61,7 +61,7 @@ pub(super) fn source(doc: &Document) -> Source {
                 paras: text
                     .lines()
                     .filter(|l| !l.trim().is_empty())
-                    .map(|l| plain_para(l))
+                    .map(plain_para)
                     .collect(),
             }],
             ..Walked::default()

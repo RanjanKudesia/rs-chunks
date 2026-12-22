@@ -123,7 +123,9 @@ pub(crate) fn document(
         blocks: out,
         annotations: Default::default(),
     };
-    doc.metadata.custom.insert("source".into(), source.into());
+    doc.metadata
+        .custom
+        .insert("source".into(), crate::shared::file_name(source).into());
     if ppt {
         doc.annotations.slides = (1..=live_total.unwrap_or(0) as u32)
             .map(|number| Slide {

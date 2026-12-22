@@ -144,7 +144,9 @@ pub(super) fn first_tag_attr(block: &str, attr: &str) -> Option<String> {
         let rest = &after[1..];
         let end_q = rest.find(quote_char)?;
         // Values arrive escaped: an author "AT&amp;T" is AT&T.
-        return Some(crate::entities::decode_attr_value(rest[..end_q].as_bytes()));
+        return Some(crate::entities::decode_attr_value(
+            &rest.as_bytes()[..end_q],
+        ));
     }
     None
 }

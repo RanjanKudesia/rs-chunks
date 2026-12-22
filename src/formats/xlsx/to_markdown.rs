@@ -47,11 +47,11 @@ fn render_sheet_markdown(sheet_name: &str, rows: &[Vec<String>], has_header: boo
 }
 
 pub(super) fn to_markdown(data: &[u8], ext: &str) -> Result<String, String> {
-    Ok(markdown_from_book(&super::book::Book::from_bytes(
+    markdown_from_book(&super::book::Book::from_bytes(
         data,
         ext,
         Default::default(),
-    )?)?)
+    )?)
 }
 
 pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, String> {

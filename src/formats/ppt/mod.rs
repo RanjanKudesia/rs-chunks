@@ -83,7 +83,7 @@ impl DeckInfo {
         let ctx = &record.context;
         let slide_number = ctx.page_number;
         serde_json::json!({
-            "source": source,
+            "source": crate::shared::file_name(source),
             "chunk_index": chunk_index,
             "total_chunks": total,
             "blocks": record.blocks,

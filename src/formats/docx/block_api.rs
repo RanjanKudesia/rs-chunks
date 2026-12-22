@@ -282,12 +282,11 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     rich: bool,
     numbered: bool,
 ) -> Result<Walk, String> {
-    let mut archive = archive;
     // Resolve the main part through the package relationship rather than
     // guessing its name; `word/document.xml` is only Word's convention, and a
     // package that names it otherwise is still spec-legal (see
     // `resolve_main_part`).
-    let main_part = super::images_rels::resolve_main_part(&mut archive)
+    let main_part = super::images_rels::resolve_main_part(archive)
         .unwrap_or_else(|| "word/document.xml".to_string());
     let mut document_xml_file = archive
         .by_name(&main_part)
@@ -299,8 +298,8 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
         parse_document_xml_blocks_streaming::<_, false>(&mut document_xml_file)?
     };
     drop(document_xml_file);
-    let blocks = resolve_alt_chunks(&mut archive, &main_part, blocks);
-    let styles = super::styles::read(&mut archive);
+    let blocks = resolve_alt_chunks(archive, &main_part, blocks);
+    let styles = super::styles::read(archive);
     let blocks = apply_styles(blocks, &styles);
     if !numbered {
         return Ok((blocks, pager, sections));

@@ -61,7 +61,6 @@ impl Source {
     /// From an archive the caller opened — markdown words its own "not a
     /// PPTX" error, and extracts image bytes from the archive afterwards.
     pub fn from_archive(archive: &mut PptxArchive, needs: Needs) -> Result<Source, String> {
-        let archive = archive;
         let names = collect_slide_names(archive);
         let mut slides = Vec::with_capacity(names.len());
         for (number, name) in &names {

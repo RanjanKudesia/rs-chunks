@@ -557,6 +557,13 @@ mod oversized_line_tests {
     }
 }
 
+/// The last component of a path, as a `.doc` / `.ppt` chunk reports its
+/// `source`: the same in every SDK and on every machine, and no local folder
+/// ends up in stored chunks. Splits on both separators whatever the platform.
+pub(crate) fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
 /// Set a chunk's `metadata.blocks`: the ids, ascending and without repeats,
 /// of the structured document's (`get_json`) top-level blocks it holds.
 pub(crate) fn put_blocks(metadata: &mut serde_json::Value, mut ids: Vec<usize>) {

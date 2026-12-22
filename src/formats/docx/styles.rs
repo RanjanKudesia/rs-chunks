@@ -13,6 +13,7 @@
 //!     none is written, so that is inheritable too;
 //!   * a style's NAME is not inherited — a custom style based on "Title" is not
 //!     a title — so "title" matches only the style itself.
+//!
 //! `outlineLvl` 9 is the spec's "body text": it stops the search and is never a
 //! heading.
 

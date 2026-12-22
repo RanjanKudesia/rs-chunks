@@ -772,35 +772,6 @@ fn get_markdown_inner(file_path: &str) -> Result<String> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn panic_boundary_converts_panics_to_parse_errors() {
-        let err = catch_parser_panics::<()>(|| panic!("boom at offset 42")).unwrap_err();
-        match err {
-            ChunkError::Parse(m) => {
-                assert!(
-                    m.contains("internal parser panic"),
-                    "unexpected message: {m}"
-                );
-                assert!(m.contains("boom at offset 42"), "payload lost: {m}");
-            }
-            other => panic!("expected Parse, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn panic_boundary_passes_results_through() {
-        assert!(catch_parser_panics(|| Ok(7)).is_ok_and(|v| v == 7));
-        assert!(matches!(
-            catch_parser_panics::<()>(|| Err(ChunkError::InvalidArg("x".into()))),
-            Err(ChunkError::InvalidArg(_))
-        ));
-    }
-}
-
 /// Formats that emit the structured document (`crate::document`). Grows as
 /// each format gains a native builder; everything else is `Unsupported`
 /// rather than a JSON wrapper around its markdown, which would lose exactly
@@ -1043,4 +1014,33 @@ fn unsupported_document(format: &str) -> ChunkError {
         "chunking a '{format}' document is not supported yet (supported: {})",
         JSON_FORMATS.join(", ")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panic_boundary_converts_panics_to_parse_errors() {
+        let err = catch_parser_panics::<()>(|| panic!("boom at offset 42")).unwrap_err();
+        match err {
+            ChunkError::Parse(m) => {
+                assert!(
+                    m.contains("internal parser panic"),
+                    "unexpected message: {m}"
+                );
+                assert!(m.contains("boom at offset 42"), "payload lost: {m}");
+            }
+            other => panic!("expected Parse, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn panic_boundary_passes_results_through() {
+        assert!(catch_parser_panics(|| Ok(7)).is_ok_and(|v| v == 7));
+        assert!(matches!(
+            catch_parser_panics::<()>(|| Err(ChunkError::InvalidArg("x".into()))),
+            Err(ChunkError::InvalidArg(_))
+        ));
+    }
 }

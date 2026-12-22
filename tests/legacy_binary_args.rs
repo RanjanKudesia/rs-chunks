@@ -116,3 +116,29 @@ fn unrelated_modes_ignore_the_arguments() {
         Err(ChunkError::Parse(_))
     ));
 }
+
+/// `source` is the file's name, however the file was opened: the same in
+/// every SDK and on every machine, with no local folder in stored chunks.
+#[test]
+fn source_is_the_file_name() {
+    for name in [
+        "doc/sample.doc",
+        "ppt/poi_23884_defense_FINAL_OOimport_edit.ppt",
+    ] {
+        let path = format!("{}/../test_files/{name}", env!("CARGO_MANIFEST_DIR"));
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue; // corpus not in this checkout
+        };
+        let file = name.rsplit('/').next().unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&chunks_rs::get_json(&path).unwrap()).unwrap();
+        assert_eq!(json["metadata"]["custom"]["source"], file);
+        let by_path = chunks_rs::get_chunks(&path, "default", 3, 1, 3, 15).unwrap();
+        let windows = format!("C:\\inbox\\{file}");
+        let by_bytes =
+            chunks_rs::get_chunks_from_bytes(&bytes, &windows, "default", 3, 1, 3, 15).unwrap();
+        for c in by_path.iter().chain(&by_bytes) {
+            assert_eq!(c.metadata["source"], file);
+        }
+    }
+}

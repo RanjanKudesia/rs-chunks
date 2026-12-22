@@ -41,7 +41,7 @@ pub(crate) fn chunk_metadata(
 ) -> serde_json::Value {
     let ctx = &record.context;
     json!({
-        "source": source,
+        "source": crate::shared::file_name(source),
         "chunk_index": chunk_index,
         "total_chunks": total,
         "blocks": record.blocks,
