@@ -234,3 +234,19 @@ fn a_heading_with_direct_numbering_is_a_heading() {
         chunks[0].content
     );
 }
+
+/// A heading that holds only a picture still opens its section from JSON.
+#[test]
+fn an_image_only_heading_keeps_its_section() {
+    for level in [
+        "<w:pStyle w:val=\"Heading1\"/>",
+        "<w:pStyle w:val=\"Custom\"/><w:outlineLvl w:val=\"1\"/>",
+    ] {
+        let body = format!(
+            "<w:p><w:pPr>{level}</w:pPr><w:r><w:drawing><a:blip r:embed=\"rId9\"/></w:drawing></w:r></w:p>{}",
+            p("The body text under the heading.")
+        );
+        let doc = json_equal_to_file(&body);
+        assert!(doc["blocks"][0]["heading_level"].is_u64(), "{doc}");
+    }
+}

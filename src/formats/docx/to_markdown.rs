@@ -160,7 +160,8 @@ fn blocks_to_markdown(
                 let heading_level =
                     docx_heading_level(block.heading_style.as_deref(), block.outline_level);
 
-                if let Some(level) = heading_level {
+                // A heading with no text is only its pictures, rendered below.
+                if let Some(level) = heading_level.filter(|_| !text.is_empty()) {
                     if prev_was_list {
                         out.push('\n');
                     }
@@ -318,7 +319,8 @@ fn blocks_to_markdown_with_images(
                 let heading_level =
                     docx_heading_level(block.heading_style.as_deref(), block.outline_level);
 
-                if let Some(level) = heading_level {
+                // A heading with no text is only its pictures, rendered below.
+                if let Some(level) = heading_level.filter(|_| !text.is_empty()) {
                     if prev_was_list {
                         out.push('\n');
                     }
