@@ -109,8 +109,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     // Open fields, innermost last: (instruction text, displaying result yet).
     let mut fields: Vec<(String, bool)> = Vec::new();
     let mut in_instr = false;
-    // Open `<w:ins>` / `<w:del>`, innermost last, and those finished in the
-    // open table.
+    // Open `<w:ins>` / `<w:moveTo>`, innermost last, and the tracked changes
+    // finished in the open table.
     let mut revisions: Vec<Revision> = Vec::new();
     let mut table_revisions: Vec<Revision> = Vec::new();
     let mut revision_bytes = MAX_REVISION_BYTES;
@@ -151,6 +151,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     // (or any shape text) once per branch.
     let mut alt_taken: Vec<bool> = Vec::new();
     let mut skip_depth: usize = 0;
+    // Set while the skipped subtree is a `<w:del>` / `<w:moveFrom>`: text the
+    // document no longer has, read only for its revision entry.
+    let mut removed: Option<Revision> = None;
     // Every section's header/footer references, collected in this one pass.
     let mut sections = super::sections::SectionScan::default();
 
@@ -161,11 +164,62 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
         let ev = read_event_folding_entities!(reader, &mut buf, &mut spill, &mut is_entity);
         if skip_depth > 0 {
             match &ev {
-                Ok(Event::Start(_)) => skip_depth += 1,
-                Ok(Event::End(_)) => skip_depth -= 1,
+                Ok(Event::Start(e)) => {
+                    skip_depth += 1;
+                    in_text |= matches!(e.local_name().as_ref(), b"t" | b"delText");
+                    removed_break(e, &mut removed);
+                }
+                Ok(Event::Empty(e)) => {
+                    // Word measured the page with this text still on it.
+                    if removed.is_some() && e.local_name().as_ref() == b"lastRenderedPageBreak" {
+                        pager.rendered();
+                    }
+                    removed_break(e, &mut removed);
+                }
+                Ok(Event::Text(t)) if in_text => wt_buf.push_str(&t.decode().unwrap_or_default()),
+                Ok(Event::CData(t)) if in_text => {
+                    wt_buf.push_str(&String::from_utf8_lossy(t.as_ref()))
+                }
+                Ok(Event::End(e)) => {
+                    skip_depth -= 1;
+                    if matches!(e.local_name().as_ref(), b"t" | b"delText") {
+                        in_text = false;
+                        if let Some(r) = removed.as_mut() {
+                            r.text.push_str(&wt_buf);
+                        }
+                        wt_buf.clear();
+                    }
+                    if skip_depth == 0 {
+                        if let Some(r) = removed.take().filter(|_| RICH) {
+                            let into = if !table_stack.is_empty() {
+                                Some(&mut table_revisions)
+                            } else if in_paragraph {
+                                Some(&mut ps.revisions)
+                            } else {
+                                // Wrapped around whole paragraphs.
+                                let rich = blocks.last_mut().and_then(|b| b.rich.as_mut());
+                                rich.map(|r| &mut r.revisions)
+                            };
+                            keep_revision(r, &mut revision_bytes, into);
+                        }
+                    }
+                }
                 _ => {}
             }
             if !matches!(ev, Ok(Event::Eof) | Err(_)) {
+                buf.clear();
+                continue;
+            }
+        }
+        if let Ok(Event::Start(e)) = &ev {
+            let kind = match e.local_name().as_ref() {
+                b"del" => Some("deleted"),
+                b"moveFrom" => Some("moved_from"),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                removed = Some(revision(kind, e));
+                skip_depth = 1;
                 buf.clear();
                 continue;
             }
@@ -574,22 +628,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else if qname_eq(name, b"rt") {
                     ruby_rt_depth += 1;
                     ps.ruby.clear();
-                } else if RICH && (qname_eq(name, b"ins") || qname_eq(name, b"del")) {
+                } else if RICH && (qname_eq(name, b"ins") || qname_eq(name, b"moveTo")) {
                     let kind = if qname_eq(name, b"ins") {
                         "inserted"
                     } else {
-                        "deleted"
+                        "moved_to"
                     };
-                    revisions.push(Revision {
-                        kind: kind.into(),
-                        author: attr_named(&e, b"author").filter(|s| !s.is_empty()),
-                        date: attr_named(&e, b"date").filter(|s| !s.is_empty()),
-                        ..Revision::default()
-                    });
-                } else if RICH && qname_eq(name, b"delText") {
-                    // Read for the revision only; `</w:t>` alone routes text on.
-                    in_text = true;
-                    wt_buf.clear();
+                    revisions.push(revision(kind, &e));
                 } else if RICH && qname_eq(name, b"rubyBase") {
                     ps.ruby_from = ps.spans.len();
                 } else if qname_eq(name, b"t") {
@@ -1049,32 +1094,18 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.hyperlink_text.push_str(&txt);
                         }
                     }
-                } else if RICH && qname_eq(name, b"delText") {
-                    in_text = false;
-                    if let Some(r) = revisions.last_mut() {
-                        r.text.push_str(&wt_buf);
-                    }
-                    wt_buf.clear();
-                } else if RICH && (qname_eq(name, b"ins") || qname_eq(name, b"del")) {
-                    // An empty one marks a paragraph or row, and has no text.
-                    if let Some(r) = revisions.pop().filter(|r| !r.text.is_empty()) {
-                        let size = r.text.len()
-                            + r.author.as_ref().map_or(0, String::len)
-                            + r.date.as_ref().map_or(0, String::len)
-                            + 64;
-                        if let Some(left) = revision_bytes.checked_sub(size) {
-                            revision_bytes = left;
-                            if !table_stack.is_empty() {
-                                table_revisions.push(r);
-                            } else if in_paragraph {
-                                ps.revisions.push(r);
-                            } else if let Some(rich) =
-                                // Wrapped around whole paragraphs.
-                                blocks.last_mut().and_then(|b| b.rich.as_mut())
-                            {
-                                rich.revisions.push(r);
-                            }
-                        }
+                } else if RICH && (qname_eq(name, b"ins") || qname_eq(name, b"moveTo")) {
+                    if let Some(r) = revisions.pop() {
+                        let into = if !table_stack.is_empty() {
+                            Some(&mut table_revisions)
+                        } else if in_paragraph {
+                            Some(&mut ps.revisions)
+                        } else {
+                            // Wrapped around whole paragraphs.
+                            let rich = blocks.last_mut().and_then(|b| b.rich.as_mut());
+                            rich.map(|r| &mut r.revisions)
+                        };
+                        keep_revision(r, &mut revision_bytes, into);
                     }
                 } else if RICH && qname_eq(name, b"rubyBase") && !ps.ruby.is_empty() {
                     // ponytail: a base of differently formatted runs carries
@@ -1491,6 +1522,38 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     }
 
     Ok((blocks, pager, sections.finish()))
+}
+
+fn revision(kind: &str, e: &quick_xml::events::BytesStart<'_>) -> Revision {
+    Revision {
+        kind: kind.into(),
+        author: attr_named(e, b"author").filter(|s| !s.is_empty()),
+        date: attr_named(e, b"date").filter(|s| !s.is_empty()),
+        ..Revision::default()
+    }
+}
+
+/// A tab or line break inside removed text, for its revision entry.
+fn removed_break(e: &quick_xml::events::BytesStart<'_>, removed: &mut Option<Revision>) {
+    if let Some(r) = removed {
+        match e.local_name().as_ref() {
+            b"tab" => r.text.push('\t'),
+            b"br" | b"cr" => r.text.push('\n'),
+            _ => {}
+        }
+    }
+}
+
+/// An empty one marks a paragraph or row, and has no text.
+fn keep_revision(r: Revision, left: &mut usize, into: Option<&mut Vec<Revision>>) {
+    let size = r.text.len()
+        + r.author.as_ref().map_or(0, String::len)
+        + r.date.as_ref().map_or(0, String::len)
+        + 64;
+    if let Some(into) = into.filter(|_| !r.text.is_empty() && size <= *left) {
+        *left -= size;
+        into.push(r);
+    }
 }
 
 fn attr_named(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {

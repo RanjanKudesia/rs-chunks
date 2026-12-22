@@ -454,12 +454,12 @@ pub struct Comment {
     pub resolved: bool,
 }
 
-/// A tracked change. The document is the accepted view: an inserted run's
-/// text is in the blocks too, a deleted run's is only here.
+/// A tracked change. The document is the accepted view: inserted and moved-in
+/// text is in the blocks too, deleted and moved-away text is only here.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Revision {
-    /// `inserted` or `deleted`.
+    /// `inserted`, `deleted`, `moved_from` or `moved_to`.
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,

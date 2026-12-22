@@ -1590,7 +1590,9 @@
         "kind": {
           "enum": [
             "inserted",
-            "deleted"
+            "deleted",
+            "moved_from",
+            "moved_to"
           ]
         },
         "author": {

@@ -480,3 +480,26 @@ fn tracked_changes_are_annotations_only() {
         assert!(!out.contains("nobody") && !out.contains("ten ") && !out.contains("Ana"));
     }
 }
+
+/// Moved text is in the document once, where it moved to; nothing inside a
+/// deletion or a move's source reaches the text, its tabs and breaks included.
+#[test]
+fn moved_and_deleted_text_is_annotations_only() {
+    let body = r#"<w:p><w:moveFrom w:author="Ana"><w:r><w:t>Moved words.</w:t><w:tab/><w:br/></w:r></w:moveFrom>
+        <w:r><w:t>Kept</w:t></w:r><w:del w:author="Ana"><w:r><w:tab/><w:br/></w:r></w:del><w:r><w:t> words.</w:t></w:r></w:p>
+        <w:p><w:moveTo w:author="Ana"><w:r><w:t>Moved words.</w:t></w:r></w:moveTo></w:p>"#;
+    let (json, md, chunks) = read(&build(body, None));
+    assert_eq!(md, "Kept words.\n\nMoved words.");
+    for c in &chunks {
+        assert_eq!(c.concat().matches("Moved words.").count(), 1, "{c:?}");
+    }
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        doc["annotations"]["revisions"],
+        serde_json::json!([
+            {"kind": "moved_from", "author": "Ana", "text": "Moved words.\t\n", "block": 0},
+            {"kind": "deleted", "author": "Ana", "text": "\t\n", "block": 0},
+            {"kind": "moved_to", "author": "Ana", "text": "Moved words.", "block": 1},
+        ])
+    );
+}
