@@ -48,7 +48,11 @@ pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
             DocxBlockKind::Table => None,
         };
         let is_heading = heading_level.is_some();
-        let is_list = matches!(block.kind, DocxBlockKind::Paragraph) && block.is_list;
+        // A paragraph holding only a picture is no list item: the structured
+        // document has just the picture, and both sides must agree.
+        let is_list = matches!(block.kind, DocxBlockKind::Paragraph)
+            && block.is_list
+            && !block.text.trim().is_empty();
         let is_table = matches!(block.kind, DocxBlockKind::Table);
 
         let (text, signal) = match block.kind {
@@ -137,7 +141,11 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
             DocxBlockKind::Table => None,
         };
         let is_heading = heading_level.is_some();
-        let is_list = matches!(block.kind, DocxBlockKind::Paragraph) && block.is_list;
+        // A paragraph holding only a picture is no list item: the structured
+        // document has just the picture, and both sides must agree.
+        let is_list = matches!(block.kind, DocxBlockKind::Paragraph)
+            && block.is_list
+            && !block.text.trim().is_empty();
 
         let signal = if block.page_break {
             PageBreakSignal::Explicit
