@@ -215,3 +215,22 @@ fn a_nested_table_keeps_its_place_in_the_cell() {
         assert_eq!(nested["cell_line"].as_u64(), line, "{nested}");
     }
 }
+
+/// Numbering written on the paragraph does not make a heading a list item.
+#[test]
+fn a_heading_with_direct_numbering_is_a_heading() {
+    let body = format!(
+        "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/><w:numPr><w:ilvl w:val=\"0\"/>\
+         <w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>Scope of work</w:t></w:r></w:p>{}",
+        p("The body text under the heading.")
+    );
+    json_equal_to_file(&body);
+    let data = package(&body);
+    let chunks = chunks_rs::get_chunks_from_bytes(&data, "a.docx", "semantic", 3, 1, 3, 15);
+    let chunks = chunks.unwrap();
+    assert!(
+        chunks[0].content.starts_with("Scope of work"),
+        "{:?}",
+        chunks[0].content
+    );
+}
