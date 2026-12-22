@@ -194,6 +194,10 @@ pub struct Span {
     /// Field this run is the displayed result of (PAGE, TOC, REF, DATE, …).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// The phonetic reading printed above `text` (Japanese furigana, Chinese
+    /// pinyin). Not part of the block's text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ruby: Option<String>,
 }
 
 impl Span {
@@ -355,6 +359,10 @@ pub enum Block {
         common: Common,
         #[serde(skip_serializing_if = "Option::is_none")]
         alt: Option<String>,
+        /// ProgID of the embedded object the drawing stands for
+        /// ("Excel.Sheet.12"). The object's own file is not read.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        object: Option<String>,
         /// What the drawing holds as content: a chart's data table,
         /// SmartArt's text.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -444,6 +452,23 @@ pub struct Comment {
     pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub resolved: bool,
+}
+
+/// A tracked change. The document is the accepted view: an inserted run's
+/// text is in the blocks too, a deleted run's is only here.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Revision {
+    /// `inserted` or `deleted`.
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    pub text: String,
+    /// Block the change sits in; absent when nothing is left of it there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block: Option<usize>,
 }
 
 /// A running header or footer. `kind` is `default`, `first` or `even`.
@@ -556,6 +581,9 @@ pub struct Annotations {
     pub endnotes: Vec<Note>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<Comment>,
+    /// Tracked insertions and deletions, in document order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<Revision>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<HeaderFooter>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -579,6 +607,7 @@ impl Annotations {
         self.footnotes.is_empty()
             && self.endnotes.is_empty()
             && self.comments.is_empty()
+            && self.revisions.is_empty()
             && self.headers.is_empty()
             && self.footers.is_empty()
             && self.slides.is_empty()

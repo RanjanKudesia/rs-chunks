@@ -372,12 +372,17 @@ pub(crate) fn cap_block(content: &str) -> Vec<String> {
     if !over_cap(content) {
         return vec![content.to_string()];
     }
-    let header = content
+    // A chart's title lines stand above its table; they repeat with it.
+    let table = match content.find("\n\n|") {
+        Some(i) if !content.starts_with('|') => i + 2,
+        _ => 0,
+    };
+    let header = content[table..]
         .match_indices('\n')
         .nth(1)
-        .map(|(i, _)| &content[..=i])
+        .map(|(i, _)| &content[..table + i + 1])
         .filter(|h| {
-            let rule = h.lines().nth(1).unwrap_or_default();
+            let rule = h[table..].lines().nth(1).unwrap_or_default();
             rule.contains("--") && rule.chars().all(|c| "|-: ".contains(c))
         })
         .filter(|h| h.chars().count() <= MAX_PART_CHARS / 2)

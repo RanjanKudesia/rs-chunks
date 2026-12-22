@@ -79,18 +79,6 @@ fn modes_for(name: &str) -> &'static [&'static str] {
 /// in TECH_DEBT.md. Anything not listed here fails; so does a listed check
 /// that starts passing (remove it from the list).
 const KNOWN: &[(&str, &str, &str)] = &[
-    // A list paragraph holding only a chart: default/structural drop it (no
-    // text, not an image); the JSON has the chart as a drawing block.
-    (
-        "docx/poi_chartex.docx",
-        "default",
-        "chart-only list paragraph",
-    ),
-    (
-        "docx/poi_chartex.docx",
-        "structural",
-        "chart-only list paragraph",
-    ),
     // A text that is only whitespace has no blocks, so the JSON has nowhere to
     // keep the whitespace its markdown is (G44).
     (

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::document::{Block, Cell, Row};
 
-use super::table_render::{render_table_inline, TableState};
+use super::table_render::{render_table_inline, render_table_markdown, TableState};
 
 /// Pictures in a table, in reading order (the order of each cell's blocks):
 /// `(slots, count)`. The walker lists each distinct picture once but counts
@@ -28,6 +28,21 @@ pub(super) fn table_images(rows: &[Row], out: &mut Vec<(String, Option<String>)>
         }
     }
     count
+}
+
+/// A chart as text: its alt text and title, then its data as a pipe table.
+/// The walker path and the JSON path both write it here.
+pub(super) fn chart_text(alt: Option<&str>, title: Option<&str>, rows: &[Row]) -> String {
+    let alt = alt
+        .map(str::trim)
+        .filter(|a| !a.is_empty() && Some(*a) != title);
+    let head: Vec<&str> = alt.into_iter().chain(title).collect();
+    let table = render_table_markdown(&grid(rows));
+    if head.is_empty() {
+        table
+    } else {
+        format!("{}\n\n{table}", head.join("\n"))
+    }
 }
 
 /// The walker's markdown grid: a spanned cell repeated into every column it

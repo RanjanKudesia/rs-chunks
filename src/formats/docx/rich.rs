@@ -30,6 +30,8 @@ pub(super) struct RichSpan {
     /// `<w:hyperlink>` element, its URL lives in the instruction text, not in
     /// the relationships part.
     pub link_url: Option<String>,
+    /// The `<w:rt>` reading of the `<w:rubyBase>` this run is.
+    pub ruby: Option<String>,
 }
 
 impl RichSpan {
@@ -45,6 +47,9 @@ impl RichSpan {
             && self.link_anchor == o.link_anchor
             && self.field == o.field
             && self.link_url == o.link_url
+            // A reading belongs to its own characters only.
+            && self.ruby.is_none()
+            && o.ruby.is_none()
     }
 }
 
@@ -107,6 +112,8 @@ pub(super) struct Rich {
     /// Comment ids whose range covers or is anchored in this block.
     pub comments: Vec<String>,
     pub control: Option<RichControl>,
+    /// Tracked changes in this block; `block` is filled by the emitter.
+    pub revisions: Vec<crate::document::Revision>,
 }
 
 /// Merge adjacent spans with identical formatting. Word splits runs on every

@@ -250,13 +250,20 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentEl
                 let has_text = !text.is_empty();
                 let heading_level =
                     docx_heading_level(block.heading_style.as_deref(), block.outline_level);
-                let content_type = classify_paragraph_content(
-                    &text,
-                    block.heading_style.as_deref(),
-                    heading_level,
-                    block.is_list,
-                    block.has_drawing,
-                );
+                // With no words, a drawing is all there is, whatever the
+                // paragraph's style or numbering: as a list item or heading
+                // with empty text it was dropped, placeholder and all.
+                let content_type = if !has_text && block.has_drawing {
+                    ContentType::Image
+                } else {
+                    classify_paragraph_content(
+                        &text,
+                        block.heading_style.as_deref(),
+                        heading_level,
+                        block.is_list,
+                        block.has_drawing,
+                    )
+                };
 
                 if has_text || matches!(content_type, ContentType::Image) {
                     let normalized = super::common::text_with_image_marker(

@@ -210,7 +210,10 @@ fn build_rows(mut categories: Vec<(usize, String)>, series: Vec<Series>) -> Vec<
             .flat_map(|s| s.points.iter().map(|(i, _)| *i))
             .max()
             .unwrap_or(0);
-        categories = (0..=max).map(|i| (i, (i + 1).to_string())).collect();
+        // `idx` is the file's word: bounded before it sizes anything.
+        categories = (0..=max.min(MAX_CATEGORIES - 1))
+            .map(|i| (i, (i + 1).to_string()))
+            .collect();
     }
 
     let mut header = vec!["Category".to_string()];
@@ -248,6 +251,41 @@ fn build_rows(mut categories: Vec<(usize, String)>, series: Vec<Series>) -> Vec<
         rows.push(row);
     }
     rows
+}
+
+/// The chart's own title (`<c:title>` ahead of the plot area; axis titles come
+/// after), one line. `None` when it is automatic or empty.
+pub fn parse_chart_title(xml_bytes: &[u8]) -> Option<String> {
+    let mut reader = Reader::from_reader(BufReader::new(xml_bytes));
+    let mut buf = Vec::new();
+    let (mut in_title, mut in_text) = (false, false);
+    let mut title = String::new();
+    loop {
+        let mut spill = String::new();
+        match read_event_folding_entities!(reader, &mut buf, &mut spill) {
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Start(e)) => match local_name(e.name()).as_slice() {
+                b"plotArea" => break,
+                b"title" => in_title = true,
+                // Rich text, or a title taken from a cell (cached value).
+                b"t" | b"v" => in_text = in_title,
+                b"p" if !title.is_empty() => title.push(' '),
+                _ => {}
+            },
+            Ok(Event::Text(e)) if in_text => {
+                title.push_str(e.decode().unwrap_or_default().as_ref())
+            }
+            Ok(Event::End(e)) => match local_name(e.name()).as_slice() {
+                b"title" => break,
+                b"t" | b"v" => in_text = false,
+                _ => {}
+            },
+            _ => {}
+        }
+        buf.clear();
+    }
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!title.is_empty()).then_some(title)
 }
 
 /// `8.200000000000001` is what the file says; `8.2` is what it means.

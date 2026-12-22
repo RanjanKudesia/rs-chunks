@@ -25,6 +25,11 @@ pub(super) struct ParaState {
     pub image_alt: Option<String>,
     pub image_rid: Option<String>,
     pub images: Vec<(String, Option<String>)>,
+    /// Charts `(r:id, alt)`, the first embedded object's ProgID, and how many
+    /// `<w:drawing>` / `<w:object>` elements the paragraph holds.
+    pub charts: Vec<(String, Option<String>)>,
+    pub object: Option<String>,
+    pub drawings: u32,
     pub pending_alt: Option<String>,
     pub footnote_refs: Vec<String>,
     pub endnote_refs: Vec<String>,
@@ -53,6 +58,10 @@ pub(super) struct ParaState {
     pub bookmarks: Vec<String>,
     pub comments: Vec<String>,
     pub control: Option<super::rich::RichControl>,
+    /// The open `<w:ruby>`'s reading, and where its base's spans start.
+    pub revisions: Vec<crate::document::Revision>,
+    pub ruby: String,
+    pub ruby_from: usize,
     /// Page of the paragraph's first content (text or drawing), when seen.
     pub page: Option<u32>,
 }

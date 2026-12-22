@@ -221,4 +221,62 @@ pub(super) struct DocxBlock {
     /// Boxed and `None` unless requested: inline, it grew every block by ~200
     /// bytes, and every move and clone of a block paid for it.
     pub rich: Option<Box<super::rich::Rich>>,
+    /// Set on the block that stands for one chart: a `Table` block following
+    /// the paragraph or table that holds the chart.
+    pub chart: Option<Box<Chart>>,
+    /// ProgID of the paragraph's embedded object (`o:OLEObject/@ProgID`).
+    pub object: Option<String>,
+    /// `<w:drawing>` and `<w:object>` elements in the paragraph.
+    pub drawings: u32,
+}
+
+/// A chart referenced by a `<c:chart r:id>`; `block_api::resolve_charts` fills
+/// `title` and `rows` from its part, or drops the block when it has no data.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Chart {
+    pub rid: String,
+    /// The holder is a paragraph (the block before this one), not a table.
+    pub in_paragraph: bool,
+    /// That paragraph also ends its section.
+    pub ends_section: bool,
+    pub alt: Option<String>,
+    pub title: Option<String>,
+    pub rows: Vec<crate::document::Row>,
+}
+
+impl DocxBlock {
+    pub(super) fn empty(kind: DocxBlockKind, page: Option<u32>) -> DocxBlock {
+        DocxBlock {
+            kind,
+            text: String::new(),
+            has_drawing: false,
+            is_list: false,
+            list_level: 0,
+            heading_style: None,
+            outline_level: None,
+            page_break: false,
+            section_break: false,
+            rendered_page_break: false,
+            image_alt: None,
+            image_rid: None,
+            images: Vec::new(),
+            footnote_refs: Vec::new(),
+            endnote_refs: Vec::new(),
+            num_id: None,
+            hyperlinks: Vec::new(),
+            alt_chunk_rid: None,
+            continuation: false,
+            number: None,
+            page,
+            pictures: 0,
+            nested_tables: 0,
+            in_text_box: false,
+            json_id: 0,
+            image_ids: Vec::new(),
+            rich: None,
+            chart: None,
+            object: None,
+            drawings: 0,
+        }
+    }
 }

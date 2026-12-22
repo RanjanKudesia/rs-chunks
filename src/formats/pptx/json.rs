@@ -248,6 +248,7 @@ impl Builder {
             self.out.push(Block::Drawing {
                 common,
                 alt: None,
+                object: None,
                 blocks,
             });
         }
@@ -277,6 +278,7 @@ impl Builder {
             self.out.push(Block::Drawing {
                 common,
                 alt: None,
+                object: None,
                 blocks: vec![table],
             });
         }
