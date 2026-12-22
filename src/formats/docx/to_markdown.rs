@@ -292,15 +292,25 @@ pub(super) fn markdown_from_source(src: &Source) -> String {
     let body = blocks_to_markdown(&src.blocks, &src.aux, &mut |_, alt| {
         format!("{}\n\n", image_placeholder(alt))
     });
-    with_header(&src.aux.md_header, body)
+    with_surrounds(&src.aux, body)
 }
 
-fn with_header(header: &str, body: String) -> String {
-    if header.is_empty() {
-        body
-    } else {
-        format!("> {header}\n\n{body}")
-    }
+/// The body between what stands around it: the header line above; below, the
+/// footer line and then each comment with its author.
+fn with_surrounds(aux: &Aux, body: String) -> String {
+    let quote = |line: &str| (!line.is_empty()).then(|| format!("> {line}"));
+    let comments = aux.md_comments.iter().filter_map(|(author, text)| {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let by = author.as_ref().map_or(String::new(), |a| format!(" ({a})"));
+        (!text.is_empty()).then(|| format!("> **Comment{by}:** {text}"))
+    });
+    quote(&aux.md_header)
+        .into_iter()
+        .chain((!body.is_empty()).then_some(body))
+        .chain(quote(&aux.md_footer))
+        .chain(comments)
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 pub(super) fn to_markdown(bytes: &[u8]) -> Result<String, String> {
@@ -335,5 +345,5 @@ pub(super) fn to_markdown_with_images(
             None => format!("{}\n\n", image_placeholder(alt)),
         }
     });
-    Ok((with_header(&src.aux.md_header, body), image_out))
+    Ok((with_surrounds(&src.aux, body), image_out))
 }

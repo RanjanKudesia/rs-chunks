@@ -85,7 +85,9 @@ fn thread_records(xml: &str) -> HashMap<String, (Option<String>, bool)> {
     out
 }
 
-pub(super) fn read_comments<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Vec<Comment> {
+pub(in crate::formats::docx) fn read_comments<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+) -> Vec<Comment> {
     let Some(xml) = part(archive, "word/comments.xml") else {
         return Vec::new();
     };

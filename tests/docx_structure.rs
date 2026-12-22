@@ -538,3 +538,34 @@ fn a_note_is_marked_where_it_is_referred_to() {
     let json = json_equal_to(data);
     assert_eq!(json["annotations"]["footnotes"][1]["offset"], 11);
 }
+
+#[test]
+fn markdown_has_the_footer_and_the_comments() {
+    let body = format!(
+        "{}<w:sectPr><w:footerReference w:type=\"default\" r:id=\"rId1\" \
+         xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"/></w:sectPr>",
+        p("Body text of the page.")
+    );
+    let rels = "<Relationship Id=\"rId1\" Type=\"footer\" Target=\"footer1.xml\"/>";
+    let comment = |id: u32, author: &str, text: &str| {
+        format!(
+            "<w:comment w:id=\"{id}\" w:author=\"{author}\">{}</w:comment>",
+            p(text)
+        )
+    };
+    let comments = comment(0, "Ana", "Check this.") + &comment(1, "Bo", "Agreed.");
+    let data = package_with(
+        &body,
+        &[
+            ("word/_rels/document.xml.rels", "Relationships", rels),
+            ("word/footer1.xml", "ftr", &p("Company confidential")),
+            ("word/comments.xml", "comments", &comments),
+        ],
+    );
+    assert_eq!(
+        chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap(),
+        "Body text of the page.\n\n> Company confidential\n\n\
+         > **Comment (Ana):** Check this.\n\n> **Comment (Bo):** Agreed."
+    );
+    json_equal_to(data);
+}

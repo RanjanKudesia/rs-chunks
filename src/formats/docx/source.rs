@@ -42,6 +42,10 @@ pub(super) struct Aux {
     /// Markdown's `> header` line: every header of every section, in document
     /// order, deduped, joined with " | " — the JSON's `annotations.headers`.
     pub md_header: String,
+    /// Markdown: every footer, joined as the headers are.
+    pub md_footer: String,
+    /// Markdown: the reviewers' comments, as `(author, text)`.
+    pub md_comments: Vec<(Option<String>, String)>,
 }
 
 /// Which side reads a consumer needs.
@@ -104,8 +108,10 @@ impl Source {
                     .as_deref()
                     .map(super::to_markdown::parse_rels_xml)
                     .unwrap_or_default();
-                let (headers, _) = read_sections(&mut archive, &section_refs);
+                let (headers, footers) = read_sections(&mut archive, &section_refs);
                 aux.md_header = header_line(&headers);
+                aux.md_footer = header_line(&footers);
+                aux.md_comments = comment_lines(&super::json::read_comments(&mut archive));
             }
         }
         Ok(Source {
@@ -133,7 +139,16 @@ pub(super) fn running(parts: &[HeaderFooter]) -> Option<String> {
         .map(|h| h.text.clone())
 }
 
-/// Markdown's header line: every header, in document order, deduped.
+pub(super) fn comment_lines(
+    comments: &[crate::document::Comment],
+) -> Vec<(Option<String>, String)> {
+    comments
+        .iter()
+        .map(|c| (c.author.clone(), c.text.clone()))
+        .collect()
+}
+
+/// Markdown's header (or footer) line: every one, in document order, deduped.
 pub(super) fn header_line(headers: &[HeaderFooter]) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for h in headers {

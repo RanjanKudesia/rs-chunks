@@ -5,6 +5,7 @@
 //! relationships, notes, comments and per-section headers/footers.
 
 mod annotations;
+pub(super) use annotations::read_comments;
 mod assemble;
 mod table;
 

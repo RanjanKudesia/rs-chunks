@@ -13,7 +13,7 @@ use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumbe
 use super::lower_table::{chart_text, grid, table_images};
 use super::notes::NoteRef;
 use super::runs::Runs;
-use super::source::{header_line, running, Aux, Source};
+use super::source::{comment_lines, header_line, running, Aux, Source};
 use super::table_render::render_table_markdown;
 
 /// Lower a document. Only the DOCX family is lowered: other formats will each
@@ -46,6 +46,8 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         footer_text: running(&a.footers),
         hyperlinks: l.links,
         md_header: header_line(&a.headers),
+        md_footer: header_line(&a.footers),
+        md_comments: comment_lines(&a.comments),
     };
     Ok(Source {
         blocks: super::block_api::join_heading_lines(l.out),
