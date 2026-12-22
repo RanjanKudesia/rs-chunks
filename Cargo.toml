@@ -3,7 +3,7 @@
 # The library import name stays `chunks_rs` (see [lib]), so downstream `use
 # chunks_rs::...` is unaffected.
 name = "rs-chunks"
-version = "0.7.0"
+version = "0.7.1"
 edition = "2021"
 description = "Fast, high-fidelity document chunking for RAG — a pure-Rust engine covering 36 file formats (Office, OpenDocument, PDF, email, ebooks, notebooks, and more)."
 authors = ["Ranjan Kudesia <ranjan.kudesia@gmail.com>"]
@@ -29,10 +29,11 @@ name = "chunks_rs"
 # image to return. Disable default features for wasm32 builds; text-less PDFs
 # then report "no text" instead of returning page renders.
 default = ["pdf-native"]
-pdf-native = ["dep:liteparse", "dep:tokio"]
+pdf-native = ["dep:liteparse", "dep:liteparse-pdfium", "dep:liteparse-pdfium-sys", "dep:tokio"]
 
 [package.metadata.docs.rs]
-all-features = true
+# docs.rs builds offline, and pdf-native downloads PDFium at build time.
+no-default-features = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -56,6 +57,10 @@ cfb = "0.10"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
 liteparse = { version = "=2.9.0", default-features = false, optional = true }
+# Not used directly. liteparse 2.9.0 asks for ^1.4.0, but later 1.x releases do
+# not compile with it, so a project without our lock file failed to build.
+liteparse-pdfium = { version = "=1.4.0", optional = true }
+liteparse-pdfium-sys = { version = "=1.4.0", optional = true }
 tokio = { version = "1", features = ["rt"], optional = true }
 mail-parser = { version = "0.11", default-features = false, features = ["full_encoding"] }
 lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
