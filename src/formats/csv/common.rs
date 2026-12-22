@@ -1,5 +1,7 @@
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use serde_json::Value;
+
+use crate::text_encoding::{decode_text, sniffs_utf16};
 use std::fs;
 
 pub const CT_ROW_GROUP: &str = "row_group";
@@ -68,8 +70,12 @@ pub(super) fn decode_to_utf8(bytes: &[u8], encoding: &str) -> Result<String, Str
         // decoded keeps byte-identical output; detection only runs where the old
         // code would have returned an error. That makes this strictly more
         // permissive: no previously-succeeding call changes.
-        CsvEncoding::Auto => Ok(strict(UTF_8, strip_bom(bytes), "utf-8")
-            .unwrap_or_else(|_| crate::text_encoding::decode_text(bytes).0)),
+        // BOM-less UTF-16 of ASCII text is also valid UTF-8, NULs and all, so
+        // it has to be asked about first.
+        CsvEncoding::Auto if sniffs_utf16(bytes) => Ok(decode_text(bytes).0),
+        CsvEncoding::Auto => {
+            Ok(strict(UTF_8, strip_bom(bytes), "utf-8").unwrap_or_else(|_| decode_text(bytes).0))
+        }
         CsvEncoding::Utf8 => strict(UTF_8, bytes, "utf-8"),
         CsvEncoding::Utf8Bom => strict(UTF_8, strip_bom(bytes), "utf-8-bom"),
         // The Encoding Standard reads the label latin-1 as windows-1252.

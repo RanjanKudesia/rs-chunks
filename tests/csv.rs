@@ -143,10 +143,18 @@ fn streaming_with_auto_equals_batch() {
         .into_iter()
         .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
         .collect();
+    // ASCII as BOM-less UTF-16 is valid UTF-8 too.
+    let ascii_utf16: Vec<u8> = text
+        .replace('é', "e")
+        .replace('ü', "u")
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
     let cp1252: Vec<u8> = text.chars().map(|c| c as u8).collect();
     for (name, bytes) in [
         ("utf8", text.into_bytes()),
         ("utf16", utf16),
+        ("utf16-no-mark", ascii_utf16),
         ("cp1252", cp1252),
     ] {
         let path = std::env::temp_dir().join(format!("auto_{name}_{}.csv", std::process::id()));
@@ -158,7 +166,13 @@ fn streaming_with_auto_equals_batch() {
             .collect::<Result<_, _>>()
             .unwrap();
         std::fs::remove_file(&path).unwrap();
-        assert!(batch[0].content.contains("Zürich"), "{name}");
+        let city = if name == "utf16-no-mark" {
+            "Zurich"
+        } else {
+            "Zürich"
+        };
+        assert!(batch[0].content.contains(city), "{name}");
+        assert!(!batch[0].content.contains('\0'), "{name}");
         let pairs = |c: &[chunks_rs::Chunk]| -> Vec<_> {
             c.iter()
                 .map(|c| (c.content.clone(), c.metadata.clone()))

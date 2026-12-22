@@ -20,7 +20,7 @@ use super::common::{
 };
 use crate::chunk::Chunk;
 use crate::error::{ChunkError, Result};
-use crate::text_encoding::decode_ebcdic;
+use crate::text_encoding::{decode_ebcdic, sniffs_utf16, SNIFF_BYTES};
 
 struct RawCsvChunk {
     content: String,
@@ -165,9 +165,10 @@ fn open_decoded(
     use CsvEncoding::{Auto, Cp037, Cp500, Utf8, Utf8Bom};
     let open = || File::open(file_path).map_err(|e| format!("Failed to open file: {e}"));
     let mut resolved = CsvEncoding::parse(encoding)?;
+    // As far as the UTF-16 sniff looks.
     let mut start = Vec::new();
     open()?
-        .take(3)
+        .take(SNIFF_BYTES as u64)
         .read_to_end(&mut start)
         .map_err(|e| format!("Failed to open file: {e}"))?;
     let utf8_bom = start.starts_with(b"\xEF\xBB\xBF");
@@ -177,7 +178,7 @@ fn open_decoded(
         Utf8 | Utf8Bom => utf16_bom,
         Auto => {
             let mut check = DecodingReader::new(open()?, Utf8);
-            io::copy(&mut check, &mut io::sink()).is_err()
+            sniffs_utf16(&start) || io::copy(&mut check, &mut io::sink()).is_err()
         }
         _ => utf8_bom || utf16_bom,
     };

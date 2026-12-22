@@ -29,7 +29,7 @@
 use encoding_rs::{UTF_16BE, UTF_16LE};
 
 /// How many leading bytes the UTF-16 sniff looks at.
-const SNIFF_BYTES: usize = 4096;
+pub(crate) const SNIFF_BYTES: usize = 4096;
 /// Fraction of NULs in one parity class needed to call a file UTF-16.
 const NUL_RATIO: f32 = 0.20;
 
