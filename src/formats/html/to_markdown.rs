@@ -10,6 +10,7 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
 
     for block in blocks {
         let md = match block.block_type {
+            HtmlBlockType::Image => continue,
             HtmlBlockType::Heading => {
                 let level = (block.heading_level as usize).clamp(1, 6);
                 let hashes = "#".repeat(level);

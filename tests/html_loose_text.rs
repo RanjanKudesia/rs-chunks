@@ -189,3 +189,53 @@ fn an_empty_container_still_yields_nothing() {
     );
     assert!(cs.is_empty(), "whitespace produced chunks: {cs:?}");
 }
+
+#[test]
+fn images_are_placed_in_the_structured_document_only() {
+    use chunks_rs::document::Block;
+    let body = r##"<p>Before <img src="a/x.png?v=1" alt="An &amp; B"> after</p>
+        <ul><li>one <a href="#"><img src=y.gif></a></li></ul>
+        <figure><img src="data:image/png;base64,AAAA"><figcaption>Cap</figcaption></figure>
+        <table><tr><td><img src="icon.png"></td><td>v <img src="in.png"></td></tr></table>
+        <div><img src="only.jpg"></div>"##;
+    let p = html_file("images_in_json.html", body);
+    let path = p.to_str().unwrap();
+    let doc = chunks_rs::get_json(path).unwrap();
+    let doc = chunks_rs::document::Document::from_json(&doc).unwrap();
+    let md = chunks_rs::get_markdown(path).unwrap();
+    let _ = std::fs::remove_file(&p);
+    assert!(!md.contains("png") && !doc.to_json().contains("base64"));
+
+    let tag = |b: &Block| match b {
+        Block::Image { alt, name, .. } => format!(
+            "img {} {}",
+            name.as_deref().unwrap_or("-"),
+            alt.as_deref().unwrap_or("-")
+        ),
+        Block::Paragraph { text, .. } => text.clone(),
+        Block::List { .. } => "list".into(),
+        Block::Table { rows, .. } => rows[0]
+            .cells
+            .iter()
+            .map(|c| format!("[{} {}]", c.text, c.blocks.len()))
+            .collect(),
+        _ => "?".into(),
+    };
+    assert_eq!(
+        doc.blocks.iter().map(tag).collect::<Vec<_>>(),
+        [
+            "Before after",
+            "img x.png An & B",
+            "list",
+            "img y.gif -",
+            "img - -",
+            "Cap",
+            // The image-only column holds no text, so it is not a column.
+            "img icon.png -",
+            "[v 1]",
+            "img only.jpg -",
+        ]
+    );
+    let ids: Vec<usize> = doc.blocks.iter().map(|b| b.common().id).collect();
+    assert!(ids.windows(2).all(|w| w[0] < w[1]), "{ids:?}");
+}

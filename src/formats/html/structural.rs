@@ -140,6 +140,7 @@ pub fn build_chunks_from_html_bytes(
                     });
                 }
             }
+            HtmlBlockType::Image => {}
             HtmlBlockType::Paragraph => {
                 if block.content.is_empty() {
                     continue;

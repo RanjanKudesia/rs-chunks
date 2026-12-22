@@ -59,6 +59,18 @@ pub enum HtmlBlockType {
     Code,
     Table,
     List,
+    /// Only the structured document reads these; chunks and markdown do not.
+    Image,
+}
+
+/// An `<img>`: what the structured document records of it.
+#[derive(Debug, Clone, Default)]
+pub struct HtmlImage {
+    pub alt: Option<String>,
+    /// The file name of its `src`; none for a `data:` URI.
+    pub name: Option<String>,
+    /// In a table block: the (row, cell) of the content that holds it.
+    pub cell: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +85,81 @@ pub struct HtmlBlock {
     /// The structured document's id of this block (set by `blocks_of`, and
     /// by `lower` to the document's own): what a chunk's `blocks` lists.
     pub id: usize,
+    /// An image block's one image, or the images in a table's cells.
+    pub images: Vec<HtmlImage>,
+}
+
+fn image_block(image: HtmlImage) -> HtmlBlock {
+    HtmlBlock {
+        block_type: HtmlBlockType::Image,
+        content: String::new(),
+        heading_level: 0,
+        is_ordered: false,
+        id: 0,
+        images: vec![image],
+    }
+}
+
+fn image_of(tag: &str) -> HtmlImage {
+    let lower = tag.to_ascii_lowercase();
+    let lower = &lower[..lower.len() - 1];
+    let value = |name| super::json::attr(tag, 0, lower, name).map(|v| decode_html_entities(&v));
+    HtmlImage {
+        alt: value("alt")
+            .map(|v| collapse_whitespace(&v))
+            .filter(|v| !v.is_empty()),
+        name: value("src").and_then(|src| {
+            let src = src.trim();
+            if src
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+            {
+                return None;
+            }
+            let path = src.split(['?', '#']).next()?;
+            let name = path.rsplit(['/', '\\']).next()?;
+            (!name.is_empty()).then(|| name.to_string())
+        }),
+        cell: None,
+    }
+}
+
+/// The `<img>`s of a piece of markup, each with whether text comes before it.
+fn images_in(html: &str) -> Vec<(HtmlImage, bool)> {
+    let mut out = Vec::new();
+    let mut seen_text = false;
+    let mut i = 0usize;
+    while i < html.len() {
+        if html.as_bytes()[i] != b'<' {
+            let end = html[i..].find('<').map_or(html.len(), |k| i + k);
+            seen_text = seen_text || !decode_html_entities(&html[i..end]).trim().is_empty();
+            i = end;
+            continue;
+        }
+        if let Some(after) = skip_non_element_markup(html, i) {
+            i = after;
+            continue;
+        }
+        let Some(tag) = parse_tag_at(html, i) else {
+            seen_text = true;
+            i += 1;
+            continue;
+        };
+        if !tag.is_closing && tag.name == "img" {
+            out.push((image_of(&html[i..tag.end]), seen_text));
+        }
+        i = if !tag.is_closing && is_ignored_container(&tag.name) {
+            if is_rawtext_element(&tag.name) {
+                find_rawtext_end(html, tag.end, &tag.name)
+            } else {
+                find_matching_tag_end(html, tag.end, &tag.name)
+            }
+            .unwrap_or(html.len())
+        } else {
+            tag.end
+        };
+    }
+    out
 }
 
 // ── Chunk output ──────────────────────────────────────────────────────────────
@@ -545,6 +632,8 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
     // still win: this flushes before one starts and resumes after it ends, so
     // nesting and document order are unchanged.
     let mut loose = String::new();
+    // Images met after some of the loose text: they follow its paragraph.
+    let mut pending: Vec<HtmlBlock> = Vec::new();
 
     macro_rules! flush_loose {
         () => {
@@ -557,9 +646,11 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                         heading_level: 0,
                         is_ordered: false,
                         id: 0,
+                        images: Vec::new(),
                     });
                 }
             }
+            blocks.append(&mut pending);
             loose.clear();
         };
     }
@@ -617,6 +708,16 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
             i = tag.end;
             continue;
         }
+        if tag.name == "img" {
+            let image = image_block(image_of(&html[i..tag.end]));
+            if loose.trim().is_empty() {
+                blocks.push(image);
+            } else {
+                pending.push(image);
+            }
+            i = tag.end;
+            continue;
+        }
         let Some(block_type) = tag_to_block_type(&tag.name) else {
             if breaks_line_when_loose(&tag.name) && !loose.ends_with('\n') {
                 loose.push('\n');
@@ -630,18 +731,39 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
         // An omitted end tag used to discard the whole block: w3c_html40_cover.htm
         // yielded 611 characters out of 53 KB. Infer the implicit close instead.
         let (end, _explicit) = find_block_end(html, tag.end, &tag.name);
-        if let Some(content) = extract_block_content(&html[i..end], &tag.name, block_type) {
-            if !content.is_empty() {
-                let heading_level = heading_level_from_tag(&tag.name);
-                blocks.push(HtmlBlock {
-                    block_type,
-                    content,
-                    heading_level,
-                    is_ordered: tag.name == "ol",
-                    id: 0,
-                });
+        let raw = &html[i..end];
+        let mut cell_images = Vec::new();
+        // `before` and `after` the block: the images it cannot hold itself.
+        let (content, before, after) = if block_type == HtmlBlockType::Table {
+            let mut outside = (Vec::new(), Vec::new());
+            let content = render_table_with(raw, "\n", Some((&mut cell_images, &mut outside)));
+            // With no text there is no table block to hold them.
+            if content.is_none() {
+                outside.0 = images_in(raw).into_iter().map(|(img, _)| img).collect();
             }
+            (content, outside.0, outside.1)
+        } else {
+            let (after, before): (Vec<_>, Vec<_>) =
+                images_in(raw).into_iter().partition(|(_, after)| *after);
+            let images = |v: Vec<(HtmlImage, bool)>| v.into_iter().map(|(img, _)| img).collect();
+            (
+                extract_block_content(raw, &tag.name, block_type),
+                images(before),
+                images(after),
+            )
+        };
+        blocks.extend(before.into_iter().map(image_block));
+        if let Some(content) = content.filter(|c| !c.is_empty()) {
+            blocks.push(HtmlBlock {
+                block_type,
+                content,
+                heading_level: heading_level_from_tag(&tag.name),
+                is_ordered: tag.name == "ol",
+                id: 0,
+                images: cell_images,
+            });
         }
+        blocks.extend(after.into_iter().map(image_block));
         i = end;
     }
     flush_loose!();
@@ -657,8 +779,10 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
 fn bound_block_size(blocks: Vec<HtmlBlock>) -> Vec<HtmlBlock> {
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
-        if matches!(block.block_type, HtmlBlockType::Table | HtmlBlockType::Code)
-            || block.content.chars().count() <= MAX_CHUNK_CHARS
+        if matches!(
+            block.block_type,
+            HtmlBlockType::Table | HtmlBlockType::Code | HtmlBlockType::Image
+        ) || block.content.chars().count() <= MAX_CHUNK_CHARS
         {
             out.push(block);
             continue;
@@ -672,6 +796,7 @@ fn bound_block_size(blocks: Vec<HtmlBlock>) -> Vec<HtmlBlock> {
                 heading_level: block.heading_level,
                 is_ordered: block.is_ordered,
                 id: 0,
+                images: Vec::new(),
             });
         }
     }
@@ -721,7 +846,8 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
                 Some(items.join("\n"))
             }
         }
-        HtmlBlockType::Table => render_table(raw),
+        HtmlBlockType::Table => render_table_with(raw, "\n", None),
+        HtmlBlockType::Image => None,
     }
 }
 
@@ -817,24 +943,33 @@ fn extract_blocks_skipping_nested<'a>(html: &'a str, tag: &str, container: &str)
     out
 }
 
+/// Images outside a table's cells: before it and after it.
+type Outside = (Vec<HtmlImage>, Vec<HtmlImage>);
+
 /// Render one `<table>` as `cell | cell` rows, one row per line.
 ///
 /// Nested tables are rendered in place, inside the cell that holds them,
 /// instead of leaking their rows into the parent and losing their cell
 /// separators (TECH_DEBT #24).
-fn render_table(raw: &str) -> Option<String> {
-    render_table_with(raw, "\n")
-}
-
+///
 /// `row_sep` is `"\n"` at the top level, so one row reads as one line. A table
 /// nested inside a cell uses `" / "` instead: its rows must stay on the parent
 /// row's line, or a single outer row looks like several.
-fn render_table_with(raw: &str, row_sep: &str) -> Option<String> {
+///
+/// `images`, when asked for, gets those of the cells the text keeps (each
+/// with its `cell`) and, apart, those of dropped cells and the caption.
+fn render_table_with(
+    raw: &str,
+    row_sep: &str,
+    images: Option<(&mut Vec<HtmlImage>, &mut Outside)>,
+) -> Option<String> {
     let inner = extract_inner_html(raw, "table").unwrap_or_else(|| raw.to_string());
     // Each row's texts with the column they start in, spans counted, so a value
     // stays under its heading whatever is empty or merged before it.
     let mut rows: Vec<Vec<(usize, String)>> = Vec::new();
     let mut held: std::collections::HashMap<usize, usize> = Default::default();
+    // (row, column, image).
+    let mut found: Vec<(usize, usize, HtmlImage)> = Vec::new();
     for tr_raw in extract_blocks_skipping_nested(&inner, "tr", "table") {
         let mut raws = extract_blocks_skipping_nested(tr_raw, "th", "table");
         raws.extend(extract_blocks_skipping_nested(tr_raw, "td", "table"));
@@ -842,9 +977,17 @@ fn render_table_with(raw: &str, row_sep: &str) -> Option<String> {
         let mut row = Vec::new();
         let mut spanned = Vec::new();
         let mut at = 0usize;
+        let first_image = found.len();
         for cell_raw in raws {
             while held.contains_key(&at) {
                 at += 1;
+            }
+            if images.is_some() {
+                found.extend(
+                    images_in(cell_raw)
+                        .into_iter()
+                        .map(|(img, _)| (rows.len(), at, img)),
+                );
             }
             let text = cell_text(cell_raw);
             if !text.is_empty() {
@@ -865,6 +1008,11 @@ fn render_table_with(raw: &str, row_sep: &str) -> Option<String> {
         });
         if !row.is_empty() {
             rows.push(row);
+        } else {
+            // The row is not kept: its images are in no cell.
+            found[first_image..]
+                .iter_mut()
+                .for_each(|f| f.1 = usize::MAX);
         }
     }
     // Columns with no text in any row are layout, not data.
@@ -874,6 +1022,12 @@ fn render_table_with(raw: &str, row_sep: &str) -> Option<String> {
     // ponytail: past a million cells a hostile page's padding would outgrow
     // its text many times over, so such a table is left unaligned.
     let aligned = columns.len().saturating_mul(rows.len()) <= 1_000_000;
+    // Where each row's cells ended up, for the images in them.
+    let mut texts: Vec<Vec<String>> = Vec::new();
+    let starts: Vec<Vec<usize>> = rows
+        .iter()
+        .map(|row| row.iter().map(|(at, _)| *at).collect())
+        .collect();
     let rows: Vec<String> = rows
         .into_iter()
         .map(|row| {
@@ -884,9 +1038,40 @@ fn render_table_with(raw: &str, row_sep: &str) -> Option<String> {
                 }
                 cells.push(text);
             }
-            cells.join(" | ")
+            let line = cells.join(" | ");
+            if !found.is_empty() {
+                texts.push(cells);
+            }
+            line
         })
         .collect();
+    if let Some((in_cells, outside)) = images {
+        for cap in extract_blocks_skipping_nested(&inner, "caption", "table") {
+            outside
+                .0
+                .extend(images_in(cap).into_iter().map(|(img, _)| img));
+        }
+        for (row, at, mut image) in found {
+            let cell = texts.get(row).and_then(|cells| {
+                let i = if aligned {
+                    columns.binary_search(&at).ok()?
+                } else {
+                    starts[row].iter().position(|&c| c == at)?
+                };
+                // A cell's own " | " splits it when the row is split again.
+                let before = cells.get(..i).filter(|_| i < cells.len())?;
+                Some(before.iter().map(|c| 1 + c.matches(" | ").count()).sum())
+            });
+            match cell {
+                Some(cell) => {
+                    image.cell = Some((row, cell));
+                    in_cells.push(image);
+                }
+                None if row == 0 => outside.0.push(image),
+                None => outside.1.push(image),
+            }
+        }
+    }
     (!rows.is_empty()).then(|| rows.join(row_sep))
 }
 
@@ -923,7 +1108,7 @@ fn cell_text(raw: &str) -> String {
     parts.extend(
         nested_tables
             .iter()
-            .filter_map(|t| render_table_with(t, " / ")),
+            .filter_map(|t| render_table_with(t, " / ", None)),
     );
     parts.retain(|p| !p.is_empty());
     parts.join(" ")

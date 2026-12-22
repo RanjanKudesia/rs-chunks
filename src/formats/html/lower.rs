@@ -13,6 +13,7 @@ pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Ve
         heading_level,
         is_ordered,
         id: 0,
+        images: Vec::new(),
     };
     blocks
         .into_iter()

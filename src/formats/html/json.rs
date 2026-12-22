@@ -9,7 +9,9 @@
 
 use crate::document::{Block, Cell, Common, Document, ListItem, Location, Metadata, Row, SCHEMA};
 
-use super::common::{collapse_whitespace, decode_html_entities, HtmlBlock, HtmlBlockType};
+use super::common::{
+    collapse_whitespace, decode_html_entities, HtmlBlock, HtmlBlockType, HtmlImage,
+};
 
 #[derive(Default)]
 pub(crate) struct Builder {
@@ -31,6 +33,14 @@ impl Builder {
                 ..Location::default()
             },
             ..Common::default()
+        }
+    }
+
+    fn image(&mut self, image: &HtmlImage, chapter: Option<u32>) -> Block {
+        Block::Image {
+            common: self.common(chapter),
+            alt: image.alt.clone(),
+            name: image.name.clone(),
         }
     }
 
@@ -91,7 +101,7 @@ impl Builder {
                 }
                 HtmlBlockType::Table => {
                     let common = self.common(chapter);
-                    let rows = b
+                    let mut rows: Vec<Row> = b
                         .content
                         .split('\n')
                         .map(|r| Row {
@@ -108,7 +118,22 @@ impl Builder {
                             header: false,
                         })
                         .collect();
+                    for image in &b.images {
+                        let block = self.image(image, chapter);
+                        if let Some(cell) = image
+                            .cell
+                            .and_then(|(r, c)| rows.get_mut(r)?.cells.get_mut(c))
+                        {
+                            cell.blocks.push(block);
+                        }
+                    }
                     self.out.push(Block::Table { common, rows });
+                }
+                HtmlBlockType::Image => {
+                    for image in &b.images {
+                        let block = self.image(image, chapter);
+                        self.out.push(block);
+                    }
                 }
             }
         }
@@ -170,7 +195,7 @@ fn head_metadata(text: &str) -> Metadata {
 
 /// The value of attribute `name` in the tag starting at `at` (`tag` is that
 /// tag, lowercased), quoted or bare, from the original text.
-fn attr(text: &str, at: usize, tag: &str, name: &str) -> Option<String> {
+pub(super) fn attr(text: &str, at: usize, tag: &str, name: &str) -> Option<String> {
     let mut from = 0;
     while let Some(i) = tag[from..].find(name) {
         let i = from + i;
@@ -185,7 +210,7 @@ fn attr(text: &str, at: usize, tag: &str, name: &str) -> Option<String> {
         return Some(match raw.chars().next() {
             Some(q @ ('"' | '\'')) => raw[1..].split(q).next().unwrap_or("").to_string(),
             _ => raw
-                .split(|c: char| c.is_ascii_whitespace() || c == '/')
+                .split(|c: char| c.is_ascii_whitespace() || c == '>')
                 .next()
                 .unwrap_or("")
                 .to_string(),
