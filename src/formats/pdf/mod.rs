@@ -37,6 +37,8 @@ pub(crate) mod regions;
 pub mod stream;
 pub(crate) mod type1;
 
+use std::collections::HashMap;
+
 use crate::chunk::Chunk;
 use crate::error::{ChunkError, Result};
 use crate::formats::md::origins::BlockIds;
@@ -58,6 +60,55 @@ fn pdf_loaded(
         records: None,
         ids,
     }
+}
+
+/// First and last page (1-based) of something.
+pub(crate) type PageSpan = (u32, u32);
+
+/// Which pages each of a PDF's structured-document blocks, and each of its
+/// images, is on.
+#[derive(Default)]
+pub(crate) struct Pages {
+    pub blocks: HashMap<usize, PageSpan>,
+    pub images: HashMap<String, PageSpan>,
+}
+
+pub(crate) fn widen<K: std::hash::Hash + Eq>(map: &mut HashMap<K, PageSpan>, key: K, page: u32) {
+    let span = map.entry(key).or_insert((page, page));
+    *span = (span.0.min(page), span.1.max(page));
+}
+
+/// Set a chunk's `page_start` and `page_end` from the pages of what it holds.
+/// Neither is written when none of it has a page.
+pub(crate) fn put_pages(
+    metadata: &mut serde_json::Value,
+    spans: impl IntoIterator<Item = PageSpan>,
+) {
+    let span = spans
+        .into_iter()
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+    if let (serde_json::Value::Object(map), Some((start, end))) = (metadata, span) {
+        map.insert("page_start".into(), start.into());
+        map.insert("page_end".into(), end.into());
+    }
+}
+
+/// Say which pages each chunk holds: a text chunk by its `blocks`, an image
+/// chunk by its `image_name`.
+fn paged(mut chunks: Vec<Chunk>, pages: &Pages) -> Vec<Chunk> {
+    for chunk in &mut chunks {
+        let m = &chunk.metadata;
+        let spans: Vec<PageSpan> = match (m["blocks"].as_array(), m["image_name"].as_str()) {
+            (Some(ids), _) => ids
+                .iter()
+                .filter_map(|id| pages.blocks.get(&(id.as_u64()? as usize)).copied())
+                .collect(),
+            (None, Some(name)) => pages.images.get(name).copied().into_iter().collect(),
+            _ => Vec::new(),
+        };
+        put_pages(&mut chunk.metadata, spans);
+    }
+    chunks
 }
 
 /// Chunk PDF markdown produced by some other parser. `mode` is the usual
@@ -126,7 +177,7 @@ pub(crate) fn headings_for(mode: &str) -> parse::Headings {
 }
 
 /// For chunks, which name the structured document's blocks.
-fn load_for_chunks(bytes: &[u8], want_images: bool, mode: &str) -> Result<Loaded> {
+fn load_for_chunks(bytes: &[u8], want_images: bool, mode: &str) -> Result<(Loaded, Pages)> {
     load(bytes, want_images, headings_for(mode), true)
 }
 
@@ -135,8 +186,9 @@ fn load(
     want_images: bool,
     headings: parse::Headings,
     want_ids: bool,
-) -> Result<Loaded> {
-    let parsed = parse::parse(bytes, want_images, headings, want_ids).map_err(ChunkError::Parse)?;
+) -> Result<(Loaded, Pages)> {
+    let mut parsed =
+        parse::parse(bytes, want_images, headings, want_ids).map_err(ChunkError::Parse)?;
     let mut images = parsed.images;
     // A document with pictures and no prose renders as nothing but `![](…)`
     // references. That is not text, and reporting it as such would hide a
@@ -155,6 +207,10 @@ fn load(
     if markdown.trim().is_empty() && images.is_empty() {
         if want_images && parsed.total_pages > 0 {
             images = page_render::render_pages(bytes)?;
+            // One picture per page, in page order.
+            for (page, (name, _)) in (1..).zip(&images) {
+                widen(&mut parsed.pages.images, name.clone(), page);
+            }
         }
         if images.is_empty() {
             // Name the actual cause. "scanned or image-only" was returned for
@@ -170,7 +226,10 @@ fn load(
             ));
         }
     }
-    Ok(pdf_loaded(markdown, images, parsed.total_pages, parsed.ids))
+    Ok((
+        pdf_loaded(markdown, images, parsed.total_pages, parsed.ids),
+        parsed.pages,
+    ))
 }
 
 /// First few reasons, so a 500-image document does not produce a 500-line error.
@@ -249,20 +308,23 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    pipeline::chunk(
-        &load_for_chunks(bytes, false, mode)?,
+    let (loaded, pages) = load_for_chunks(bytes, false, mode)?;
+    let chunks = pipeline::chunk(
+        &loaded,
         mode,
         window_size,
         overlap,
         sentences_per_chunk,
         paragraphs_per_page,
-    )
+    )?;
+    Ok(paged(chunks, &pages))
 }
 
 pub fn chunk_with_options(file_path: &str, opts: &ChunkOptions) -> Result<Vec<Chunk>> {
     {
         let mode = crate::formats::pipeline::mode_str(opts.mode)?;
-        pipeline::chunk_opts(&load_for_chunks(&read(file_path)?, false, mode)?, opts)
+        let (loaded, pages) = load_for_chunks(&read(file_path)?, false, mode)?;
+        Ok(paged(pipeline::chunk_opts(&loaded, opts)?, &pages))
     }
 }
 
@@ -292,14 +354,16 @@ pub fn chunk_with_images_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
-    pipeline::chunk_with_images(
-        &load_for_chunks(bytes, true, mode)?,
+    let (loaded, pages) = load_for_chunks(bytes, true, mode)?;
+    let (chunks, images) = pipeline::chunk_with_images(
+        &loaded,
         mode,
         window_size,
         overlap,
         sentences_per_chunk,
         paragraphs_per_page,
-    )
+    )?;
+    Ok((paged(chunks, &pages), images))
 }
 
 pub fn to_markdown(file_path: &str) -> Result<String> {
@@ -307,7 +371,9 @@ pub fn to_markdown(file_path: &str) -> Result<String> {
 }
 
 pub fn to_markdown_from_bytes(bytes: &[u8]) -> Result<String> {
-    Ok(load(bytes, false, parse::Headings::Ranked, false)?.markdown)
+    Ok(load(bytes, false, parse::Headings::Ranked, false)?
+        .0
+        .markdown)
 }
 
 pub fn to_markdown_with_images(file_path: &str) -> Result<crate::chunk::MarkdownWithImages> {
@@ -317,7 +383,7 @@ pub fn to_markdown_with_images(file_path: &str) -> Result<crate::chunk::Markdown
 pub fn to_markdown_with_images_from_bytes(
     bytes: &[u8],
 ) -> Result<crate::chunk::MarkdownWithImages> {
-    let loaded = load(bytes, true, parse::Headings::Ranked, false)?;
+    let (loaded, _) = load(bytes, true, parse::Headings::Ranked, false)?;
     Ok((loaded.markdown, loaded.images))
 }
 
@@ -376,14 +442,15 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    pipeline::chunk(
+    let chunks = pipeline::chunk(
         &lower::loaded(doc),
         mode,
         window_size,
         overlap,
         sentences_per_chunk,
         paragraphs_per_page,
-    )
+    )?;
+    Ok(paged(chunks, &lower::pages(doc)))
 }
 
 /// Markdown for a PDF structured document; equals `get_markdown` on the file.

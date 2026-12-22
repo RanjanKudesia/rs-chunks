@@ -34,6 +34,8 @@ pub(crate) struct Parsed {
     pub markdown: String,
     /// Which of the structured document's blocks the markdown came from.
     pub ids: BlockIds,
+    /// Where those blocks, and the images, are.
+    pub pages: super::Pages,
     pub images: crate::chunk::ExtractedImages,
     pub total_pages: usize,
     /// Whether any *text* was extracted. A document whose pages hold nothing but
@@ -161,14 +163,6 @@ impl Reader {
     #[allow(dead_code)]
     pub fn pages_rendered(&self) -> usize {
         self.next_to_render
-    }
-
-    /// Render the next page, or `None` once every page has been read. A blank
-    /// page yields an empty string rather than being skipped, so the caller
-    /// decides what an empty page means.
-    pub fn next_page(&mut self) -> Option<String> {
-        self.next_page_items()
-            .map(|(_, items)| markdown::page(&items))
     }
 
     /// The next page's content in reading order — blocks and placed images —
@@ -344,8 +338,8 @@ pub(crate) fn parse(
     let total_pages = reader.total_pages();
 
     let mut doc = Assembled::default();
+    let mut ids = super::json::Numbering::default();
     if want_ids {
-        let mut ids = super::json::Numbering::default();
         while let Some(parts) = reader.next_page_parts(headings, &mut ids) {
             markdown::add_page(&mut doc, parts);
         }
@@ -370,6 +364,7 @@ pub(crate) fn parse(
         } else {
             BlockIds::Unknown
         },
+        pages: ids.pages,
         images,
         total_pages,
         has_text: reader.has_text(),

@@ -38,12 +38,12 @@ use std::collections::VecDeque;
 
 use crate::chunk::Chunk;
 use crate::error::{ChunkError, Result};
-use crate::formats::md::block_stream::{resume_point, BlockStream};
-use crate::formats::md::common::MIN_CHUNK_CHARS;
+use crate::formats::md::block_stream::BlockStream;
+use crate::formats::md::common::{is_blank, MdBlock, MIN_CHUNK_CHARS};
 use crate::formats::md::structural::{ProseMerger, StructuralBuilder};
 use crate::formats::pipeline;
 
-use super::markdown::PAGE_SEPARATOR;
+use super::markdown::{self, PAGE_SEPARATOR};
 use super::{author_block, parse};
 
 /// How many chunks may sit between the worker and the consumer. Big enough that
@@ -100,13 +100,17 @@ struct Incremental {
     reader: parse::Reader,
     metadata: serde_json::Value,
     total_pages: usize,
-    /// Page markdown not yet cut at a blank line.
-    pending: String,
+    /// Pages read but not yet parsed, with their page numbers.
+    pending: Vec<(u32, String)>,
     blocks: BlockStream,
     builder: StructuralBuilder,
     merger: ProseMerger,
     queue: VecDeque<Chunk>,
-    wrote_a_page: bool,
+    /// The page of each block parsed so far, by block index; `None` for one
+    /// that puts no text in a chunk.
+    block_pages: Vec<Option<super::PageSpan>>,
+    /// The first and the latest page whose text is not all parsed yet.
+    open: Option<super::PageSpan>,
     drained: bool,
 }
 
@@ -122,42 +126,55 @@ impl Incremental {
             // chunk carry its `document_metadata` before the document is read.
             metadata: serde_json::json!({ "source_type": "pdf", "total_pages": total_pages }),
             total_pages,
-            pending: String::new(),
+            pending: Vec::new(),
             blocks: BlockStream::new(),
             builder: StructuralBuilder::new(),
             merger: ProseMerger::new(),
             queue: VecDeque::new(),
-            wrote_a_page: false,
+            block_pages: Vec::new(),
+            open: None,
             drained: false,
         })
     }
 
-    /// Consume the buffered markdown, emitting whatever it completed.
-    fn drain(&mut self, flush: bool) {
-        let cut = if flush {
-            self.pending.len()
-        } else {
-            resume_point(&self.pending)
-        };
-        if cut == 0 {
-            return;
-        }
-        let rest = self.pending.split_off(cut);
-        let ready = std::mem::replace(&mut self.pending, rest);
-        // A byline table never straddles a cut — `PAGE_SEPARATOR` puts a blank
-        // line and a rule between pages, `table_at` needs consecutive rows, and
-        // a cut only ever lands after a blank line — so normalising each cut is
-        // the same as normalising the whole document. Checked across the corpus
-        // by `stream_matches_batch_for_every_mode`, which compares metadata as
-        // well as content and would fail on any fixture where it is not.
-        let normalized = author_block::normalize(&ready);
-        for block in self.blocks.push(&normalized) {
+    /// Hand parsed blocks to the builder, noting the pages they are on.
+    fn advance(&mut self, blocks: Vec<MdBlock>) {
+        for block in blocks {
+            let pages = self.open.filter(|_| !is_blank(&block));
+            self.block_pages.push(pages);
             self.builder.advance(block);
         }
-        if flush {
-            for block in self.blocks.finish() {
-                self.builder.advance(block);
+    }
+
+    /// Parse `text`, which belongs to `page` (the rule between pages to none).
+    fn feed(&mut self, text: &str, page: Option<u32>) {
+        if let Some(page) = page {
+            self.open = Some((self.open.map_or(page, |o| o.0), page));
+        }
+        let blocks = self.blocks.push(text);
+        self.advance(blocks);
+        if self.blocks.is_drained() {
+            self.open = None;
+        }
+    }
+
+    /// Consume the buffered pages, emitting whatever they completed.
+    fn drain(&mut self, flush: bool) {
+        for (page, text) in std::mem::take(&mut self.pending) {
+            // The separator goes in pieces so each block keeps its own page.
+            if !self.block_pages.is_empty() || self.open.is_some() {
+                let (end, rule) = PAGE_SEPARATOR.split_at(2);
+                self.feed(end, None);
+                self.feed(rule, None);
             }
+            // A byline table never straddles pages, so normalising each page
+            // is the same as normalising the whole document. Checked across
+            // the corpus by `stream_matches_batch_for_every_mode`.
+            self.feed(&author_block::normalize(&text), Some(page));
+        }
+        if flush {
+            let blocks = self.blocks.finish();
+            self.advance(blocks);
         }
         let finished = if flush {
             self.builder.finish()
@@ -177,7 +194,13 @@ impl Incremental {
     }
 
     fn emit(&mut self, record: crate::formats::md::common::SpannedRecord) {
-        let rec = pipeline::stamp(record, &self.metadata, None);
+        let span = record.blocks;
+        let mut rec = pipeline::stamp(record, &self.metadata, None);
+        let pages = span.and_then(|(a, b)| self.block_pages.get(a..=b));
+        super::put_pages(
+            &mut rec.metadata,
+            pages.unwrap_or_default().iter().copied().flatten(),
+        );
         self.queue.push_back(Chunk::new(
             rec.content,
             rec.content_type.as_str(),
@@ -194,15 +217,15 @@ impl Incremental {
             if self.drained {
                 return None;
             }
-            match self.reader.next_page() {
-                Some(page) => {
+            let next = self
+                .reader
+                .next_page_items()
+                .map(|(number, items)| (number as u32, markdown::page(&items)));
+            match next {
+                Some((number, page)) => {
                     // A blank page contributes nothing, exactly as `parse` skips it.
                     if !page.trim().is_empty() {
-                        if self.wrote_a_page {
-                            self.pending.push_str(PAGE_SEPARATOR);
-                        }
-                        self.wrote_a_page = true;
-                        self.pending.push_str(&page);
+                        self.pending.push((number, page));
                     }
                     // Nothing may be emitted until the document is known to
                     // have text *somewhere*: batch throws the whole markdown
@@ -242,9 +265,8 @@ impl Incremental {
 
 impl Deferred {
     fn run(&self) -> Result<Vec<Chunk>> {
-        let loaded = super::load_for_chunks(&self.bytes, false, &self.mode)?;
-        pipeline::chunk(
-            &loaded,
+        super::chunk_from_bytes(
+            &self.bytes,
             &self.mode,
             self.window_size,
             self.overlap,

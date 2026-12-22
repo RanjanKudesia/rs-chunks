@@ -49,6 +49,11 @@ impl BlockStream {
         self.emit(&ready)
     }
 
+    /// Whether every piece pushed so far has come out as blocks.
+    pub fn is_drained(&self) -> bool {
+        self.pending.trim().is_empty()
+    }
+
     /// Yield whatever is left. The tail has no blank line after it, so nothing
     /// else can be waiting on one.
     pub fn finish(&mut self) -> Vec<MdBlock> {

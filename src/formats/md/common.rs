@@ -868,7 +868,7 @@ pub(crate) fn split_cells(row: &str) -> Vec<&str> {
 
 /// Whether a block's text is all markup (`<br>`, `</div>`, a bare image), so
 /// a chunk whose span covers it holds nothing of it.
-pub(super) fn is_blank(b: &MdBlock) -> bool {
+pub(crate) fn is_blank(b: &MdBlock) -> bool {
     if !matches!(b.block_type, MdBlockType::Paragraph | MdBlockType::List) {
         return false;
     }

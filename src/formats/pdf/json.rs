@@ -61,6 +61,8 @@ pub(crate) struct Numbering {
     next: usize,
     /// The list being continued: its page, whether it is ordered, its id.
     list: Option<(u32, bool, usize)>,
+    /// The pages of the blocks and images placed so far.
+    pub pages: super::Pages,
 }
 
 /// An item's place in the document: the top-level block it is or goes into,
@@ -87,6 +89,9 @@ impl Numbering {
         if !shows {
             return None;
         }
+        if let Item::Image(name) = item {
+            super::widen(&mut self.pages.images, name.clone(), page);
+        }
         let mut take = || {
             self.next += 1;
             self.next - 1
@@ -97,16 +102,16 @@ impl Numbering {
             let id = open.map_or_else(&mut take, |(_, _, id)| id);
             let own = take();
             self.list = Some((page, ordered, id));
+            super::widen(&mut self.pages.blocks, id, page);
             return Some(Place {
                 id,
                 item: Some((own, open.is_none())),
             });
         }
         self.list = None;
-        Some(Place {
-            id: take(),
-            item: None,
-        })
+        let id = take();
+        super::widen(&mut self.pages.blocks, id, page);
+        Some(Place { id, item: None })
     }
 }
 
