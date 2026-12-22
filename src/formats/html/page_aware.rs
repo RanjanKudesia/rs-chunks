@@ -6,8 +6,7 @@ use super::common::{
 };
 
 struct PageAccum {
-    parts: Vec<String>,
-    ids: Vec<usize>,
+    parts: Vec<(usize, String)>,
     section_heading: Option<String>,
     heading_path: Vec<String>,
     break_type: &'static str,
@@ -16,15 +15,13 @@ impl PageAccum {
     fn new(sh: Option<String>, hp: Vec<String>, bt: &'static str) -> Self {
         PageAccum {
             parts: Vec::new(),
-            ids: Vec::new(),
             section_heading: sh,
             heading_path: hp,
             break_type: bt,
         }
     }
     fn push(&mut self, s: String, id: usize) {
-        self.parts.push(s);
-        self.ids.push(id);
+        self.parts.push((id, s));
     }
     fn len(&self) -> usize {
         self.parts.len()
@@ -32,8 +29,10 @@ impl PageAccum {
     fn is_empty(&self) -> bool {
         self.parts.is_empty()
     }
-    fn into_content(self) -> String {
-        self.parts.join("\n\n")
+    /// The page's text, cut where it is over the chunk size limit.
+    fn into_pieces(self) -> Vec<(String, Vec<usize>)> {
+        let parts: Vec<_> = self.parts.iter().map(|(id, s)| (*id, s.as_str())).collect();
+        crate::shared::cap_parts(&parts, "\n\n")
     }
 }
 
@@ -60,14 +59,14 @@ pub fn build_page_aware_chunks(
                 let bt = a.break_type;
                 let sh = a.section_heading.clone();
                 let hp = a.heading_path.clone();
-                let blocks = a.ids.clone();
-                let content = a.into_content();
-                result.push(ChunkRecordInput {
+                for (content, blocks) in a.into_pieces() {
+                    result.push(ChunkRecordInput {
                     content_type: ContentType::PageAware, content,
                     metadata: json!({ "page_break_type": bt, "paragraph_count": pc, "section_heading": sh, "heading_path": hp, "chunk_index": *ci, "document_metadata": { "source_type": "html", "total_input_blocks": total } }),
                     blocks,
                 });
-                *ci += 1;
+                    *ci += 1;
+                }
             }
         }
     };

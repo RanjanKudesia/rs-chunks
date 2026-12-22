@@ -7,9 +7,8 @@ use std::ops::Range;
 
 use super::provenance::split_ids;
 use super::structural_model::{
-    ChunkRecordInput, ContentType, DocumentElement, MAX_SECTION_CHARS, MAX_TABLE_CHARS,
-    SEMANTIC_SPLIT_MAX_BYTES, SHORT_AGGREGATE_CHUNK_OVERLAP, SHORT_AGGREGATE_CHUNK_SIZE,
-    TABLE_HEADER_LINES,
+    ChunkRecordInput, ContentType, DocumentElement, MAX_SECTION_CHARS, SEMANTIC_SPLIT_MAX_BYTES,
+    SHORT_AGGREGATE_CHUNK_OVERLAP, SHORT_AGGREGATE_CHUNK_SIZE,
 };
 use super::structural_text::{recursive_char_ranges, semantic_chunks};
 
@@ -83,24 +82,23 @@ pub(super) fn build_chunks_from_elements(
                     for b in &bullets {
                         collect_element_refs(b, footnote_map, endnote_map, &mut fns, &mut ens);
                     }
-                    let list_text = bullets
-                        .iter()
-                        .map(|b| b.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    chunks.push(ChunkRecordInput {
-                        content_type: ContentType::BulletNumberedList,
-                        content: list_text,
-                        metadata: base_chunk_metadata(
-                            None,
-                            None,
-                            &fns,
-                            &ens,
-                            doc_metadata,
-                            element.page_number,
-                            bullets.iter().flat_map(|b| b.prov.ids()).collect(),
-                        ),
-                    });
+                    let items: Vec<_> =
+                        bullets.iter().flat_map(|b| b.prov.parts(&b.text)).collect();
+                    for (list_text, ids) in super::runs::cap_parts(&items, "\n") {
+                        chunks.push(ChunkRecordInput {
+                            content_type: ContentType::BulletNumberedList,
+                            content: list_text,
+                            metadata: base_chunk_metadata(
+                                None,
+                                None,
+                                &fns,
+                                &ens,
+                                doc_metadata,
+                                element.page_number,
+                                ids,
+                            ),
+                        });
+                    }
                 }
                 i = j - 1;
             }
@@ -124,26 +122,9 @@ pub(super) fn build_chunks_from_elements(
                 let mut fns = Vec::new();
                 let mut ens = Vec::new();
                 collect_element_refs(element, footnote_map, endnote_map, &mut fns, &mut ens);
-                // A 522,261-char single chunk is not a chunk. `poi_bug65649.docx`
-                // renders one table that large; `_stress_big_table.docx` 39,673.
-                //
-                // "Tables are kept whole" is preserved, not broken: the split is
-                // on ROW boundaries only — `split_block_on_lines` never breaks a
-                // line, the same guarantee that protects a CSV record — and the
-                // markdown header block (header row + `| --- |` separator, hence
-                // 2) is repeated onto every part, so each one is still a valid
-                // table carrying its column labels.
-                //
-                // A soft bound by design: a single row longer than the cap still
-                // comes out over it, because halving a row would corrupt the
-                // record. Measured on poi_bug65649.docx: 523,788 -> 136 parts,
-                // largest 15,440. `poi_bug59058.docx` is deliberately unaffected
-                // — 93,024 of its 93,066 chars are one cell, i.e. one line.
-                for part in crate::shared::split_block_on_lines(
-                    &element.text,
-                    MAX_TABLE_CHARS,
-                    TABLE_HEADER_LINES,
-                ) {
+                // Cut at rows, each part with the header rows; a single row over
+                // the limit is cut too (`poi_bug59058.docx`: one 93,024-char cell).
+                for part in crate::shared::cap_block(&element.text) {
                     chunks.push(ChunkRecordInput {
                         content_type: ContentType::Table,
                         content: part,
@@ -179,19 +160,21 @@ pub(super) fn build_chunks_from_elements(
                 let mut fns = Vec::new();
                 let mut ens = Vec::new();
                 collect_element_refs(element, footnote_map, endnote_map, &mut fns, &mut ens);
-                chunks.push(ChunkRecordInput {
-                    content_type: ContentType::CodeBlock,
-                    content: element.text.clone(),
-                    metadata: base_chunk_metadata(
-                        None,
-                        None,
-                        &fns,
-                        &ens,
-                        doc_metadata,
-                        element.page_number,
-                        element.prov.ids(),
-                    ),
-                });
+                for content in crate::shared::cap_block(&element.text) {
+                    chunks.push(ChunkRecordInput {
+                        content_type: ContentType::CodeBlock,
+                        content,
+                        metadata: base_chunk_metadata(
+                            None,
+                            None,
+                            &fns,
+                            &ens,
+                            doc_metadata,
+                            element.page_number,
+                            element.prov.ids(),
+                        ),
+                    });
+                }
             }
             ContentType::ShortDisconnectedParagraph => {
                 if section_heading.is_some() {
@@ -432,7 +415,7 @@ pub(super) fn flush_section(
         //
         // Tables are not affected — they never enter `section_parts`; the table
         // arm flushes the pending section and pushes its own chunk. `table` is
-        // documented as "kept whole", the same rule that protects CSV rows.
+        // cut at its rows, and only over the limit on any chunk.
         let mut parts =
             crate::shared::split_block_on_lines_and_sentences(&combined, MAX_SECTION_CHARS);
         super::runs::rebalance_emphasis(&mut parts);

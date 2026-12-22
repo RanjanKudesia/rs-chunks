@@ -650,9 +650,9 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
 
 /// Split any block still over the cap so a chunk cannot be unbounded (#68).
 ///
-/// `Table` and `Code` are left whole: a table's rows carry its structure and it
-/// is documented as "kept whole", and a code block's lines are its meaning.
-/// Everything else is prose. `.epub` reuses these builders, so this bounds
+/// `Table` and `Code` are left whole: a table's rows carry its structure and a
+/// code block's lines are its meaning. `records_from_blocks` cuts them where
+/// they are over the limit on any chunk. Everything else is prose. `.epub` reuses these builders, so this bounds
 /// EPUB too — `gutenberg_moby_dick.epub` had 112 chunks over the cap.
 fn bound_block_size(blocks: Vec<HtmlBlock>) -> Vec<HtmlBlock> {
     let mut out = Vec::with_capacity(blocks.len());

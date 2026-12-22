@@ -1,9 +1,6 @@
 use serde_json::json;
 
-use super::common::{ChunkRecordInput, ContentType, MAX_CHUNK_CHARS};
-
-/// Safety cap: no window chunk may exceed this many chars regardless of window_size.
-const MAX_WINDOW_CONTENT_CHARS: usize = MAX_CHUNK_CHARS * 5; // 6000
+use super::common::{ChunkRecordInput, ContentType};
 
 pub fn build_sliding_window_chunks(
     src: &super::source::Source,
@@ -43,19 +40,11 @@ pub fn build_sliding_window_chunks(
     loop {
         let end = (start + window_size).min(units.len());
         let window = &units[start..end];
-        let raw_content = window
+        let content = window
             .iter()
             .map(|(_, t, _)| t.as_str())
             .collect::<Vec<_>>()
             .join("\n\n");
-        // Safety cap: prevent unbounded output for very large window_size values.
-        let (content, truncated) = if raw_content.len() > MAX_WINDOW_CONTENT_CHARS {
-            let budget = crate::shared::floor_char_boundary(&raw_content, MAX_WINDOW_CONTENT_CHARS);
-            let truncate_at = raw_content[..budget].rfind([' ', '\n']).unwrap_or(budget);
-            (raw_content[..truncate_at].trim_end().to_string(), true)
-        } else {
-            (raw_content, false)
-        };
         if !content.is_empty() {
             result.push(ChunkRecordInput {
                 content_type: ContentType::SlidingWindow,
@@ -67,7 +56,9 @@ pub fn build_sliding_window_chunks(
                     "slide_range":   [window[0].0, window.last().unwrap().0],
                     "slide_count":   window.len(),
                     "chunk_index":   window_index,
-                    "truncated":     truncated,
+                    // A window over the size limit is cut into parts, not
+                    // shortened, since 0.7.0.
+                    "truncated":     false,
                     "document_metadata": { "source_type": "pptx", "total_slides": total_slides }
                 }),
             });

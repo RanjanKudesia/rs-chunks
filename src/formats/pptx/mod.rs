@@ -176,7 +176,21 @@ fn chunk_source(
         "sliding_window" => sliding_window::build_sliding_window_chunks(src, window_size, overlap),
         _ => structural::build_structural_chunks(src),
     };
-    res.map(|mut records| {
+    res.map(|records| {
+        let mut added = 0;
+        let mut records: Vec<ChunkRecordInput> = records
+            .into_iter()
+            .flat_map(|r| {
+                let content_type = r.content_type;
+                crate::shared::cap_record(r.content, r.metadata, 0, &mut added)
+                    .into_iter()
+                    .map(move |(content, metadata)| ChunkRecordInput {
+                        content_type,
+                        content,
+                        metadata,
+                    })
+            })
+            .collect();
         provenance::stamp(src, mode, &mut records);
         to_chunks(records)
     })

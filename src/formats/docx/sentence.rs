@@ -44,36 +44,33 @@ fn build_sentence_chunks(
     while start < sentences.len() {
         let end = (start + sentences_per_chunk).min(sentences.len());
         let window = &sentences[start..end];
-        let content = window
+        let parts: Vec<_> = window
             .iter()
-            .map(|sentence| sentence.text.clone())
-            .collect::<Vec<_>>()
-            .join(" ");
-
-        let mut record = ChunkRecordInput {
-            content,
-            metadata: json!({
-                "sentences_per_chunk": sentences_per_chunk,
-                "actual_sentence_count": window.len(),
-                "chunk_index": chunk_index,
-                "source_paragraph_index": window[0].paragraph_index,
-                "source_paragraph_is_heading": window[0].paragraph_is_heading,
-                "source_paragraph_heading_level": window[0].paragraph_heading_level,
-                "source_paragraph_is_list": window[0].paragraph_is_list,
-                "source_paragraph_is_table": window[0].paragraph_is_table,
-                "document_metadata": {
-                    "source_type": "docx"
-                }
-            }),
-        };
-        crate::shared::put_blocks(
-            &mut record.metadata,
-            window.iter().map(|s| s.json_id).collect(),
-        );
-        chunks.push(record);
+            .map(|s| (s.json_id, s.text.as_str()))
+            .collect();
+        for (content, ids) in super::runs::cap_parts(&parts, " ") {
+            let mut record = ChunkRecordInput {
+                content,
+                metadata: json!({
+                    "sentences_per_chunk": sentences_per_chunk,
+                    "actual_sentence_count": window.len(),
+                    "chunk_index": chunk_index,
+                    "source_paragraph_index": window[0].paragraph_index,
+                    "source_paragraph_is_heading": window[0].paragraph_is_heading,
+                    "source_paragraph_heading_level": window[0].paragraph_heading_level,
+                    "source_paragraph_is_list": window[0].paragraph_is_list,
+                    "source_paragraph_is_table": window[0].paragraph_is_table,
+                    "document_metadata": {
+                        "source_type": "docx"
+                    }
+                }),
+            };
+            crate::shared::put_blocks(&mut record.metadata, ids);
+            chunks.push(record);
+            chunk_index += 1;
+        }
 
         start = end;
-        chunk_index += 1;
     }
 
     chunks

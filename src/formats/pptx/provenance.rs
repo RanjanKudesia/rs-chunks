@@ -165,6 +165,7 @@ fn walk(
 pub(super) fn stamp(src: &Source, mode: &str, records: &mut [ChunkRecordInput]) {
     let slides = slide_texts(src, mode == "sentence");
     let mut cursor = (0, 0);
+    let mut window = None;
     for r in records {
         let chunk: String = r.content.chars().filter(|c| !c.is_whitespace()).collect();
         let bound = |k: usize| r.metadata["slide_range"][k].as_u64().unwrap_or(0);
@@ -179,7 +180,10 @@ pub(super) fn stamp(src: &Source, mode: &str, records: &mut [ChunkRecordInput]) 
         let found = if named || chunk.is_empty() {
             None
         } else {
-            let resumes = mode != "sliding_window" && (first..=last).contains(&cursor.0);
+            // Windows overlap, so each starts over; the parts of one do not.
+            let index = r.metadata["window_index"].as_u64();
+            let same = std::mem::replace(&mut window, index) == index;
+            let resumes = same && (first..=last).contains(&cursor.0);
             resumes
                 .then(|| walk(&slides, cursor.0, cursor.1, &chunk, last))
                 .flatten()

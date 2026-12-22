@@ -36,12 +36,8 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let content = window
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !content.is_empty() {
+            let parts: Vec<_> = window.iter().map(|s| (s.source, s.text.as_str())).collect();
+            for (content, blocks) in crate::shared::cap_parts(&parts, " ") {
                 result.push(ChunkRecordInput {
                     content_type: ContentType::Sentence,
                     content,
@@ -54,7 +50,7 @@ pub fn build_sentence_chunks(
                         "heading_path":           window[0].heading_path,
                         "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                     }),
-                    blocks: window.iter().map(|s| s.source).collect(),
+                    blocks,
                 });
                 *ci += 1;
             }

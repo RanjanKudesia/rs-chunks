@@ -225,26 +225,10 @@ fn split_page_content(text: &str, max_chars: usize) -> Vec<String> {
 }
 
 fn split_long_text(text: &str, max_chars: usize) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut current = String::new();
-
-    for ch in text.chars() {
-        if !current.is_empty() && current.len() + ch.len_utf8() > max_chars {
-            out.push(current.trim().to_string());
-            current.clear();
-        }
-        current.push(ch);
-    }
-
-    if !current.trim().is_empty() {
-        out.push(current.trim().to_string());
-    }
-
-    if out.is_empty() {
-        vec![text.to_string()]
-    } else {
-        out
-    }
+    crate::shared::cut_ranges(text, max_chars)
+        .into_iter()
+        .map(|r| text[r].to_string())
+        .collect()
 }
 
 pub(super) fn chunk(src: Source, paragraphs_per_page: usize) -> Vec<crate::chunk::Chunk> {

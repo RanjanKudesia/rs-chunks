@@ -295,7 +295,28 @@ fn records(
             .map(|s| s.table_id);
         crate::shared::put_blocks(&mut r.metadata, id.into_iter().collect());
     }
-    Ok(records)
+    let mut added = 0;
+    Ok(records
+        .into_iter()
+        .flat_map(|r| cap(r, max_chunk_chars, &mut added))
+        .collect())
+}
+
+/// Cut a record over the size limit on any chunk, or over `max_chunk_chars`
+/// where the caller allows more.
+pub(super) fn cap(
+    r: XlsxChunkRecord,
+    max_chunk_chars: usize,
+    added: &mut usize,
+) -> Vec<XlsxChunkRecord> {
+    crate::shared::cap_record(r.content, r.metadata, max_chunk_chars, added)
+        .into_iter()
+        .map(|(content, metadata)| XlsxChunkRecord {
+            content,
+            content_type: r.content_type.clone(),
+            metadata,
+        })
+        .collect()
 }
 
 /// The structured document for a spreadsheet (`get_json`).

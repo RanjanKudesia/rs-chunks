@@ -63,12 +63,11 @@ pub fn build_sliding_window_chunks(
     loop {
         let end = (start + window_size).min(units.len());
         let window = &units[start..end];
-        let content = window
+        let parts: Vec<_> = window
             .iter()
-            .map(|u| u.content.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if !content.is_empty() {
+            .map(|u| (u.source, u.content.as_str()))
+            .collect();
+        for (content, blocks) in crate::shared::cap_parts(&parts, "\n\n") {
             result.push(ChunkRecordInput {
                 content_type: ContentType::SlidingWindow,
                 content,
@@ -80,13 +79,13 @@ pub fn build_sliding_window_chunks(
                     "paragraph_count":  window.len(),
                     "section_heading":  window[0].section_heading,
                     "heading_path":     window[0].heading_path,
-                    "chunk_index":      window_index,
+                    "chunk_index":      result.len(),
                     "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                 }),
-                blocks: window.iter().map(|u| u.source).collect(),
+                blocks,
             });
-            window_index += 1;
         }
+        window_index += 1;
         if end >= units.len() {
             break;
         }

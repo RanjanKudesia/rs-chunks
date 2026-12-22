@@ -679,6 +679,7 @@ fn edits(
                         failures.push(format!("{name} edited ({what}) {m} #{i}: id {id} is not a block of the edited document"));
                     } else if by_id.contains_key(&id)
                         && strangers(id, &seen)
+                        && !only_labels(&c.content)
                         && !(*m == "sentence" && c.metadata["blocks"].as_array().unwrap().len() > 1)
                         && !(by_id[&id]["type"] == "table" && c.content.contains('|'))
                     {
@@ -716,6 +717,14 @@ fn bare(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_whitespace() && !matches!(c, '*' | '|' | '\\'))
         .collect()
+}
+
+/// A long spreadsheet row can be cut where only empty cells follow: the part
+/// is `Column 395:  | Column 396: `, and labels are not the block's text.
+fn only_labels(content: &str) -> bool {
+    content.split(" | ").all(|cell| {
+        cell.trim_start_matches(['|', ' ']).starts_with("Column ") && cell.trim_end().ends_with(':')
+    })
 }
 
 /// A chunk's text, read once however many blocks it names.
@@ -901,7 +910,7 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
                             failures.push(format!("{name} {m} #{i}: block {id} has no text"));
                         }
                         Some(_) => {
-                            if strangers(id, &seen) {
+                            if strangers(id, &seen) && !only_labels(&c.content) {
                                 failures.push(format!(
                                     "{name} {m} #{i}: block {id} shares no word with the chunk"
                                 ));

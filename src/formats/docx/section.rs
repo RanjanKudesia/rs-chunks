@@ -330,19 +330,11 @@ fn split_text_by_max_chars(text: &str, max_chars: usize) -> Vec<String> {
                 current.clear();
             }
 
-            let mut start = 0usize;
-            while start < line.len() {
-                let mut end = (start + max_chars).min(line.len());
-                end = crate::shared::floor_char_boundary(line, end);
-                if end <= start {
-                    // max_chars smaller than a single char; advance one whole char.
-                    end = crate::shared::floor_char_boundary(line, start + 4)
-                        .max(start + 1)
-                        .min(line.len());
-                }
-                out.push(line[start..end].trim().to_string());
-                start = end;
-            }
+            out.extend(
+                crate::shared::cut_ranges(line, max_chars)
+                    .into_iter()
+                    .map(|r| line[r].to_string()),
+            );
             continue;
         }
 

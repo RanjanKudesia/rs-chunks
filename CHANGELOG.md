@@ -122,10 +122,19 @@ Measured against 0.6.4 on every test file, in every mode and markdown. Every
 text chunk gains `metadata.blocks`. Beyond that, output changed in Word and
 PowerPoint files, and in the formats read as HTML or Markdown: `.md`, `.html`,
 `.epub`, e-mail, `.rtf`, `.odt`, `.odp`, the JSON family and `.pdf`. In `.doc`
-and `.ppt` only `source` changed. Spreadsheets, `.txt`, `.ipynb` and `.msg`
-test files are unchanged. No text was lost in a changed file; HTML comments
+and `.ppt` only `source` and section cuts changed. Spreadsheets and `.txt`
+changed only where a chunk was too long. No text was lost in a changed file; HTML comments
 and tag attributes that leaked into chunks are gone.
 
+- **No chunk is over 6,000 characters**, in any format, mode or parameters. One
+  huge table row, cell, line of code, page or window used to come out as a
+  single chunk (1.1 million characters in one test file). It is now cut at a
+  blank line, line, sentence or word, and each part of a table repeats its
+  header rows. The parts share the chunk's metadata, and `metadata.blocks` is
+  right for each. Spreadsheet chunkers given a larger `max_chunk_chars` keep it.
+  PowerPoint windows are cut the same way instead of shortened, so `truncated`
+  is always `false`.
+- **Word and `.doc` sections and pages are no longer cut mid-word.**
 - **Characters that look like markup are kept.** Citations `[12]`, `arr[0]`,
   `M*A*S*H`, `__init__`, `List<String>`, `<name>` and backslash paths came out
   of e-mails, JSON, RTF, OpenDocument, PDF and HTML with characters missing.

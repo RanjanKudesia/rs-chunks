@@ -168,13 +168,8 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let content = window
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !content.is_empty() {
-                let span = Some((window[0].block, window[window.len() - 1].block));
+            let parts: Vec<_> = window.iter().map(|s| (s.block, s.text.as_str())).collect();
+            for (content, blocks) in crate::shared::cap_parts(&parts, " ") {
                 result.push(SpannedRecord::spanning(
                     ChunkRecordInput {
                         content_type: ContentType::Sentence,
@@ -193,7 +188,7 @@ pub fn build_sentence_chunks(
                             }
                         }),
                     },
-                    span,
+                    blocks.first().copied().zip(blocks.last().copied()),
                 ));
                 *chunk_index += 1;
             }

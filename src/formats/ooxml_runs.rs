@@ -163,6 +163,16 @@ fn finish(seg: &mut String, out: &mut Vec<String>) {
     seg.clear();
 }
 
+/// [`crate::shared::cap_parts`] for text that holds emphasis.
+pub(super) fn cap_parts(parts: &[(usize, &str)], sep: &str) -> Vec<(String, Vec<usize>)> {
+    let (mut texts, ids): (Vec<_>, Vec<_>) =
+        crate::shared::cap_parts(parts, sep).into_iter().unzip();
+    if texts.len() > 1 {
+        rebalance_emphasis(&mut texts);
+    }
+    texts.into_iter().zip(ids).collect()
+}
+
 /// After a paragraph's chunk text is cut into pieces (sentences, size
 /// limits), an emphasis span can straddle a cut: `**1. ПРЕДМЕТ КОНТРАКТА**`
 /// split after "1." left `**1.` and `ПРЕДМЕТ КОНТРАКТА** 1.1…` — broken

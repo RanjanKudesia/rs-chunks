@@ -362,8 +362,8 @@ fn bound_block_size(blocks: Vec<MdBlock>) -> Vec<MdBlock> {
         // the #45 precedent is that a bounded chunk beats an intact one.
         //
         // `Table` and `Code` are excluded: a table's rows carry its structure
-        // and it is documented as "kept whole", and a code block's lines are
-        // its meaning.
+        // and a code block's lines are its meaning. Only a row or line over
+        // the limit on any chunk is cut.
         let divisible = matches!(
             block.block_type,
             MdBlockType::Paragraph | MdBlockType::List | MdBlockType::Heading
@@ -377,6 +377,9 @@ fn bound_block_size(blocks: Vec<MdBlock>) -> Vec<MdBlock> {
                 0
             };
             crate::shared::split_block_on_lines(&block.content, MAX_CHUNK_CHARS, repeat_prefix)
+                .iter()
+                .flat_map(|p| crate::shared::cap_block(p))
+                .collect()
         };
         for part in parts {
             out.push(MdBlock {

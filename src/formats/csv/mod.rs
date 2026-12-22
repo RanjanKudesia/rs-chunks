@@ -240,7 +240,7 @@ fn records(
     include_headers: bool,
     skip_empty_rows: bool,
 ) -> std::result::Result<Vec<CsvChunkRecord>, String> {
-    match mode {
+    let records = match mode {
         "page_aware" => chunker::build_page_aware_chunks(
             table,
             rows_per_chunk,
@@ -255,7 +255,20 @@ fn records(
             skip_empty_rows,
         ),
         _ => chunker::build_row_chunks(table, rows_per_chunk, include_headers, skip_empty_rows),
-    }
+    }?;
+    let mut added = 0;
+    Ok(records
+        .into_iter()
+        .flat_map(|r| {
+            crate::shared::cap_record(r.content, r.metadata, 0, &mut added)
+                .into_iter()
+                .map(move |(content, metadata)| CsvChunkRecord {
+                    content,
+                    content_type: r.content_type.clone(),
+                    metadata,
+                })
+        })
+        .collect())
 }
 
 /// Dispatch-layer entry: map a unified [`ChunkOptions`] onto CSV's strategies.

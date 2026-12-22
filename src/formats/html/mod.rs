@@ -117,6 +117,21 @@ pub(crate) fn records_from_blocks(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> std::result::Result<Vec<ChunkRecordInput>, String> {
+    // Here, not in the parser: the markdown and the JSON keep a table whole.
+    let blocks = blocks
+        .into_iter()
+        .flat_map(|b| {
+            let parts = match b.block_type {
+                common::HtmlBlockType::Table | common::HtmlBlockType::Code => {
+                    crate::shared::cap_block(&b.content)
+                }
+                _ => vec![b.content.clone()],
+            };
+            parts
+                .into_iter()
+                .map(move |content| common::HtmlBlock { content, ..b })
+        })
+        .collect();
     let mut records = match mode {
         "section" => section::build_section_chunks(blocks),
         "semantic" => semantic::build_semantic_chunks(blocks),

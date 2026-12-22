@@ -94,13 +94,13 @@ pub fn bounded_blocks(blocks: Vec<String>) -> (Vec<TxtBlock>, Vec<usize>) {
 
             // Bound the block before it becomes a chunk (#68). A table's rows
             // carry its structure and a code block's lines are its meaning, so
-            // both are left whole — `table` is documented as "kept whole".
-            // Everything else is prose, and prose is divisible.
+            // both stay whole up to the limit on any chunk. Everything else is
+            // prose, and prose is divisible.
             let divisible = !matches!(ct, ContentType::Table | ContentType::CodeBlock);
             let parts = if divisible {
                 crate::shared::split_block_on_lines_and_sentences(&b, MAX_CHUNK_CHARS)
             } else {
-                vec![b]
+                crate::shared::cap_block(&b)
             };
             parts
                 .into_iter()
@@ -108,7 +108,11 @@ pub fn bounded_blocks(blocks: Vec<String>) -> (Vec<TxtBlock>, Vec<usize>) {
                     // Re-classify: a piece of a split block is not necessarily
                     // the same kind as the whole, and its length certainly is
                     // not (`long_single_paragraph` is length-derived).
-                    content_type: classify_block(&content),
+                    content_type: if divisible {
+                        classify_block(&content)
+                    } else {
+                        ct
+                    },
                     content,
                     source,
                     index: 0,

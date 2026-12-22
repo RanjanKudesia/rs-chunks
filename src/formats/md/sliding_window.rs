@@ -100,14 +100,11 @@ pub fn build_sliding_window_chunks(
         let end = (start + window_size).min(units.len());
         let window = &units[start..end];
 
-        let content = window
+        let parts: Vec<_> = window
             .iter()
-            .map(|u| u.content.as_str())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-
-        if !content.is_empty() {
-            let span = Some((window[0].block, window[window.len() - 1].block));
+            .map(|u| (u.block, u.content.as_str()))
+            .collect();
+        for (content, blocks) in crate::shared::cap_parts(&parts, "\n\n") {
             result.push(SpannedRecord::spanning(
                 ChunkRecordInput {
                     content_type: ContentType::SlidingWindow,
@@ -120,17 +117,17 @@ pub fn build_sliding_window_chunks(
                         "block_count":      window.len(),
                         "section_heading":  window[0].section_heading,
                         "heading_path":     window[0].heading_path,
-                        "chunk_index":      window_index,
+                        "chunk_index":      result.len(),
                         "document_metadata": {
                             "source_type":        "md",
                             "total_input_blocks": total_input_blocks,
                         }
                     }),
                 },
-                span,
+                blocks.first().copied().zip(blocks.last().copied()),
             ));
-            window_index += 1;
         }
+        window_index += 1;
 
         if end >= units.len() {
             break;

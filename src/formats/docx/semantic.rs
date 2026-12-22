@@ -55,8 +55,8 @@ struct SemanticChunk {
     merge_reason: &'static str,
     section_heading: Option<String>,
     section_heading_level: Option<u32>,
-    /// Structured-document ids of the blocks behind `paragraphs`.
-    ids: Vec<usize>,
+    /// The structured-document blocks behind each of `paragraphs`.
+    provs: Vec<Prov>,
 }
 
 #[derive(Debug, Clone)]
@@ -197,22 +197,30 @@ fn build_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<ChunkRecordI
         propagate_section_headings(merge_heading_singletons(group_semantic_chunks(cleaned)));
     semantic_chunks
         .into_iter()
-        .map(|chunk| {
-            let content = chunk.paragraphs.join("\n\n");
-            let mut record = ChunkRecordInput {
-                content,
-                metadata: json!({
-                    "section_heading": chunk.section_heading,
-                    "section_heading_level": chunk.section_heading_level,
-                    "paragraph_count": chunk.paragraphs.len(),
-                    "merge_reason": chunk.merge_reason,
-                    "document_metadata": {
-                        "source_type": "docx"
-                    }
-                }),
-            };
-            crate::shared::put_blocks(&mut record.metadata, chunk.ids);
-            record
+        .flat_map(|chunk| {
+            let parts: Vec<_> = chunk
+                .provs
+                .iter()
+                .zip(&chunk.paragraphs)
+                .flat_map(|(prov, text)| prov.parts(text))
+                .collect();
+            let pieces = super::runs::cap_parts(&parts, "\n\n");
+            pieces.into_iter().map(move |(content, ids)| {
+                let mut record = ChunkRecordInput {
+                    content,
+                    metadata: json!({
+                        "section_heading": chunk.section_heading,
+                        "section_heading_level": chunk.section_heading_level,
+                        "paragraph_count": chunk.paragraphs.len(),
+                        "merge_reason": chunk.merge_reason,
+                        "document_metadata": {
+                            "source_type": "docx"
+                        }
+                    }),
+                };
+                crate::shared::put_blocks(&mut record.metadata, ids);
+                record
+            })
         })
         .collect()
 }
@@ -253,7 +261,7 @@ fn merge_heading_singletons(chunks: Vec<SemanticChunk>) -> Vec<SemanticChunk> {
                 if chunk.section_heading_level.is_none() {
                     chunk.section_heading_level = held.section_heading_level;
                 }
-                chunk.ids.extend(held.ids);
+                chunk.provs.splice(0..0, held.provs);
                 let mut paragraphs = vec![heading];
                 paragraphs.extend(chunk.paragraphs);
                 chunk.paragraphs = paragraphs;
@@ -317,7 +325,7 @@ fn group_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<SemanticChun
     let mut chunks = Vec::new();
     let first = &paragraphs[0];
     let mut current = SemanticChunk {
-        ids: first.prov.ids(),
+        provs: vec![first.prov],
         paragraphs: vec![first.text.clone()],
         merge_reason: if first.is_heading {
             "docx_heading"
@@ -351,7 +359,7 @@ fn group_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<SemanticChun
         if sp.is_heading {
             chunks.push(current);
             current = SemanticChunk {
-                ids: sp.prov.ids(),
+                provs: vec![sp.prov],
                 paragraphs: vec![para.clone()],
                 merge_reason: "docx_heading",
                 section_heading: None,
@@ -401,7 +409,7 @@ fn group_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<SemanticChun
                 current.merge_reason = "size_limit";
                 chunks.push(current);
                 current = SemanticChunk {
-                    ids: sp.prov.ids(),
+                    provs: vec![sp.prov],
                     paragraphs: vec![para.clone()],
                     merge_reason: "size_limit",
                     section_heading: None,
@@ -412,7 +420,7 @@ fn group_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<SemanticChun
             }
 
             current.paragraphs.push(para.clone());
-            current.ids.extend(sp.prov.ids());
+            current.provs.push(sp.prov);
             current.merge_reason = merge_reason;
             force_merge_next = para_is_short && para.contains(' ');
             continue;
@@ -422,7 +430,7 @@ fn group_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<SemanticChun
             current.merge_reason = reason;
             chunks.push(current);
             current = SemanticChunk {
-                ids: sp.prov.ids(),
+                provs: vec![sp.prov],
                 paragraphs: vec![para.clone()],
                 merge_reason: reason,
                 section_heading: None,
@@ -435,7 +443,7 @@ fn group_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<SemanticChun
         if para_is_short {
             chunks.push(current);
             current = SemanticChunk {
-                ids: sp.prov.ids(),
+                provs: vec![sp.prov],
                 paragraphs: vec![para.clone()],
                 merge_reason: "short_paragraph",
                 section_heading: None,
@@ -447,7 +455,7 @@ fn group_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<SemanticChun
 
         chunks.push(current);
         current = SemanticChunk {
-            ids: sp.prov.ids(),
+            provs: vec![sp.prov],
             paragraphs: vec![para.clone()],
             merge_reason: "keyword_overlap",
             section_heading: None,
