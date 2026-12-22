@@ -51,44 +51,10 @@ pub fn classify_prose(text: &str) -> ContentType {
     }
 }
 
-/// Split `text` at `\n\n` paragraph boundaries so no piece exceeds `max_chars`.
-/// Always returns at least one element even when no split point exists.
-pub fn split_at_paragraph_boundary(text: &str, max_chars: usize) -> Vec<String> {
-    if text.len() <= max_chars {
-        return vec![text.trim().to_string()];
-    }
-    let mut result: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for part in text.split("\n\n") {
-        if current.is_empty() {
-            current.push_str(part);
-        } else if current.len() + 2 + part.len() <= max_chars {
-            current.push_str("\n\n");
-            current.push_str(part);
-        } else {
-            let trimmed = current.trim().to_string();
-            if !trimmed.is_empty() {
-                result.push(trimmed);
-            }
-            current = part.to_string();
-        }
-    }
-    let trimmed = current.trim().to_string();
-    if !trimmed.is_empty() {
-        result.push(trimmed);
-    }
-    if result.is_empty() {
-        result.push(text.trim().to_string());
-    }
-    result
-}
-
-/// [`split_at_paragraph_boundary`], but each output part also reports the blocks
-/// it was built from.
-///
-/// The text is joined and split exactly as the untagged version does — the
-/// strings it returns are byte-for-byte the same — and attribution is done by
-/// *offset* into the joined text. Re-splitting each part separately would be
+/// Join `parts` — each a section's text and its block — and split the result at
+/// `\n\n` paragraph boundaries so no piece exceeds `max_chars`, each piece
+/// with the blocks it was built from. A blank line inside a fenced code block
+/// is not a boundary. Attribution is done by *offset* into the joined text. Re-splitting each part separately would be
 /// simpler and wrong: a part ending in a newline joins to `"a\n\n\nb"`, which
 /// splits differently from the parts it came from.
 pub fn split_at_paragraph_boundary_spanned(
@@ -129,7 +95,13 @@ pub fn split_at_paragraph_boundary_spanned(
     let mut start = 0usize;
     let mut end = 0usize;
     let mut offset = 0usize;
-    for part in joined.split("\n\n") {
+    let paragraphs = parts.iter().flat_map(|(content, _)| {
+        let fenced = content.starts_with("```");
+        let whole = fenced.then_some(content.as_str());
+        let split = (!fenced).then(|| content.split("\n\n"));
+        whole.into_iter().chain(split.into_iter().flatten())
+    });
+    for part in paragraphs {
         let here = offset..offset + part.len();
         offset += part.len() + 2;
         if current.is_empty() {
@@ -370,13 +342,10 @@ fn bound_block_size(blocks: Vec<MdBlock>) -> Vec<MdBlock> {
         );
         let parts = if divisible {
             crate::shared::split_block_on_lines_and_sentences(&block.content, MAX_CHUNK_CHARS)
+        } else if block.block_type == MdBlockType::Code {
+            crate::shared::split_fenced(&block.content, MAX_CHUNK_CHARS)
         } else {
-            let repeat_prefix = if block.block_type == MdBlockType::Table {
-                2
-            } else {
-                0
-            };
-            crate::shared::split_block_on_lines(&block.content, MAX_CHUNK_CHARS, repeat_prefix)
+            crate::shared::split_block_on_lines(&block.content, MAX_CHUNK_CHARS, 2)
                 .iter()
                 .flat_map(|p| crate::shared::cap_block(p))
                 .collect()

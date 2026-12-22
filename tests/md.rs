@@ -223,3 +223,46 @@ fn a_blank_line_inside_a_list_does_not_end_it() {
         assert!(doc.blocks.len() > 1 && items.len() == 1, "{apart:?}");
     }
 }
+
+/// Every part of a long fenced code block is a fenced block of its own.
+#[test]
+fn a_long_code_block_is_fenced_in_every_part() {
+    let code: Vec<String> = (0..200)
+        .map(|i| match i % 7 {
+            0 => String::new(),
+            _ => format!("let value_{i} = compute_something({i});"),
+        })
+        .collect();
+    let text = format!(
+        "# Title\n\nIntro.\n\n```rust\n{}\n```\n\nAfter.\n",
+        code.join("\n")
+    );
+    for mode in MODES {
+        let chunks = md::chunk_from_bytes(text.as_bytes(), mode, 9, 1, 3, 15).unwrap();
+        let mut seen = 0;
+        for c in chunks.iter().filter(|c| c.content.contains("let value_")) {
+            let mut open = false;
+            for line in c.content.lines() {
+                if line.starts_with("```") {
+                    assert_eq!(
+                        line,
+                        if open { "```" } else { "```rust" },
+                        "{mode}: {}",
+                        c.content
+                    );
+                    open = !open;
+                } else if line.starts_with("let value_") {
+                    assert!(open, "{mode}: code outside a fence: {}", c.content);
+                    seen += 1;
+                }
+            }
+            assert!(!open, "{mode}: unclosed fence: {}", c.content);
+            assert!(c.content.chars().count() <= 6000);
+        }
+        // (sliding windows overlap)
+        assert!(
+            seen >= code.iter().filter(|l| !l.is_empty()).count(),
+            "{mode}"
+        );
+    }
+}
