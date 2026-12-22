@@ -259,3 +259,24 @@ fn moved_blocks_do_not_run_together() {
         assert!(md.starts_with("Last one.\n\nFirst here."), "{md:?}");
     }
 }
+
+/// Chinese and Japanese put no space after a sentence: it still ends one, the
+/// text is joined back as written, and a size cut falls on it.
+#[test]
+fn sentences_without_spaces_are_sentences() {
+    let prose = "今天天气很好。".repeat(400);
+    for name in ["a.txt", "a.md", "a.html"] {
+        let get = |mode: &str| {
+            chunks_rs::get_chunks_from_bytes(prose.as_bytes(), name, mode, 3, 1, 2, 15).unwrap()
+        };
+        let sentences = get("sentence");
+        assert_eq!(sentences.len(), 200, "{name}");
+        assert_eq!(
+            sentences[0].content, "今天天气很好。今天天气很好。",
+            "{name}"
+        );
+        let parts = get("default");
+        assert!(parts.len() > 1, "{name}");
+        assert!(parts.iter().all(|c| c.content.ends_with('。')), "{name}");
+    }
+}

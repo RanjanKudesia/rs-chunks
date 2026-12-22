@@ -251,6 +251,11 @@ pub fn classify_block(block: &str) -> ContentType {
 fn is_all_caps_non_heading(line: &str, alpha: &str) -> bool {
     let t = line.trim();
 
+    // `。` and its like end a sentence, in scripts that have no capitals.
+    if crate::sentences::last_end(t, t.len()) == Some(t.len()) {
+        return true;
+    }
+
     // A decorative fence is a machine banner, not a title:
     // `*** START OF THE PROJECT GUTENBERG EBOOK … ***`.
     if t.starts_with("***") && t.ends_with("***") {

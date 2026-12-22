@@ -1,3 +1,4 @@
+use crate::sentences;
 /// Shared utilities used across all chunking format modules.
 ///
 /// Single source of truth for stop-words, keyword helpers, sentence splitting,
@@ -171,30 +172,19 @@ pub fn has_keyword_overlap(a: &HashSet<String>, b: &HashSet<String>) -> bool {
 
 // ── Sentence splitting ────────────────────────────────────────────────────────
 
-/// Splits `text` into sentences at `.`, `!`, or `?` followed by whitespace.
-///
-/// Uses a `Peekable<Chars>` iterator — avoids the `Vec<char>` heap allocation
-/// that the old implementations used.
+/// Splits `text` into sentences at `.`, `!`, or `?` followed by whitespace,
+/// and at the ends that need none (`。`, `！`, `？`, `।`, `؟` and the like).
 pub fn split_sentences(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        current.push(c);
-        if matches!(c, '.' | '!' | '?') && chars.peek().map(|n| n.is_whitespace()).unwrap_or(false)
-        {
-            let s = current.trim().to_string();
-            if !s.is_empty() {
-                out.push(s);
-            }
-            current.clear();
-        }
-    }
-    let tail = current.trim().to_string();
-    if !tail.is_empty() {
-        out.push(tail);
-    }
-    out
+    sentences(text).iter().map(|s| s.text.to_string()).collect()
+}
+
+/// [`split_sentences`], with what joins each sentence back to the one before.
+pub(crate) fn sentences(text: &str) -> Vec<sentences::Sentence<'_>> {
+    sentences::split(text, |text, i| {
+        text[i + 1..]
+            .starts_with(char::is_whitespace)
+            .then_some(i + 1)
+    })
 }
 
 /// Splits `text` into chunks of at most `max_chars`, breaking at sentence
@@ -269,6 +259,7 @@ fn hard_split(text: &str, max_chars: usize) -> Vec<String> {
         let window = &rest[..cut];
         let split_at = window
             .rfind(char::is_whitespace)
+            .or_else(|| after_comma(window))
             .filter(|i| *i > 0)
             .unwrap_or(cut);
         let (head, tail) = rest.split_at(split_at);
@@ -284,6 +275,12 @@ fn hard_split(text: &str, max_chars: usize) -> Vec<String> {
         out.push(rest.to_string());
     }
     out
+}
+
+/// The byte past the last `、` or `，` of `text`.
+pub(crate) fn after_comma(text: &str) -> Option<usize> {
+    let comma = text.rfind(sentences::COMMAS)?;
+    Some(comma + text[comma..].chars().next()?.len_utf8())
 }
 
 pub fn split_block_on_lines(content: &str, max_chars: usize, repeat_prefix: usize) -> Vec<String> {
@@ -327,7 +324,8 @@ pub fn split_block_on_lines(content: &str, max_chars: usize, repeat_prefix: usiz
 pub(crate) const MAX_PART_CHARS: usize = 6000;
 
 /// Where to cut `text` so that no part is over `max` characters: at a blank
-/// line, else a line end, a sentence end, a space, and only then mid-word.
+/// line, else a line end, a sentence end, a space, a `、` or `，`, and only
+/// then mid-word.
 /// The whitespace at a cut belongs to neither part, except the indentation of
 /// a line that starts one.
 pub(crate) fn cut_ranges(text: &str, max: usize) -> Vec<Range<usize>> {
@@ -343,10 +341,11 @@ pub(crate) fn cut_ranges(text: &str, max: usize) -> Vec<Range<usize>> {
             .or_else(|| window.rfind('\n').filter(late))
             .or_else(|| {
                 let ends = [". ", "! ", "? "].iter().filter_map(|s| window.rfind(s));
-                let wide = window.rfind(['。', '！', '？']).map(|i| i + 2);
-                ends.chain(wide).max().map(|i| i + 1).filter(late)
+                let spaceless = sentences::last_end(&text[at..], end);
+                ends.map(|i| i + 1).chain(spaceless).max().filter(late)
             })
             .or_else(|| window.rfind(char::is_whitespace).filter(late))
+            .or_else(|| after_comma(window).filter(late))
             .unwrap_or(end);
         let part = window[..cut].trim_end();
         if !part.is_empty() {
@@ -397,16 +396,29 @@ pub(crate) fn cap_block(content: &str) -> Vec<String> {
 /// `parts` — each a block's id and its text — joined by `sep`, cut at
 /// [`MAX_PART_CHARS`]: each piece with the ids of the blocks in it.
 pub(crate) fn cap_parts(parts: &[(usize, &str)], sep: &str) -> Vec<(String, Vec<usize>)> {
-    let content = parts.iter().map(|p| p.1).collect::<Vec<_>>().join(sep);
+    let parts: Vec<_> = parts.iter().map(|&(id, text)| (id, text, sep)).collect();
+    cap_joined(&parts)
+}
+
+/// [`cap_parts`] where each part says what joins it to the one before.
+pub(crate) fn cap_joined(parts: &[(usize, &str, &str)]) -> Vec<(String, Vec<usize>)> {
+    let mut content = String::new();
+    for (i, (_, text, sep)) in parts.iter().enumerate() {
+        if i > 0 {
+            content.push_str(sep);
+        }
+        content.push_str(text);
+    }
     if !over_cap(&content) {
         return vec![(content, parts.iter().map(|p| p.0).collect())];
     }
     let mut at = 0;
     let spans: Vec<(Range<usize>, usize)> = parts
         .iter()
-        .map(|(id, text)| {
-            let start = at;
-            at += text.len() + sep.len();
+        .enumerate()
+        .map(|(i, (id, text, sep))| {
+            let start = at + if i > 0 { sep.len() } else { 0 };
+            at = start + text.len();
             (start..start + text.len(), *id)
         })
         .collect();
@@ -468,11 +480,12 @@ pub fn split_at_sentences(text: &str, max_chars: usize) -> Vec<String> {
     }
     let mut out = Vec::new();
     let mut current = String::new();
-    for sentence in split_sentences(text) {
+    for s in sentences(text) {
+        let (sep, sentence) = (s.sep, s.text.to_string());
         let candidate = if current.is_empty() {
             sentence.clone()
         } else {
-            format!("{} {}", current, sentence)
+            format!("{current}{sep}{sentence}")
         };
         if candidate.len() <= max_chars {
             current = candidate;

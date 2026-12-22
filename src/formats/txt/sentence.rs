@@ -2,11 +2,12 @@ use serde_json::json;
 
 use super::common::{
     current_section_heading, extract_heading_text, heading_level_txt, heading_path_strings,
-    split_sentences, update_heading_stack, ChunkRecordInput, ContentType, TxtBlock,
+    update_heading_stack, ChunkRecordInput, ContentType, TxtBlock,
 };
 
 struct IndexedSentence {
     text: String,
+    sep: &'static str,
     source: usize,
     paragraph_index: usize,
     section_heading: Option<String>,
@@ -36,8 +37,11 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let parts: Vec<_> = window.iter().map(|s| (s.source, s.text.as_str())).collect();
-            for (content, blocks) in crate::shared::cap_parts(&parts, " ") {
+            let parts: Vec<_> = window
+                .iter()
+                .map(|s| (s.source, s.text.as_str(), s.sep))
+                .collect();
+            for (content, blocks) in crate::shared::cap_joined(&parts) {
                 result.push(ChunkRecordInput {
                     content_type: ContentType::Sentence,
                     content,
@@ -126,6 +130,7 @@ pub fn build_sentence_chunks(
                 if !t.is_empty() {
                     sentences.push(IndexedSentence {
                         text: t,
+                        sep: " ",
                         source: block.index,
                         paragraph_index: pi,
                         section_heading: sh.clone(),
@@ -138,9 +143,10 @@ pub fn build_sentence_chunks(
             let sh = current_section_heading(&heading_stack);
             let hp = heading_path_strings(&heading_stack);
             let pi = para_index;
-            for s in split_sentences(&block.content) {
+            for s in crate::shared::sentences(&block.content) {
                 sentences.push(IndexedSentence {
-                    text: s,
+                    text: s.text.to_string(),
+                    sep: s.sep,
                     source: block.index,
                     paragraph_index: pi,
                     section_heading: sh.clone(),

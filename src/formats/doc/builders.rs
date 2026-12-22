@@ -7,7 +7,7 @@
 
 use super::context::{context_of, position, ChunkContext, Positioned};
 use super::text_extractor::{DocParagraph, ParagraphType};
-use crate::shared::{cap_parts, cut_ranges, split_at_sentences, split_sentences, STOPWORDS};
+use crate::shared::{cap_parts, cut_ranges, split_at_sentences, STOPWORDS};
 
 const MAX_CHUNK_CHARS: usize = 1200;
 const MAX_SECTION_CHARS: usize = 2000;
@@ -504,6 +504,17 @@ pub(crate) fn build_sliding_window_chunks(
     out
 }
 
+/// A sentence with what its paragraph says about it: text, heading level, type,
+/// position, JSON block, and what joins it to the sentence before.
+type Sentence = (
+    String,
+    Option<u8>,
+    &'static str,
+    ChunkContext,
+    usize,
+    &'static str,
+);
+
 pub(crate) fn build_sentence_chunks(
     paragraphs: Vec<DocParagraph>,
     sentences_per_chunk: usize,
@@ -512,7 +523,7 @@ pub(crate) fn build_sentence_chunks(
         return Vec::new();
     }
 
-    let mut sentences: Vec<(String, Option<u8>, &'static str, ChunkContext, usize)> = Vec::new();
+    let mut sentences: Vec<Sentence> = Vec::new();
     for item in position(paragraphs) {
         let p = &item.paragraph;
         if matches!(p.paragraph_type, ParagraphType::PageBreak) {
@@ -522,17 +533,14 @@ pub(crate) fn build_sentence_chunks(
         if text.is_empty() {
             continue;
         }
-        let mut parts = split_sentences(text);
-        if parts.is_empty() {
-            parts.push(text.to_string());
-        }
-        for s in parts {
+        for s in crate::shared::sentences(text) {
             sentences.push((
-                s,
+                s.text.to_string(),
                 p.heading_level,
                 paragraph_type_str(&p.paragraph_type),
                 item.context.clone(),
                 item.json_id,
+                s.sep,
             ));
         }
     }
@@ -542,8 +550,8 @@ pub(crate) fn build_sentence_chunks(
     while idx < sentences.len() {
         let end = (idx + sentences_per_chunk).min(sentences.len());
         let window = &sentences[idx..end];
-        let parts: Vec<_> = window.iter().map(|s| (s.4, s.0.as_str())).collect();
-        for (content, ids) in cap_parts(&parts, " ") {
+        let parts: Vec<_> = window.iter().map(|s| (s.4, s.0.as_str(), s.5)).collect();
+        for (content, ids) in crate::shared::cap_joined(&parts) {
             out.push(
                 ChunkRecord::new(
                     content,
