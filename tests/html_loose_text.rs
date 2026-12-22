@@ -261,3 +261,18 @@ fn a_nested_list_keeps_its_levels() {
     assert_eq!(chunks[0].content, "a\n  b\n    c\ntail\nd");
     assert_eq!(chunks_rs::formats::html::markdown_from_document(&again), md);
 }
+
+#[test]
+fn semantic_mode_keeps_short_blocks() {
+    let p = html_file(
+        "short_semantic.html",
+        "<p>Oil</p><ul><li>Nut</li></ul><p>ok</p>",
+    );
+    let out = chunks_rs::get_chunks(p.to_str().unwrap(), "semantic", 3, 1, 3, 15).unwrap();
+    let _ = std::fs::remove_file(&p);
+    let all: Vec<&str> = out.iter().map(|c| c.content.as_str()).collect();
+    let all = all.join("\n");
+    for w in ["Oil", "Nut", "ok"] {
+        assert!(all.contains(w), "{w:?} missing from {all:?}");
+    }
+}

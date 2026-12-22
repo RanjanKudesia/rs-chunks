@@ -13,8 +13,6 @@ use crate::shared::{
 
 const MAX_SEMANTIC_CHARS: usize = 1500;
 // Chunks shorter than this are UI artifacts (button labels, nav links, etc.)
-const MIN_CHUNK_CONTENT_CHARS: usize = 20;
-
 struct SemPart {
     content: String,
     reason: &'static str,
@@ -200,10 +198,8 @@ fn decide_merge(clean: &str, acc: &SemAccum) -> Option<&'static str> {
 }
 
 fn emit_chunk(chunk: ChunkRecordInput, result: &mut Vec<ChunkRecordInput>, ci: &mut usize) {
-    // Keep all heading chunks (even empty-section ones); filter UI-artifact prose
-    if chunk.content_type == ContentType::HeadingSection
-        || chunk.content.trim().len() >= MIN_CHUNK_CONTENT_CHARS
-    {
+    // Keep all heading chunks (even empty-section ones) and all text, however short.
+    if chunk.content_type == ContentType::HeadingSection || !chunk.content.trim().is_empty() {
         result.push(chunk);
         *ci += 1;
     }

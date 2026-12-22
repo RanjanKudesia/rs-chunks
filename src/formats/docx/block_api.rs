@@ -5,8 +5,7 @@ use std::io::Cursor;
 use zip::ZipArchive;
 
 use super::block_model::{
-    docx_heading_level, DocxBlock, DocxBlockKind, IndexedParagraph, PageBreakSignal,
-    ParagraphEvent, MIN_PARAGRAPH_CHARS,
+    docx_heading_level, DocxBlock, DocxBlockKind, IndexedParagraph, PageBreakSignal, ParagraphEvent,
 };
 use super::images_rels::image_placeholder;
 use super::stream_walker::parse_document_xml_blocks_streaming;
@@ -34,9 +33,9 @@ pub(super) fn indexed_paragraphs(blocks: Vec<DocxBlock>) -> Vec<IndexedParagraph
         .collect()
 }
 
-/// Whitespace-collapsing, length-filtering flavour of the DOCX walker used by
+/// Whitespace-collapsing flavour of the DOCX walker used by
 /// `sliding_window`, `sentence` and `page_aware`. Emits one event per
-/// accepted paragraph or table along with any `<w:br type="page">` /
+/// paragraph or table that is not only whitespace, along with any `<w:br type="page">` /
 /// `<w:sectPr>` boundary signal observed inside the paragraph.
 pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
     let mut events: Vec<ParagraphEvent> = Vec::with_capacity(blocks.len());
@@ -80,7 +79,7 @@ pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
             }
         };
 
-        if text.len() >= MIN_PARAGRAPH_CHARS {
+        if !text.trim().is_empty() {
             events.push(ParagraphEvent {
                 text,
                 signal,
@@ -92,7 +91,7 @@ pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
                 json_id: block.json_id,
             });
         } else if !matches!(signal, PageBreakSignal::None) {
-            // Paragraph is too short to emit, but it carries a page-break
+            // Paragraph has nothing to emit, but it carries a page-break
             // signal that downstream consumers (page_aware) must not lose.
             // Promote the signal onto the most recent emitted event so it
             // still triggers a boundary at the right document position.
@@ -109,7 +108,7 @@ pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
 
 /// Mixed stream item returned by [`parse_docx_paragraph_events_with_images`].
 /// Text paragraphs are wrapped in `Para`; image blocks become `Image`
-/// regardless of their alt-text length (the length filter applies only to text).
+/// regardless of their alt text.
 #[derive(Debug, Clone)]
 pub(super) enum ParaOrImage {
     Para(ParagraphEvent),
@@ -122,12 +121,10 @@ pub(super) enum ParaOrImage {
 
 /// Image-aware variant of [`paragraph_events`].
 ///
-/// Text paragraphs: identical filtering/normalization as the original
-/// (>= MIN_PARAGRAPH_CHARS). Page-break signal promotion for short text
-/// paragraphs also works the same.
+/// Text paragraphs: identical filtering/normalization as the original.
+/// Page-break signal promotion for empty paragraphs also works the same.
 ///
-/// Image blocks: always emitted as `ParaOrImage::Image` regardless of
-/// alt-text length. The signal is captured in the Image variant so that
+/// Image blocks: always emitted as `ParaOrImage::Image`. The signal is captured in the Image variant so that
 /// page_aware mode can detect page breaks on image-carrying paragraphs.
 pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOrImage> {
     let mut items: Vec<ParaOrImage> = Vec::with_capacity(blocks.len());
@@ -163,7 +160,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                     String::new()
                 };
 
-                if normalized.len() >= MIN_PARAGRAPH_CHARS {
+                if !normalized.trim().is_empty() {
                     items.push(ParaOrImage::Para(ParagraphEvent {
                         text: normalized,
                         signal,
@@ -206,7 +203,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
             }
             DocxBlockKind::Table => {
                 let collapsed = collapse_whitespace(&block.text).trim().to_string();
-                if collapsed.len() >= MIN_PARAGRAPH_CHARS {
+                if !collapsed.is_empty() {
                     items.push(ParaOrImage::Para(ParagraphEvent {
                         text: collapsed,
                         signal: PageBreakSignal::None,

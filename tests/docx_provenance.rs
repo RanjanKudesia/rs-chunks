@@ -131,3 +131,62 @@ fn lists_and_text_boxes_count_as_one_block() {
         .concat(),
     );
 }
+
+/// Short and long blocks mixed: every mode returns every block's text, once,
+/// in document order.
+#[test]
+fn every_mode_returns_every_block_in_order() {
+    let caption = item("Fig 9", "Caption");
+    let table = format!("<w:tbl><w:tr><w:tc>{}</w:tc></w:tr></w:tbl>", p("qz"));
+    let body = [
+        item("Service", "Heading1"),
+        p("Warning: gas"),
+        p("Close the main valve before you start."),
+        p("Oil"),
+        item("Nut", "ListBullet"),
+        p("The second long sentence follows the list item here."),
+        caption,
+        p("ok"),
+        table,
+        item("Ends", "Heading2"),
+        p("yes"),
+    ]
+    .concat();
+    let want = [
+        "Service",
+        "Warning: gas",
+        "Close the main valve",
+        "Oil",
+        "Nut",
+        "The second long sentence",
+        "Fig 9",
+        "ok",
+        "qz",
+        "Ends",
+        "yes",
+    ];
+    let bytes = docx(&body);
+    for mode in [
+        "section",
+        "semantic",
+        "sentence",
+        "page_aware",
+        "sliding_window",
+    ] {
+        use chunks_rs::formats::docx;
+        let plain = docx::chunk_from_bytes(&bytes, mode, 3, 0, 2, 3).unwrap();
+        let (with_images, _) =
+            docx::chunk_with_images_from_bytes(&bytes, mode, 3, 0, 2, 3).unwrap();
+        for chunks in [plain, with_images] {
+            let all: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
+            let all = all.join("\n");
+            let mut at = 0;
+            for w in want {
+                assert_eq!(all.matches(w).count(), 1, "{mode}: {w:?} in {all:?}");
+                let i = all.find(w).unwrap();
+                assert!(i >= at, "{mode}: {w:?} out of order in {all:?}");
+                at = i;
+            }
+        }
+    }
+}
