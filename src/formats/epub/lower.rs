@@ -55,6 +55,17 @@ pub(super) fn book(doc: &Document) -> (EpubPackage, Vec<Chapter>) {
         toc,
         ..EpubPackage::default()
     };
+    // A block with no chapter (one an edit inserted) is in the chapter of the
+    // block before it, or the first.
+    let mut at = doc.annotations.chapters.first().map(|ch| ch.number);
+    let placed: Vec<_> = doc
+        .blocks
+        .iter()
+        .map(|b| {
+            at = b.common().location.chapter.or(at);
+            (at, b)
+        })
+        .collect();
     let chapters = doc
         .annotations
         .chapters
@@ -63,9 +74,10 @@ pub(super) fn book(doc: &Document) -> (EpubPackage, Vec<Chapter>) {
             href: ch.href.clone(),
             navigation: ch.navigation,
             blocks: html_blocks(
-                doc.blocks
+                placed
                     .iter()
-                    .filter(|b| b.common().location.chapter == Some(ch.number)),
+                    .filter(|(at, _)| *at == Some(ch.number))
+                    .map(|&(_, b)| b),
             ),
         })
         .collect();
