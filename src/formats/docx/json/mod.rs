@@ -13,7 +13,7 @@ use std::io::{Cursor, Read};
 
 use zip::ZipArchive;
 
-use crate::document::{Annotations, Document, SCHEMA};
+use crate::document::{Annotations, Document, Revision, SCHEMA};
 
 use super::block_api::parse_docx_blocks_rich;
 use super::docx_aux::read_zip_entry;
@@ -105,6 +105,17 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let mut footnotes = annotations::read_notes(&mut archive, "footnotes");
     let mut endnotes = annotations::read_notes(&mut archive, "endnotes");
     let mut comments = annotations::read_comments(&mut archive);
+    let revisions = blocks
+        .iter()
+        .enumerate()
+        .flat_map(|(idx, b)| {
+            let block = anchors.get(&idx).copied();
+            b.rich
+                .iter()
+                .flat_map(|r| &r.revisions)
+                .map(move |r| Revision { block, ..r.clone() })
+        })
+        .collect();
     for (idx, b) in blocks.iter().enumerate() {
         let Some(&id) = anchors.get(&idx) else {
             continue;
@@ -141,6 +152,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
             footnotes,
             endnotes,
             comments,
+            revisions,
             headers,
             footers,
             ..Annotations::default()

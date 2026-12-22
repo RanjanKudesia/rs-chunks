@@ -292,3 +292,29 @@ fn a_ruby_reading_is_kept_on_its_base_span() {
     assert_eq!(md, "Before 漢字 after");
     assert!(!chunks.concat().concat().contains('か'));
 }
+
+/// Tracked changes are listed with their author and block; the text stays the
+/// accepted view.
+#[test]
+fn tracked_changes_are_annotations_only() {
+    let body = r#"<w:p><w:r><w:t xml:space="preserve">The price is </w:t></w:r>
+        <w:del w:author="Ana" w:date="2024-01-02T00:00:00Z"><w:r><w:delText>ten</w:delText></w:r></w:del>
+        <w:ins w:author="Bo"><w:r><w:t>twelve euros</w:t></w:r></w:ins></w:p>
+        <w:p><w:pPr><w:rPr><w:del w:author="Ana"/></w:rPr></w:pPr>
+        <w:del w:author="Ana"><w:r><w:delText>A paragraph nobody kept.</w:delText></w:r></w:del></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:ins w:author="Cy"><w:r><w:t>Added in a cell</w:t></w:r></w:ins></w:p></w:tc></w:tr></w:tbl>"#;
+    let (json, md, chunks) = read(&build(body, None));
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        doc["annotations"]["revisions"],
+        serde_json::json!([
+            {"kind": "deleted", "author": "Ana", "date": "2024-01-02T00:00:00Z", "text": "ten", "block": 0},
+            {"kind": "inserted", "author": "Bo", "text": "twelve euros", "block": 0},
+            {"kind": "deleted", "author": "Ana", "text": "A paragraph nobody kept."},
+            {"kind": "inserted", "author": "Cy", "text": "Added in a cell", "block": 1},
+        ])
+    );
+    for out in chunks.iter().flatten().chain([&md]) {
+        assert!(!out.contains("nobody") && !out.contains("ten ") && !out.contains("Ana"));
+    }
+}

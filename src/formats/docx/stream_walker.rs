@@ -7,6 +7,8 @@ use quick_xml::Reader;
 
 use crate::entities::read_event_folding_entities;
 
+use crate::document::Revision;
+
 use super::block_model::{Chart, DocxBlock, DocxBlockKind};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
 use super::para_state::ParaState;
@@ -61,6 +63,9 @@ fn chart_block(
     }
 }
 
+/// Cap on the tracked changes reported, as each annotation part is capped.
+const MAX_REVISION_BYTES: usize = 10 * 1024 * 1024;
+
 /// `RICH`: capture the structure the JSON document needs (spans, the cell
 /// grid, comment/bookmark anchors, content controls). Chunking passes false —
 /// measured, capturing it unconditionally cost 11% on every DOCX chunk
@@ -104,6 +109,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     // Open fields, innermost last: (instruction text, displaying result yet).
     let mut fields: Vec<(String, bool)> = Vec::new();
     let mut in_instr = false;
+    // Open `<w:ins>` / `<w:del>`, innermost last, and those finished in the
+    // open table.
+    let mut revisions: Vec<Revision> = Vec::new();
+    let mut table_revisions: Vec<Revision> = Vec::new();
+    let mut revision_bytes = MAX_REVISION_BYTES;
     // Inside `<w:txbxContent>`: a text box can hold a table directly, with no
     // paragraph of its own, so this cannot be inferred from `para_stack`.
     let mut txbx_depth: usize = 0;
@@ -238,6 +248,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                     _ => {}
                 }
+                if let Some(r) = revisions.last_mut() {
+                    match e.local_name().as_ref() {
+                        b"tab" => r.text.push('\t'),
+                        b"br" | b"cr" => r.text.push('\n'),
+                        _ => {}
+                    }
+                }
             }
             Ok(Event::End(e)) => match e.local_name().as_ref() {
                 b"txbxContent" => txbx_depth = txbx_depth.saturating_sub(1),
@@ -255,6 +272,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         table_nested = 0;
                         table_charts.clear();
                         table_objects.clear();
+                        table_revisions.clear();
                     }
                     table_stack.push(TableState::default());
                 } else if qname_eq(name, b"tr") {
@@ -377,6 +395,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.object = None;
                         ps.drawings = 0;
                         ps.ruby.clear();
+                        ps.revisions.clear();
                     }
                 } else if qname_eq(name, b"numPr") && in_paragraph {
                     ps.is_list = true;
@@ -554,6 +573,22 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else if qname_eq(name, b"rt") {
                     ruby_rt_depth += 1;
                     ps.ruby.clear();
+                } else if RICH && (qname_eq(name, b"ins") || qname_eq(name, b"del")) {
+                    let kind = if qname_eq(name, b"ins") {
+                        "inserted"
+                    } else {
+                        "deleted"
+                    };
+                    revisions.push(Revision {
+                        kind: kind.into(),
+                        author: attr_named(&e, b"author").filter(|s| !s.is_empty()),
+                        date: attr_named(&e, b"date").filter(|s| !s.is_empty()),
+                        ..Revision::default()
+                    });
+                } else if RICH && qname_eq(name, b"delText") {
+                    // Read for the revision only; `</w:t>` alone routes text on.
+                    in_text = true;
+                    wt_buf.clear();
                 } else if RICH && qname_eq(name, b"rubyBase") {
                     ps.ruby_from = ps.spans.len();
                 } else if qname_eq(name, b"t") {
@@ -979,6 +1014,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     } else {
                         txt
                     };
+                    if let Some(r) = revisions.last_mut() {
+                        r.text.push_str(&txt);
+                    }
                     if !txt.trim().is_empty() {
                         let page = pager.content();
                         if !table_stack.is_empty() {
@@ -1008,6 +1046,33 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         }
                         if ps.in_hyperlink {
                             ps.hyperlink_text.push_str(&txt);
+                        }
+                    }
+                } else if RICH && qname_eq(name, b"delText") {
+                    in_text = false;
+                    if let Some(r) = revisions.last_mut() {
+                        r.text.push_str(&wt_buf);
+                    }
+                    wt_buf.clear();
+                } else if RICH && (qname_eq(name, b"ins") || qname_eq(name, b"del")) {
+                    // An empty one marks a paragraph or row, and has no text.
+                    if let Some(r) = revisions.pop().filter(|r| !r.text.is_empty()) {
+                        let size = r.text.len()
+                            + r.author.as_ref().map_or(0, String::len)
+                            + r.date.as_ref().map_or(0, String::len)
+                            + 64;
+                        if let Some(left) = revision_bytes.checked_sub(size) {
+                            revision_bytes = left;
+                            if !table_stack.is_empty() {
+                                table_revisions.push(r);
+                            } else if in_paragraph {
+                                ps.revisions.push(r);
+                            } else if let Some(rich) =
+                                // Wrapped around whole paragraphs.
+                                blocks.last_mut().and_then(|b| b.rich.as_mut())
+                            {
+                                rich.revisions.push(r);
+                            }
                         }
                     }
                 } else if RICH && qname_eq(name, b"rubyBase") && !ps.ruby.is_empty() {
@@ -1210,6 +1275,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                         Box::new(Rich {
                                             table: Some(rich_table),
                                             control: sdt_stack.last().cloned(),
+                                            revisions: std::mem::take(&mut table_revisions),
                                             ..Rich::default()
                                         })
                                     }),
@@ -1244,6 +1310,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 bookmarks: std::mem::take(&mut ps.bookmarks),
                                 comments: std::mem::take(&mut ps.comments),
                                 control: ps.control.take(),
+                                revisions: std::mem::take(&mut ps.revisions),
                                 ..Rich::default()
                             })
                         });

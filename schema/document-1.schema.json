@@ -1413,6 +1413,13 @@
             "$ref": "#/definitions/comment"
           }
         },
+        "revisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/revision"
+          },
+          "description": "Tracked insertions and deletions, in document order. The blocks are the accepted view."
+        },
         "headers": {
           "type": "array",
           "items": {
@@ -1455,6 +1462,36 @@
         }
       },
       "required": [],
+      "additionalProperties": false
+    },
+    "revision": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "inserted",
+            "deleted"
+          ]
+        },
+        "author": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "block": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Id of the block the change sits in; absent when nothing is left of it there."
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
       "additionalProperties": false
     },
     "pagination": {

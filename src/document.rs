@@ -436,6 +436,23 @@ pub struct Comment {
     pub resolved: bool,
 }
 
+/// A tracked change. The document is the accepted view: an inserted run's
+/// text is in the blocks too, a deleted run's is only here.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Revision {
+    /// `inserted` or `deleted`.
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    pub text: String,
+    /// Block the change sits in; absent when nothing is left of it there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub block: Option<usize>,
+}
+
 /// A running header or footer. `kind` is `default`, `first` or `even`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeaderFooter {
@@ -546,6 +563,9 @@ pub struct Annotations {
     pub endnotes: Vec<Note>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comments: Vec<Comment>,
+    /// Tracked insertions and deletions, in document order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<Revision>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<HeaderFooter>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -569,6 +589,7 @@ impl Annotations {
         self.footnotes.is_empty()
             && self.endnotes.is_empty()
             && self.comments.is_empty()
+            && self.revisions.is_empty()
             && self.headers.is_empty()
             && self.footers.is_empty()
             && self.slides.is_empty()
