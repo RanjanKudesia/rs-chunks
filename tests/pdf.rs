@@ -143,6 +143,40 @@ fn a_scanned_pdf_still_yields_its_page_images() {
     assert!(images.iter().all(|(_, b)| b.len() > 1_000));
 }
 
+/// A page with nothing but vector art has no image to extract, so it is drawn.
+#[cfg(feature = "pdf-native")]
+#[test]
+fn a_page_with_no_text_and_no_image_is_rendered() {
+    let content = "0 0 0 rg 0 0 72 72 re f";
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 144 72]/Contents 4 0 R>>".to_string(),
+        format!("<</Length {}>>stream\n{content}\nendstream", content.len()),
+    ];
+    let mut bytes = b"%PDF-1.4\n".to_vec();
+    let mut xref = String::from("xref\n0 5\n0000000000 65535 f \n");
+    for (i, object) in objects.iter().enumerate() {
+        xref += &format!("{:010} 00000 n \n", bytes.len());
+        bytes.extend(format!("{} 0 obj\n{object}\nendobj\n", i + 1).bytes());
+    }
+    let start = bytes.len();
+    bytes.extend(
+        format!("{xref}trailer\n<</Size 5/Root 1 0 R>>\nstartxref\n{start}\n%%EOF").bytes(),
+    );
+
+    let (_, images) = pdf::to_markdown_with_images_from_bytes(&bytes).expect("render");
+    assert_eq!(images.len(), 1);
+    assert_eq!(images[0].0, "page_1.png");
+    let page = image::load_from_memory(&images[0].1)
+        .expect("png")
+        .to_rgba8();
+    // 144 x 72 points at 150 DPI, black square on the left half.
+    assert_eq!(page.dimensions(), (300, 150));
+    assert_eq!(page.get_pixel(75, 75).0, [0, 0, 0, 255]);
+    assert_eq!(page.get_pixel(225, 75).0, [255, 255, 255, 255]);
+}
+
 /// The path and bytes entry points are the same code, and must stay so.
 #[test]
 fn reading_from_bytes_matches_reading_from_a_path() {
