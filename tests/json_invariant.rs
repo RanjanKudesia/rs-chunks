@@ -640,6 +640,37 @@ fn an_xlsx_edit_is_chunked_as_edited() {
     assert!(at("Paris") < at("Lima") && at("Lima") < at("plum"), "{md}");
 }
 
+/// A CSV document edited to hold two tables: each chunk names the one its
+/// rows came from.
+#[test]
+fn a_csv_edit_is_chunked_as_edited() {
+    let table = |id: usize, rows: &[&str]| {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|r| serde_json::json!({"cells": [{"text": r}]}))
+            .collect();
+        serde_json::json!({"type": "table", "id": id, "location": {}, "rows": rows})
+    };
+    let doc = serde_json::json!({
+        "schema": "chunk-engine/document@1", "format": "csv", "metadata": {},
+        "blocks": [table(4, &["name", "", "Paris", "Lima"]), table(7, &["Cairo", "Quito"])],
+    })
+    .to_string();
+    for (mode, expected) in [
+        ("default", [vec![4], vec![4], vec![7], vec![7]]),
+        ("sliding_window", [vec![4], vec![4], vec![7], vec![7]]),
+    ] {
+        let chunks = chunks_rs::chunk_document(&doc, mode, 1, 0, 1, 15).unwrap();
+        let got: Vec<_> = chunks
+            .iter()
+            .map(|c| c.metadata["blocks"].clone())
+            .collect();
+        assert_eq!(got, expected.map(|b| serde_json::json!(b)), "{mode}");
+    }
+    let chunks = chunks_rs::chunk_document(&doc, "default", 3, 1, 10, 15).unwrap();
+    assert_eq!(chunks[0].metadata["blocks"], serde_json::json!([4, 7]));
+}
+
 /// Markdown and text: a block keeps its source as written; once a block is
 /// edited and its `source` removed, it is rendered from its fields.
 #[test]
