@@ -252,6 +252,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         top.cell_raw.clear();
                         top.vmerge = VMerge::None;
                         top.cell_blocks.clear();
+                        top.pictures_mark = (table_images.len(), table_pictures);
                     }
                 } else if qname_eq(name, b"gridSpan") {
                     if let Some(top) = table_stack.last_mut() {
@@ -1056,6 +1057,12 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             .then(|| top.vmerge_col_content.get(col_index).cloned().flatten())
                             .flatten();
                         let continues = above.is_some();
+                        // Word shows the merged cell's content only: this
+                        // cell's pictures go unused, like its text.
+                        if continues {
+                            table_images.truncate(top.pictures_mark.0);
+                            table_pictures = top.pictures_mark.1;
+                        }
                         let cell = above.unwrap_or_else(|| raw_cell.clone());
 
                         let span = top.cell_span.max(1);

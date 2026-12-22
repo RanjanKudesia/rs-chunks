@@ -22,6 +22,9 @@ pub(super) struct TableState {
     /// Used to repeat content in vertically-merged continuation cells.
     /// The text of the merged cell each column is under, while it is under one.
     pub(super) vmerge_col_content: Vec<Option<String>>,
+    /// The outer table's picture list length and count when the current cell
+    /// opened, to take back the pictures of a cell Word does not show.
+    pub(super) pictures_mark: (usize, u32),
     /// Whether the current cell is a vMerge continuation (no "restart").
     pub(super) cur_cell_is_vmerge_continuation: bool,
     // ── rich capture for the JSON document (see rich.rs) ──
