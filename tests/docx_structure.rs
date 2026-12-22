@@ -425,9 +425,7 @@ fn a_drawing_with_no_words_survives_list_numbering() {
     );
     let (_, md, chunks) = read(&build(&body, None));
     assert_eq!(md.matches("[Image]").count(), 2, "{md}");
-    // default, structural, section, semantic. (The others skip any text under
-    // ten bytes, a bare placeholder included.)
-    for (mode, c) in MODES.iter().zip(&chunks).take(4) {
+    for (mode, c) in MODES.iter().zip(&chunks) {
         assert_eq!(c.concat().matches("[Image]").count(), 2, "{mode}: {c:?}");
     }
 }
