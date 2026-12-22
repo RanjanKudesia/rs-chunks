@@ -35,9 +35,7 @@ pub(super) fn build_chunks_from_elements_with_images(
         let element = &elements[i];
 
         match element.content_type {
-            ContentType::HeaderFooter
-            | ContentType::FootnoteCaption
-            | ContentType::MixedContent => {}
+            ContentType::HeaderFooter | ContentType::MixedContent => {}
             ContentType::HeadingSection => {
                 flush_outside_shorts(
                     &mut chunks,

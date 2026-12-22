@@ -167,6 +167,8 @@ fn every_mode_returns_every_block_in_order() {
     ];
     let bytes = docx(&body);
     for mode in [
+        "default",
+        "structural",
         "section",
         "semantic",
         "sentence",
