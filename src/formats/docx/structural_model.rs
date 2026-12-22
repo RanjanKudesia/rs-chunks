@@ -3,16 +3,9 @@
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::Cursor;
-use zip::ZipArchive;
 
-use super::common::{
-    docx_heading_level, image_placeholder, parse_docx_blocks, DocxBlock, DocxBlockKind,
-};
-use super::docx_aux::{
-    count_prefixed_entries, extract_notes_map, extract_text_from_xml, read_first_prefixed_entry,
-    read_zip_entry,
-};
+use super::common::{docx_heading_level, image_placeholder, DocxBlock, DocxBlockKind};
+use super::provenance::Prov;
 
 pub(super) const MAX_DOCX_AUX_XML_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -43,22 +36,6 @@ pub(super) const SHORT_PARAGRAPH_THRESHOLD: usize = 80;
 /// different mode — one constant serving two bounds would imply they must move
 /// together, and they need not.
 pub(super) const MAX_SECTION_CHARS: usize = 1200;
-
-/// Pathological-only bound on a single rendered Table element.
-///
-/// A blast-radius limiter, not a prose cap — deliberately 5x
-/// `MAX_SECTION_CHARS`. The largest table in an ordinary corpus document is
-/// 1,737 chars (`poi_drawing.docx`); the only fixtures above this line are
-/// `poi_bug65649.docx` (522,261), `poi_bug59058.docx` (93,066) and
-/// `_stress_big_table.docx` (39,673). The measurement gap between 3,552 and
-/// 39,673 is empty, so nothing ordinary is near it.
-pub(super) const MAX_TABLE_CHARS: usize = MAX_SECTION_CHARS * 5;
-
-/// The markdown header block a split table repeats onto every part: the header
-/// row PLUS its `| --- |` separator, hence 2 and not 1. With 1 the
-/// continuation parts get a header and no separator, which is not a valid
-/// markdown table. Matches `md/common.rs`'s Table handling.
-pub(super) const TABLE_HEADER_LINES: usize = 2;
 
 fn is_complete_sentence(text: &str) -> bool {
     const SENTENCE_END: [char; 8] = [
@@ -117,6 +94,12 @@ pub(super) struct DocumentElement {
     /// Relationship ID (`r:embed`) of the image contained in this element.
     /// `None` for non-image elements or when the rId was not captured.
     pub(super) image_rid: Option<String>,
+    /// Alt text of that image's own drawing. Carried rather than re-parsed out
+    /// of `text`: when the paragraph also has words, `text` is
+    /// "words\n[Image: alt]" and stripping the marker found nothing, so
+    /// default/structural reported `alt_text: ""` for every such image.
+    pub(super) image_alt: Option<String>,
+    pub(super) prov: Prov,
 }
 
 #[derive(Debug, Clone)]
@@ -155,36 +138,21 @@ impl ContentType {
     }
 }
 
-pub(super) fn parse_docx_document(bytes: &[u8]) -> Result<DocParseResult, String> {
-    let raw_blocks = parse_docx_blocks(bytes)?;
-    let mut elements = lower_blocks_to_elements(raw_blocks);
+pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult {
+    let super::source::Source {
+        blocks,
+        pagination,
+        aux,
+    } = src;
+    let layout = pagination.as_ref().is_some_and(|p| p.basis == "layout");
+    // Pictures placed in the body, as the JSON counts its image blocks.
+    // (Was: every file under word/media/, unused ones included.)
+    let image_count: u32 = blocks.iter().map(|b| b.pictures).sum();
+    let mut elements = lower_blocks_to_elements(blocks, layout);
+    let footnote_map = aux.footnotes;
+    let endnote_map = aux.endnotes;
 
-    let cursor = Cursor::new(bytes);
-    let mut archive =
-        ZipArchive::new(cursor).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
-
-    let footnotes_xml = read_zip_entry(&mut archive, "word/footnotes.xml", MAX_DOCX_AUX_XML_BYTES)?;
-    let endnotes_xml = read_zip_entry(&mut archive, "word/endnotes.xml", MAX_DOCX_AUX_XML_BYTES)?;
-    let header_xml =
-        read_first_prefixed_entry(&mut archive, "word/header", MAX_DOCX_AUX_XML_BYTES)?;
-    let footer_xml =
-        read_first_prefixed_entry(&mut archive, "word/footer", MAX_DOCX_AUX_XML_BYTES)?;
-    let image_count = count_prefixed_entries(&mut archive, "word/media/")?;
-
-    let footnote_map = footnotes_xml
-        .as_deref()
-        .map(|x| extract_notes_map(x, "footnote"))
-        .unwrap_or_default();
-    let endnote_map = endnotes_xml
-        .as_deref()
-        .map(|x| extract_notes_map(x, "endnote"))
-        .unwrap_or_default();
-
-    if let Some(header_text) = header_xml
-        .as_ref()
-        .and_then(|x| extract_text_from_xml(x).ok())
-        .filter(|x| !x.trim().is_empty())
-    {
+    if let Some(header_text) = aux.header_text.clone().filter(|x| !x.trim().is_empty()) {
         elements.push(DocumentElement {
             content_type: ContentType::HeaderFooter,
             text: header_text,
@@ -193,14 +161,12 @@ pub(super) fn parse_docx_document(bytes: &[u8]) -> Result<DocParseResult, String
             footnote_refs: Vec::new(),
             endnote_refs: Vec::new(),
             image_rid: None,
+            image_alt: None,
+            prov: Prov::default(),
         });
     }
 
-    if let Some(footer_text) = footer_xml
-        .as_ref()
-        .and_then(|x| extract_text_from_xml(x).ok())
-        .filter(|x| !x.trim().is_empty())
-    {
+    if let Some(footer_text) = aux.footer_text.clone().filter(|x| !x.trim().is_empty()) {
         elements.push(DocumentElement {
             content_type: ContentType::HeaderFooter,
             text: footer_text,
@@ -209,28 +175,38 @@ pub(super) fn parse_docx_document(bytes: &[u8]) -> Result<DocParseResult, String
             footnote_refs: Vec::new(),
             endnote_refs: Vec::new(),
             image_rid: None,
+            image_alt: None,
+            prov: Prov::default(),
         });
     }
 
     let doc_metadata = json!({
-        "header_text": header_xml.and_then(|x| extract_text_from_xml(&x).ok()),
-        "footer_text": footer_xml.and_then(|x| extract_text_from_xml(&x).ok()),
+        "header_text": aux.header_text,
+        "footer_text": aux.footer_text,
         "image_count": image_count,
     });
 
-    Ok(DocParseResult {
+    DocParseResult {
         elements,
         doc_metadata,
         footnote_map,
         endnote_map,
-    })
+    }
 }
 
-fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
+/// `layout`: Word saved its layout, so each block's page is the estimate
+/// `rich::Pager` made from Word's own page markers (a block with no content
+/// of its own takes the page before it). Otherwise — forced breaks only, or
+/// no page signal at all — pages are counted as they always were: one more
+/// after any block carrying a page, section or rendered break.
+fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentElement> {
     let mut out: Vec<DocumentElement> = Vec::with_capacity(raw.len());
     let mut current_page: usize = 1;
 
     for block in raw {
+        if layout {
+            current_page = block.page.map_or(current_page, |p| p as usize);
+        }
         let block_page = current_page;
         let triggers_page_break =
             block.page_break || block.section_break || block.rendered_page_break;
@@ -247,6 +223,8 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                         footnote_refs: block.footnote_refs.clone(),
                         endnote_refs: block.endnote_refs.clone(),
                         image_rid: None,
+                        image_alt: None,
+                        prov: block.prov(),
                     });
                 }
                 // Pictures inside table cells are content like any other. (#71)
@@ -259,6 +237,11 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                         footnote_refs: Vec::new(),
                         endnote_refs: Vec::new(),
                         image_rid: Some(rid.clone()),
+                        image_alt: alt.clone(),
+                        prov: Prov {
+                            id: block.json_id,
+                            image: None,
+                        },
                     });
                 }
             }
@@ -293,6 +276,12 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                         footnote_refs: block.footnote_refs.clone(),
                         endnote_refs: block.endnote_refs.clone(),
                         image_rid: block.image_rid.clone(),
+                        image_alt: block
+                            .images
+                            .first()
+                            .and_then(|(_, a)| a.clone())
+                            .or_else(|| block.image_alt.clone()),
+                        prov: block.prov(),
                     });
 
                     // A paragraph can hold a whole gallery, but only its first
@@ -300,7 +289,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                     // dropped. poi_VariousPictures.docx puts five drawings in
                     // one <w:p>, and because the first is an .wmf we cannot
                     // decode, it returned NO images at all. (#13)
-                    for (rid, alt) in block.images.iter().skip(1) {
+                    for (k, (rid, alt)) in block.images.iter().enumerate().skip(1) {
                         out.push(DocumentElement {
                             content_type: ContentType::Image,
                             text: image_placeholder(alt.as_deref().or(block.image_alt.as_deref())),
@@ -309,13 +298,18 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                             footnote_refs: Vec::new(),
                             endnote_refs: Vec::new(),
                             image_rid: Some(rid.clone()),
+                            image_alt: alt.clone().or_else(|| block.image_alt.clone()),
+                            prov: Prov {
+                                id: block.image_id(k),
+                                image: None,
+                            },
                         });
                     }
                 }
             }
         }
 
-        if triggers_page_break {
+        if triggers_page_break && !layout {
             current_page += 1;
         }
     }

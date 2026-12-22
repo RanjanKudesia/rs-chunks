@@ -12,6 +12,7 @@ use encoding_rs::{Encoding, BIG5, GBK, SHIFT_JIS, UTF_8, WINDOWS_1251, WINDOWS_1
 
 use super::rtf::compressed_rtf_to_text;
 use crate::formats::html::to_markdown::html_to_markdown_str;
+use crate::formats::md::inline::literal;
 
 type Cfb<'a> = cfb::CompoundFile<std::io::Cursor<&'a [u8]>>;
 
@@ -416,13 +417,13 @@ fn read_attachments(
                 // `section`-mode boundaries for every .msg with an embedment.
                 let mut head = Vec::new();
                 if let Some(s) = &sub.subject {
-                    head.push(format!("**Subject:** {s}"));
+                    head.push(format!("**Subject:** {}", literal(s)));
                 }
                 if let Some(f) = &sub.from {
-                    head.push(format!("**From:** {f}"));
+                    head.push(format!("**From:** {}", literal(f)));
                 }
                 if !sub.to.is_empty() {
-                    head.push(format!("**To:** {}", sub.to.join(", ")));
+                    head.push(format!("**To:** {}", literal(&sub.to.join(", "))));
                 }
                 if let Some(d) = &sub.sent_date {
                     head.push(format!("**Sent:** {d}"));
@@ -529,7 +530,7 @@ fn read_body(
     // 1) Plain body — cleanest for chunking, present in almost all messages.
     if let Some(b) = read_string(cfb, prefix, PID_BODY, codepage) {
         if !b.trim().is_empty() {
-            return Ok(Some(b));
+            return Ok(Some(literal(&b)));
         }
     }
     // 2) HTML body → text.
@@ -724,21 +725,22 @@ pub fn extract_document_bytes(bytes: &[u8]) -> Result<MsgDocument, String> {
 }
 
 /// Assemble the extracted document into markdown for the Markdown chunker.
+/// Bodies are Markdown already (`read_body`); every other field is text.
 pub fn document_to_markdown(doc: &MsgDocument) -> String {
     let mut out = String::new();
     if let Some(subject) = &doc.subject {
-        out.push_str(&format!("# {subject}\n\n"));
+        out.push_str(&format!("# {}\n\n", literal(subject)));
     }
 
     let mut hdr: Vec<String> = Vec::new();
     if let Some(from) = &doc.from {
-        hdr.push(format!("**From:** {from}"));
+        hdr.push(format!("**From:** {}", literal(from)));
     }
     if !doc.to.is_empty() {
-        hdr.push(format!("**To:** {}", doc.to.join(", ")));
+        hdr.push(format!("**To:** {}", literal(&doc.to.join(", "))));
     }
     if !doc.cc.is_empty() {
-        hdr.push(format!("**Cc:** {}", doc.cc.join(", ")));
+        hdr.push(format!("**Cc:** {}", literal(&doc.cc.join(", "))));
     }
     if let Some(d) = &doc.sent_date {
         hdr.push(format!("**Sent:** {d}"));
@@ -749,7 +751,7 @@ pub fn document_to_markdown(doc: &MsgDocument) -> String {
         }
     }
     for (label, value) in &doc.item_fields {
-        hdr.push(format!("**{label}:** {value}"));
+        hdr.push(format!("**{label}:** {}", literal(value)));
     }
     if !hdr.is_empty() {
         out.push_str(&hdr.join("  \n"));
@@ -774,7 +776,7 @@ pub fn document_to_markdown(doc: &MsgDocument) -> String {
                 .as_ref()
                 .map(|m| format!(" ({m})"))
                 .unwrap_or_default();
-            out.push_str(&format!("- {name}{mime}\n"));
+            out.push_str(&format!("- {}{mime}\n", literal(&name)));
             if let Some(text) = &att.embedded_text {
                 out.push_str(&format!("\n{text}\n"));
             }

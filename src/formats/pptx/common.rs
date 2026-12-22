@@ -33,7 +33,6 @@ pub const CLASSIFY_SHORT_CHARS: usize = 90;
 pub use super::archive::*;
 pub use super::classify::*;
 pub use super::presentation::*;
-pub use super::slide_images::*;
 pub use super::slide_model::*;
 pub use super::slide_xml::*;
 pub use super::text_split::*;

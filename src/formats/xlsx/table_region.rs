@@ -1,6 +1,6 @@
 use std::io::Read;
 
-use calamine::{Data, Reader};
+use calamine::Data;
 use quick_xml::events::Event;
 use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
@@ -30,7 +30,7 @@ pub struct TableInfo {
     pub headers: Vec<String>,
 }
 
-fn read_zip_entry(
+pub(super) fn read_zip_entry(
     archive: &mut ZipArchive<std::io::Cursor<Vec<u8>>>,
     name: &str,
 ) -> Result<Option<Vec<u8>>, String> {
@@ -234,7 +234,7 @@ fn build_headers_from_cells(row_cells: &[Data], col_count: usize) -> Vec<String>
         .collect()
 }
 
-fn read_named_tables_for_sheet(
+pub(super) fn read_named_tables_for_sheet(
     archive: &mut ZipArchive<std::io::Cursor<Vec<u8>>>,
     sheet_index_1based: usize,
     sheet_name: &str,
@@ -288,24 +288,11 @@ const ODS_BUILTIN_NAMES: [&str; 4] = ["Print_Area", "Print_Range", "Repeat_Row",
 ///
 /// "Covers" rather than "equals": a range usually includes the header row that
 /// region detection consumes, so requiring an exact match would never fire.
-fn apply_ods_names(
-    tables: &mut [TableInfo],
-    archive: &mut Option<ZipArchive<std::io::Cursor<Vec<u8>>>>,
-    sheet_name: &str,
-) -> Result<(), String> {
-    let Some(archive) = archive.as_mut() else {
-        return Ok(());
-    };
-    let Some(content) = read_zip_entry(archive, "content.xml")? else {
-        return Ok(());
-    };
-    let ranges: Vec<_> = super::common::get_ods_named_ranges_for_sheet(&content, sheet_name)
-        .into_iter()
+fn apply_ods_names(tables: &mut [TableInfo], ranges: &[super::common::OdsNamedRange]) {
+    let ranges: Vec<_> = ranges
+        .iter()
         .filter(|r| !ODS_BUILTIN_NAMES.contains(&r.name.as_str()) && !r.name.starts_with('_'))
         .collect();
-    if ranges.is_empty() {
-        return Ok(());
-    }
     for table in tables.iter_mut() {
         if let Some(range) = ranges.iter().find(|r| {
             r.start_row <= table.start_row
@@ -317,7 +304,6 @@ fn apply_ods_names(
             table.is_named_table = true;
         }
     }
-    Ok(())
 }
 
 fn build_heuristic_tables(rows: &[&[Data]], base_row: usize) -> Vec<TableInfo> {
@@ -337,8 +323,7 @@ fn build_heuristic_tables(rows: &[&[Data]], base_row: usize) -> Vec<TableInfo> {
 }
 
 pub fn build_table_chunks(
-    data: &[u8],
-    ext: &str,
+    book: &super::book::Book,
     include_headers: bool,
     sheet_names: Vec<String>,
     skip_empty_rows: bool,
@@ -348,9 +333,7 @@ pub fn build_table_chunks(
         return Err("max_chunk_chars must be > 0".to_string());
     }
 
-    let mut workbook = super::common::open_spreadsheet_from_bytes(data, ext)?;
-
-    let workbook_sheet_names = workbook.sheet_names().to_vec();
+    let workbook_sheet_names = book.sheet_names();
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {
@@ -361,11 +344,6 @@ pub fn build_table_chunks(
         }
         sheet_names
     };
-
-    // Try to open as a ZIP for named-table discovery. For XLS (BIFF binary), this
-    // silently yields None and we fall back to heuristic region detection per sheet.
-    let mut maybe_archive: Option<ZipArchive<std::io::Cursor<Vec<u8>>>> =
-        ZipArchive::new(std::io::Cursor::new(data.to_vec())).ok();
 
     let mut chunks = Vec::new();
     let mut readable_sheets = 0usize;
@@ -379,7 +357,7 @@ pub fn build_table_chunks(
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match super::common::read_worksheet_range(&mut workbook, &sheet_name) {
+        let range = match book.range(&sheet_name) {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -396,13 +374,7 @@ pub fn build_table_chunks(
             continue;
         }
 
-        let mut tables = if ext == "ods" {
-            Vec::new()
-        } else if let Some(ref mut archive) = maybe_archive {
-            read_named_tables_for_sheet(archive, sheet_index + 1, &sheet_name)?
-        } else {
-            Vec::new()
-        };
+        let mut tables = book.sheet(&sheet_name).tables.clone()?;
         if tables.is_empty() {
             tables = build_heuristic_tables(&rows, base_row_index);
         }
@@ -417,8 +389,8 @@ pub fn build_table_chunks(
         // An OOXML table part declares what the tables are; an ODF named range
         // is an arbitrary label over arbitrary cells, so emitting one chunk per
         // range would drop every cell outside a range from `table` mode.
-        if ext == "ods" {
-            apply_ods_names(&mut tables, &mut maybe_archive, &sheet_name)?;
+        if book.ext == "ods" {
+            apply_ods_names(&mut tables, &book.sheet(&sheet_name).ods_ranges.clone()?);
         }
 
         let mut chunk_index = 0usize;

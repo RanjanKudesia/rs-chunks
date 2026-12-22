@@ -54,6 +54,10 @@ impl ContentType {
 pub struct TxtBlock {
     pub content: String,
     pub content_type: ContentType,
+    /// Position of the `split_blocks` block this piece came from.
+    pub source: usize,
+    /// Position among the bounded blocks, which a chunk's record keeps.
+    pub index: usize,
 }
 
 // ── Chunk output ──────────────────────────────────────────────────────────────
@@ -63,24 +67,40 @@ pub struct ChunkRecordInput {
     pub content_type: ContentType,
     pub content: String,
     pub metadata: serde_json::Value,
+    /// `TxtBlock::index` of the blocks whose text is in the chunk, turned
+    /// into the structured document's ids by `records_from_text`.
+    pub blocks: Vec<usize>,
 }
 
 // ── Block parser ──────────────────────────────────────────────────────────────
 
-pub fn parse_txt_blocks(text: &str) -> Vec<TxtBlock> {
-    split_blocks(text)
+/// Size-bound [`split_blocks`]'s blocks and type the pieces; and each whole
+/// block's id in the structured document, as `json::document_from_bytes`
+/// numbers them (one each, and a list's items take the ids after its own).
+pub fn bounded_blocks(blocks: Vec<String>) -> (Vec<TxtBlock>, Vec<usize>) {
+    let mut own = Vec::with_capacity(blocks.len());
+    let mut next = 0;
+    let pieces = blocks
         .into_iter()
-        .flat_map(|b| {
+        .enumerate()
+        .flat_map(|(source, b)| {
             let ct = classify_block(&b);
+            own.push(next);
+            next += 1 + if ct == ContentType::BulletNumberedList {
+                crate::formats::md::common::list_items(b.lines()).len()
+            } else {
+                0
+            };
+
             // Bound the block before it becomes a chunk (#68). A table's rows
             // carry its structure and a code block's lines are its meaning, so
-            // both are left whole — `table` is documented as "kept whole".
-            // Everything else is prose, and prose is divisible.
+            // both stay whole up to the limit on any chunk. Everything else is
+            // prose, and prose is divisible.
             let divisible = !matches!(ct, ContentType::Table | ContentType::CodeBlock);
             let parts = if divisible {
                 crate::shared::split_block_on_lines_and_sentences(&b, MAX_CHUNK_CHARS)
             } else {
-                vec![b]
+                crate::shared::cap_block(&b)
             };
             parts
                 .into_iter()
@@ -88,12 +108,21 @@ pub fn parse_txt_blocks(text: &str) -> Vec<TxtBlock> {
                     // Re-classify: a piece of a split block is not necessarily
                     // the same kind as the whole, and its length certainly is
                     // not (`long_single_paragraph` is length-derived).
-                    content_type: classify_block(&content),
+                    content_type: if divisible {
+                        classify_block(&content)
+                    } else {
+                        ct
+                    },
                     content,
+                    source,
+                    index: 0,
                 })
                 .collect::<Vec<_>>()
         })
-        .collect()
+        .enumerate()
+        .map(|(index, b)| TxtBlock { index, ..b })
+        .collect();
+    (pieces, own)
 }
 
 pub fn split_blocks(text: &str) -> Vec<String> {

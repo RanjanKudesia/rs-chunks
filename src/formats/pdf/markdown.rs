@@ -6,6 +6,10 @@
 //! the meaning. Bold is not used that way, so short bold runs survive inline
 //! while italic only survives when it covers a whole block (a note, a caption).
 
+use crate::formats::md::common::is_list_item_line;
+use crate::formats::md::inline::{literal, mark, settle};
+use crate::formats::md::origins::Assembled;
+
 use super::blocks::Block;
 use super::lines::Span;
 
@@ -20,21 +24,60 @@ const MIN_BOLD_RUN: usize = 3;
 pub(crate) enum Item {
     Block(Block),
     Image(String),
+    /// Text placed as-is: a byline the JSON already holds one line per
+    /// author (`author_block`), rebuilt by `lower`.
+    Text(String),
 }
 
 /// Render one page. `items` must already be in reading order.
 pub(crate) fn page(items: &[Item]) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    for item in items {
-        let text = match item {
-            Item::Image(name) => format!("![]({name})"),
-            Item::Block(block) => render(block),
-        };
-        if !text.trim().is_empty() {
-            parts.push(text);
-        }
+    let mut doc = Assembled::default();
+    add_page(&mut doc, items.iter().map(|i| (part(i), Vec::new())));
+    doc.text
+}
+
+/// What separates two parts of a page: a blank line, but between the items of
+/// one list a line break, or each item would read as a list of its own.
+fn separator(above: &str, below: &str) -> &'static str {
+    let kind = |t: &str| {
+        let line = t.lines().last().unwrap_or("");
+        is_list_item_line(line).then(|| line.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    match (kind(above), kind(below)) {
+        (Some(a), Some(b)) if a == b => "\n",
+        _ => "\n\n",
     }
-    parts.join("\n\n")
+}
+
+/// One item as the page shows it; blank for one that shows nothing.
+pub(crate) fn part(item: &Item) -> String {
+    match item {
+        Item::Image(name) => format!("![]({name})"),
+        Item::Text(text) => literal(text),
+        Item::Block(block) => settle(&render(block)),
+    }
+}
+
+/// Add a page to a document's markdown, recording which of the structured
+/// document's blocks each part came from.
+pub(crate) fn add_page(doc: &mut Assembled, parts: impl IntoIterator<Item = (String, Vec<usize>)>) {
+    let mut above: Option<String> = None;
+    for (text, ids) in parts.into_iter().filter(|(t, _)| !t.trim().is_empty()) {
+        if let Some(above) = &above {
+            doc.text.push_str(separator(above, &text));
+        } else if !doc.text.is_empty() {
+            doc.push(PAGE_SEPARATOR, []);
+        }
+        // The document is normalised as a whole (tables only) before it is
+        // chunked. Text of an edited block may hold a table further down.
+        if text.contains('|') {
+            doc.place(&super::author_block::normalize(&text), ids);
+        } else {
+            doc.place(&text, ids);
+        }
+        doc.text.push_str(&text);
+        above = Some(text);
+    }
 }
 
 fn render(block: &Block) -> String {
@@ -56,12 +99,18 @@ fn render(block: &Block) -> String {
                 format!("{marker} {}", text.trim())
             }
         }
-        Block::Table { rows } => table(rows),
+        Block::Table { rows } => table(
+            &rows
+                .iter()
+                .map(|r| r.iter().map(|c| mark(c).replace('|', "\\|")).collect())
+                .collect::<Vec<_>>(),
+        ),
     }
 }
 
+/// The spans' text, marked: what the page says is never markup.
 fn plain(spans: &[Span]) -> String {
-    spans.iter().map(|s| s.text.as_str()).collect::<String>()
+    spans.iter().map(|s| mark(&s.text)).collect::<String>()
 }
 
 /// Wrap bold runs inline; wrap the whole block in italics only if all of it is.
@@ -77,9 +126,9 @@ fn emphasised(spans: &[Span]) -> String {
     for span in spans {
         let significant = span.text.chars().filter(|c| !c.is_whitespace()).count();
         let mut piece = if span.bold && significant >= MIN_BOLD_RUN {
-            wrap(&span.text, "**")
+            wrap(&mark(&span.text), "**")
         } else {
-            span.text.clone()
+            mark(&span.text).into_owned()
         };
         // The link target lives in the page's annotations, not in the text, so
         // this is the only place it can be written down.
@@ -137,7 +186,7 @@ fn collapse(text: &str) -> String {
     out
 }
 
-fn table(rows: &[Vec<String>]) -> String {
+pub(crate) fn table(rows: &[Vec<String>]) -> String {
     let Some(width) = rows.iter().map(Vec::len).max() else {
         return String::new();
     };

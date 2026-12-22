@@ -6,6 +6,7 @@ pub mod cfb_reader;
 pub mod context;
 pub mod fib;
 pub mod images;
+pub(crate) mod json;
 pub mod loader;
 pub mod paragraph_props;
 pub mod piece_table;
@@ -40,9 +41,10 @@ pub(crate) fn chunk_metadata(
 ) -> serde_json::Value {
     let ctx = &record.context;
     json!({
-        "source": source,
+        "source": crate::shared::file_name(source),
         "chunk_index": chunk_index,
         "total_chunks": total,
+        "blocks": record.blocks,
         "paragraph_type": record.paragraph_type,
         "heading_level": record.heading_level,
         // 1-based hard-page number, or null when the document declares
@@ -317,4 +319,43 @@ pub fn stream(
     )?
     .into_iter()
     .map(Ok))
+}
+
+/// The structured document (`get_json`); `source` is the name chunks report.
+pub fn to_document_from_bytes(data: &[u8], source: &str) -> Result<crate::document::Document> {
+    let paragraphs = structural::load_doc_paragraphs_bytes(data).map_err(ChunkError::Parse)?;
+    Ok(json::document(&paragraphs, source, "doc", None))
+}
+
+/// Chunk a `.doc` structured document as [`chunk_from_bytes`] chunks the file.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    validate_mode_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    let (paragraphs, _, source) = json::paragraphs(doc);
+    let records = build_by_mode(
+        paragraphs,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    Ok(records_to_chunks(&source, records))
+}
+
+/// Markdown for a `.doc` / `.ppt` structured document.
+pub fn markdown_from_document(doc: &crate::document::Document) -> String {
+    to_markdown::render_paragraphs_markdown(json::paragraphs(doc).0)
 }

@@ -1,4 +1,4 @@
-use calamine::{Data, Reader};
+use calamine::Data;
 use serde_json::json;
 
 use super::common::{
@@ -34,8 +34,7 @@ fn build_headers(
 }
 
 pub fn build_sliding_window_chunks(
-    data: &[u8],
-    ext: &str,
+    book: &super::book::Book,
     window_size: usize,
     overlap: usize,
     include_headers: bool,
@@ -49,9 +48,7 @@ pub fn build_sliding_window_chunks(
         return Err("overlap must be less than window_size".to_string());
     }
 
-    let mut workbook = super::common::open_spreadsheet_from_bytes(data, ext)?;
-
-    let workbook_sheet_names = workbook.sheet_names().to_vec();
+    let workbook_sheet_names = book.sheet_names();
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {
@@ -78,7 +75,7 @@ pub fn build_sliding_window_chunks(
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match super::common::read_worksheet_range(&mut workbook, &sheet_name) {
+        let range = match book.range(&sheet_name) {
             Ok(range) => {
                 readable_sheets += 1;
                 range

@@ -5,34 +5,36 @@ use serde_json::json;
 
 use super::package::EpubPackage;
 use crate::formats::html::common::ChunkRecordInput;
-use crate::formats::html::page_aware::build_page_aware_chunks;
-use crate::formats::html::section::build_section_chunks;
-use crate::formats::html::semantic::build_semantic_chunks;
-use crate::formats::html::sentence::build_sentence_chunks;
-use crate::formats::html::sliding_window::build_sliding_window_chunks;
-use crate::formats::html::structural::build_chunks_from_html_bytes;
 use crate::formats::html::to_markdown::html_to_markdown_str;
+use crate::formats::html::{blocks_of, number, records_from_blocks};
 
-fn build_for_mode(
-    bytes: &[u8],
-    mode: &str,
-    window_size: usize,
-    overlap: usize,
-    sentences_per_chunk: usize,
-    paragraphs_per_page: usize,
-) -> Result<Vec<ChunkRecordInput>, String> {
-    match mode {
-        "default" | "structural" => build_chunks_from_html_bytes(bytes),
-        "section" => build_section_chunks(bytes),
-        "semantic" => build_semantic_chunks(bytes),
-        "sentence" => build_sentence_chunks(bytes, sentences_per_chunk),
-        "page_aware" => build_page_aware_chunks(bytes, paragraphs_per_page),
-        "sliding_window" => build_sliding_window_chunks(bytes, window_size, overlap),
-        other => Err(format!("Unknown EPUB mode: {other}")),
-    }
+/// One content document of the book, parsed: what each mode chunks.
+pub(crate) struct Chapter {
+    pub href: String,
+    pub navigation: bool,
+    pub blocks: Vec<crate::formats::html::common::HtmlBlock>,
 }
 
-fn doc_metadata(pkg: &EpubPackage) -> serde_json::Value {
+pub(crate) fn chapters_of(pkg: &EpubPackage) -> Vec<Chapter> {
+    // The book's block ids run on across chapters.
+    let mut next = 0;
+    pkg.spine
+        .iter()
+        .map(|d| {
+            let mut blocks = blocks_of(&d.bytes);
+            next = number(&mut blocks, next);
+            Chapter {
+                href: d.href.clone(),
+                navigation: d.is_navigation,
+                blocks,
+            }
+        })
+        .collect()
+}
+
+/// `spine_count` is the number of chapters read, passed in so a package
+/// rebuilt from JSON (no chapter bytes) reports the same.
+pub(crate) fn doc_metadata(pkg: &EpubPackage, spine_count: usize) -> serde_json::Value {
     json!({
         "source_type": "epub",
         "title": pkg.title,
@@ -40,7 +42,7 @@ fn doc_metadata(pkg: &EpubPackage) -> serde_json::Value {
         "creator": pkg.creator,
         "identifier": pkg.identifier,
         "epub_version": pkg.version,
-        "spine_count": pkg.spine.len(),
+        "spine_count": spine_count,
         // `spine_count` keeps its meaning — items actually read — and this
         // says what is missing, so `spine_count + skipped_spine_items.len()`
         // is the declared length. Deliberately not a second count field:
@@ -70,39 +72,55 @@ pub fn chunk_package(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
-    let meta = doc_metadata(pkg);
-    let mut out: Vec<ChunkRecordInput> = Vec::new();
+    chunk_chapters(
+        &doc_metadata(pkg, pkg.spine.len()),
+        chapters_of(pkg),
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
+}
 
-    for (spine_index, doc) in pkg.spine.iter().enumerate() {
-        let mut records = build_for_mode(
-            &doc.bytes,
+/// Chunk each chapter through the HTML modes, merged in reading order, with
+/// book-level and per-chapter provenance in every record. Shared by the file
+/// and the JSON paths.
+pub(crate) fn chunk_chapters(
+    meta: &serde_json::Value,
+    chapters: Vec<Chapter>,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<ChunkRecordInput>, String> {
+    let mode = match mode {
+        "default" | "structural" => "structural",
+        "section" | "semantic" | "sentence" | "page_aware" | "sliding_window" => mode,
+        other => return Err(format!("Unknown EPUB mode: {other}")),
+    };
+    let mut out: Vec<ChunkRecordInput> = Vec::new();
+    for (spine_index, chapter) in chapters.into_iter().enumerate() {
+        // Genuine parse failures propagate (TECH_DEBT L14); an empty chapter
+        // is `Ok(vec![])`, not an error (T6).
+        let mut records = records_from_blocks(
+            chapter.blocks,
             mode,
             window_size,
             overlap,
             sentences_per_chunk,
             paragraphs_per_page,
         )
-        // Genuine parse failures now propagate (TECH_DEBT L14). This used to be
-        // `.unwrap_or_default()`, which turned ANY chapter error into "this
-        // chapter produced no chunks" and so hid real breakage — it is also why
-        // bad *arguments* once yielded an empty book instead of an error.
-        //
-        // The swallow existed because an image-only cover page legitimately has
-        // no text, and the HTML builder signalled that with an `Err`. T6 removed
-        // that conflation: "parsed fine, nothing to chunk" is now `Ok(vec![])`
-        // everywhere, so an `Err` here means the chapter genuinely failed to
-        // parse and the caller should hear about it rather than silently getting
-        // a shorter book.
-        .map_err(|e| format!("spine item {spine_index} ({}): {e}", doc.href))?;
-
+        .map_err(|e| format!("spine item {spine_index} ({}): {e}", chapter.href))?;
         for rec in &mut records {
             if let serde_json::Value::Object(map) = &mut rec.metadata {
                 map.insert("document_metadata".to_string(), meta.clone());
                 map.insert("spine_index".to_string(), json!(spine_index));
-                map.insert("href".to_string(), json!(doc.href));
+                map.insert("href".to_string(), json!(chapter.href));
                 // A TOC's link list reads exactly like prose once chunked.
                 // Flag it so retrieval can skip it. (#40)
-                map.insert("is_navigation".to_string(), json!(doc.is_navigation));
+                map.insert("is_navigation".to_string(), json!(chapter.navigation));
             }
         }
         out.append(&mut records);
@@ -112,13 +130,21 @@ pub fn chunk_package(
 
 /// Convert the whole book to a single markdown string (reading order).
 pub fn package_to_markdown(pkg: &EpubPackage) -> String {
+    book_markdown(
+        pkg.title.as_deref(),
+        pkg.spine
+            .iter()
+            .map(|doc| html_to_markdown_str(&String::from_utf8_lossy(&doc.bytes))),
+    )
+}
+
+/// The book title as `#`, then each chapter's markdown, `---` between.
+pub(crate) fn book_markdown(title: Option<&str>, chapters: impl Iterator<Item = String>) -> String {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(title) = &pkg.title {
+    if let Some(title) = title {
         parts.push(format!("# {title}"));
     }
-    for doc in &pkg.spine {
-        let html = String::from_utf8_lossy(&doc.bytes);
-        let md = html_to_markdown_str(&html);
+    for md in chapters {
         if !md.trim().is_empty() {
             parts.push(md.trim().to_string());
         }

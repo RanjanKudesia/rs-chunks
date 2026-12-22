@@ -39,14 +39,23 @@ let chunks = get_chunks_from_bytes(&bytes, "report.docx", "default", 3, 1, 3, 15
 
 // One-shot Markdown conversion
 let md = get_markdown("deck.pptx")?;
+
+// The document as structured JSON (every supported format)
+let json = chunks_rs::get_json("report.docx")?;
+
+// …and back: chunks or markdown from a document, edited or not
+let from_doc = chunks_rs::chunk_document(&json, "section", 3, 1, 3, 15)?;
+let md_from_doc = chunks_rs::render_markdown(&json)?;
 ```
 
 Every chunk is
 `Chunk { content: String, content_type: String, metadata: serde_json::Value }`.
+`metadata["blocks"]` lists the ids of the `get_json` blocks its text came from.
 
 📖 **[Chunking modes](https://www.chunkengine.dev/docs/chunking-modes)** ·
 **[Supported formats](https://www.chunkengine.dev/docs/supported-formats)** ·
 **[Output schema](https://www.chunkengine.dev/docs/output-schema)** ·
+**[Structured JSON](https://www.chunkengine.dev/docs/structured-json)** ·
 **[Metadata reference](https://www.chunkengine.dev/docs/metadata-reference)**
 
 ## Per-format APIs
@@ -100,8 +109,8 @@ extraction (`images_dump.rs`) and markdown conversion (`md_images_dump.rs`)
 byte-for-byte.
 
 Streaming (`stream`) yields the same chunks as `chunk`. Every dispatch entry
-point (`get_chunks`, `get_markdown`, and the `_from_bytes` / `_with_images`
-variants) runs the parse behind a `catch_unwind` boundary, so on a native
+point (`get_chunks`, `get_markdown`, `get_json`, and the `_from_bytes` /
+`_with_images` variants) runs the parse behind a `catch_unwind` boundary, so on a native
 target a panic in a third-party parser surfaces as `ChunkError::Parse` rather
 than unwinding into the caller.
 

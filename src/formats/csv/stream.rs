@@ -30,17 +30,32 @@ pub struct CsvStreamIterator {
     receiver: mpsc::Receiver<std::result::Result<RawCsvChunk, String>>,
     _thread: thread::JoinHandle<()>,
     done: bool,
+    /// Parts of the last record not handed out yet, and the parts so far
+    /// beyond one per record.
+    parts: std::vec::IntoIter<Chunk>,
+    added: usize,
 }
 
 impl Iterator for CsvStreamIterator {
     type Item = Result<Chunk>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(part) = self.parts.next() {
+            return Some(Ok(part));
+        }
         if self.done {
             return None;
         }
         match self.receiver.recv() {
-            Ok(Ok(raw)) => Some(Ok(Chunk::new(raw.content, raw.content_type, raw.metadata))),
+            Ok(Ok(raw)) => {
+                self.parts =
+                    crate::shared::cap_record(raw.content, raw.metadata, 0, &mut self.added)
+                        .into_iter()
+                        .map(|(content, metadata)| Chunk::new(content, raw.content_type, metadata))
+                        .collect::<Vec<_>>()
+                        .into_iter();
+                self.parts.next().map(Ok)
+            }
             Ok(Err(err)) => {
                 self.done = true;
                 Some(Err(ChunkError::Parse(err)))
@@ -339,6 +354,8 @@ fn build_row_group_chunk(
             "delimiter_detected": char::from(delimiter).to_string(),
             "encoding": encoding.to_ascii_lowercase(),
             "chunk_index": chunk_index,
+            // The file is one table block, id 0 (phase 5.1).
+            "blocks": [0],
         }),
     }
 }
@@ -505,6 +522,8 @@ fn build_sliding_window_streaming(
                                 "delimiter_detected": char::from(used_delimiter).to_string(),
                                 "encoding": encoding.to_ascii_lowercase(),
                                 "chunk_index": chunk_index,
+                                // The file is one table block, id 0 (phase 5.1).
+                                "blocks": [0],
                             }),
                 }))
                 .map_err(|err| err.to_string())?;
@@ -550,6 +569,8 @@ fn build_sliding_window_streaming(
                         "delimiter_detected": char::from(used_delimiter).to_string(),
                         "encoding": encoding.to_ascii_lowercase(),
                         "chunk_index": chunk_index,
+                        // The file is one table block, id 0 (phase 5.1).
+                        "blocks": [0],
                     }),
             }))
             .map_err(|err| err.to_string())?;
@@ -670,5 +691,7 @@ pub fn stream(
         receiver,
         _thread: thread,
         done: false,
+        parts: Vec::new().into_iter(),
+        added: 0,
     })
 }

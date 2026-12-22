@@ -6,6 +6,8 @@
 //! used for headings and list markers, so those are emitted exactly once, at a
 //! line start, and dropped again if the paragraph turns out to be empty.
 
+use crate::formats::md::inline::{mark, settle};
+
 /// Character formatting carried by a run.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Fmt {
@@ -57,8 +59,10 @@ impl Out {
         self.prefix = None;
     }
 
-    /// Append visible text carrying `want` formatting.
+    /// Append visible text carrying `want` formatting. Its characters are
+    /// text: `finish` escapes any that would read as markup.
     pub fn push_text(&mut self, s: &str, want: Fmt) {
+        let s = &*mark(s);
         if s.is_empty() {
             return;
         }
@@ -157,7 +161,7 @@ impl Out {
 
     pub fn finish(mut self) -> String {
         self.close_span();
-        normalize(&self.text)
+        normalize(&settle(&self.text))
     }
 
     fn flush_prefix(&mut self) {

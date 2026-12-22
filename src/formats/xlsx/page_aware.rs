@@ -2,7 +2,7 @@ use crate::entities::read_event_folding_entities;
 use std::collections::HashMap;
 use std::io::Read;
 
-use calamine::{Data, Reader};
+use calamine::Data;
 use quick_xml::events::Event;
 use quick_xml::Reader as XmlReader;
 use serde_json::json;
@@ -34,7 +34,7 @@ fn col_index_to_letter(mut idx: usize) -> String {
     out
 }
 
-fn range_ref_from_indices(
+pub(super) fn range_ref_from_indices(
     start_row: usize,
     start_col: usize,
     end_row: usize,
@@ -78,9 +78,9 @@ fn row_slice_with_fill(row: &[Data], start_col: usize, end_col: usize) -> Vec<Da
 
 /// Print areas per sheet index. Each entry is one rectangle as
 /// `(first_row, first_col, last_row, last_col)`; a sheet may declare several.
-type PrintAreasBySheet = HashMap<usize, Vec<(usize, usize, usize, usize)>>;
+pub(super) type PrintAreasBySheet = HashMap<usize, Vec<(usize, usize, usize, usize)>>;
 
-fn parse_print_areas_for_workbook(data: &[u8]) -> Result<PrintAreasBySheet, String> {
+pub(super) fn parse_print_areas_for_workbook(data: &[u8]) -> Result<PrintAreasBySheet, String> {
     let mut archive = match ZipArchive::new(std::io::Cursor::new(data.to_vec())) {
         Ok(a) => a,
         Err(_) => return Ok(HashMap::new()), // Not a ZIP archive (e.g. XLS) — no print areas
@@ -179,8 +179,7 @@ fn parse_print_areas_for_workbook(data: &[u8]) -> Result<PrintAreasBySheet, Stri
 }
 
 pub fn build_page_aware_chunks(
-    data: &[u8],
-    ext: &str,
+    book: &super::book::Book,
     include_headers: bool,
     sheet_names: Vec<String>,
     skip_empty_rows: bool,
@@ -189,11 +188,9 @@ pub fn build_page_aware_chunks(
     if max_chunk_chars == 0 {
         return Err("max_chunk_chars must be > 0".to_string());
     }
-    let print_areas = parse_print_areas_for_workbook(data)?;
+    let print_areas = &book.print_areas;
 
-    let mut workbook = super::common::open_spreadsheet_from_bytes(data, ext)?;
-
-    let workbook_sheet_names = workbook.sheet_names().to_vec();
+    let workbook_sheet_names = book.sheet_names();
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {
@@ -219,7 +216,7 @@ pub fn build_page_aware_chunks(
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match super::common::read_worksheet_range(&mut workbook, &sheet_name) {
+        let range = match book.range(&sheet_name) {
             Ok(range) => {
                 readable_sheets += 1;
                 range

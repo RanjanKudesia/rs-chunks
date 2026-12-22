@@ -9,9 +9,13 @@ use crate::entities::read_event_folding_entities;
 
 use super::block_model::{DocxBlock, DocxBlockKind};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
+use super::para_state::ParaState;
+use super::rich::{
+    coalesce, Pager, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge,
+};
 use super::sym_table::sym_lookup;
 use super::table_render::{render_table_inline, render_table_markdown, TableState};
-use super::xml_text::{push_text, qname_eq};
+use super::xml_text::qname_eq;
 
 /// Returns true when the paragraph style name indicates a list item without
 /// requiring `<w:numPr>`. Matches Word's built-in list styles (ListNumber,
@@ -51,13 +55,39 @@ fn alt_chunk_placeholder(rid: String) -> DocxBlock {
         num_id: None,
         hyperlinks: Vec::new(),
         alt_chunk_rid: Some(rid),
+        continuation: false,
+        number: None,
+        page: None,
+        pictures: 0,
+        nested_tables: 0,
+        in_text_box: false,
+        json_id: 0,
+        image_ids: Vec::new(),
+        rich: None,
     }
 }
 
-pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
+/// `RICH`: capture the structure the JSON document needs (spans, the cell
+/// grid, comment/bookmark anchors, content controls). Chunking passes false —
+/// measured, capturing it unconditionally cost 11% on every DOCX chunk
+/// (414 -> 459 ms over the 64-file Word corpus) for data chunking never reads.
+///
+/// `RICH` is a const generic, so the chunking instantiation contains no rich
+/// code at all. A runtime flag still left a larger function and a residual
+/// 2.8% (433 -> 445 ms, interleaved A/B); this compiles it away.
+pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     reader_src: R,
-) -> Result<Vec<DocxBlock>, String> {
+) -> Result<(Vec<DocxBlock>, Pager, Vec<super::sections::SectionRefs>), String> {
     let mut reader = Reader::from_reader(BufReader::new(reader_src));
+    // Page estimate (rich::Pager): fed in every mode — chunk page numbers
+    // and the JSON's location.page both read it.
+    let mut pager = Pager::default();
+    // Page of the first content in the outermost open table.
+    let mut table_page: Option<u32> = None;
+    // Every picture in the outermost open table, repeats included (see
+    // DocxBlock::pictures).
+    let mut table_pictures: u32 = 0;
+    let mut table_nested: u32 = 0;
 
     let mut buf = Vec::new();
     let mut blocks: Vec<DocxBlock> = Vec::new();
@@ -69,33 +99,23 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
     // inside words ("AT&amp;T" -> "AT & T").
     let mut wt_buf = String::new();
     let mut in_paragraph = false;
-
-    let mut para_text = String::new();
-    let mut para_sub_texts: Vec<String> = Vec::new();
-    let mut para_is_list = false;
-    let mut para_list_level: u8 = 0;
-    let mut para_has_drawing = false;
-    let mut para_has_page_break = false;
-    let mut para_has_section_break = false;
-    let mut para_has_rendered_break = false;
-    let mut para_style: Option<String> = None;
-    let mut para_outline_lvl: Option<u32> = None;
-    let mut para_image_alt: Option<String> = None;
-    let mut para_image_rid: Option<String> = None;
-    let mut para_images: Vec<(String, Option<String>)> = Vec::new();
-    let mut pending_alt: Option<String> = None;
-    let mut para_footnote_refs: Vec<String> = Vec::new();
-    let mut para_endnote_refs: Vec<String> = Vec::new();
-    let mut para_num_id: Option<u32> = None;
-    let mut in_hyperlink = false;
-    let mut hyperlink_rid = String::new();
-    let mut hyperlink_text = String::new();
-    let mut para_hyperlinks: Vec<(String, String)> = Vec::new();
+    let mut ps = ParaState::default();
+    // Outer paragraphs suspended while a nested one (a text box's `<w:p>`)
+    // is open. See para_state.rs for why this exists.
+    let mut para_stack: Vec<ParaState> = Vec::new();
+    // Rich-capture state for the JSON document (never read by chunking).
+    let mut open_comments: Vec<String> = Vec::new();
+    let mut sdt_stack: Vec<RichControl> = Vec::new();
+    let mut sdt_pr_depth: usize = 0;
+    // Open fields, innermost last: (instruction text, displaying result yet).
+    let mut fields: Vec<(String, bool)> = Vec::new();
+    let mut in_instr = false;
+    // Inside `<w:txbxContent>`: a text box can hold a table directly, with no
+    // paragraph of its own, so this cannot be inferred from `para_stack`.
+    let mut txbx_depth: usize = 0;
     // Depth counter for `<w:drawing>` so we only harvest alt attributes
     // from `<wp:docPr>` / `<pic:cNvPr>` while we are actually inside a
     // drawing (those local names also appear in shape XML elsewhere).
-    let mut drawing_depth: u32 = 0;
-    let mut in_run = false;
     // Depth inside `<w:rt>`, the phonetic-reading half of a ruby annotation
     // (ECMA-376 §17.3.3.25). Its `<w:r><w:t>` looks exactly like ordinary run
     // content to this walker, so the reading was emitted as body text *ahead of*
@@ -103,10 +123,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
     // corrupted output, not missing output — the base text is what the document
     // says, and the reading is a gloss on it.
     let mut ruby_rt_depth: usize = 0;
-    let mut in_rpr = false;
-    let mut cur_bold = false;
-    let mut cur_italic = false;
-    let mut cur_run_text = String::new();
 
     // Stack of in-progress tables. Empty when we're at top-level body
     // content. Pushed on `<w:tbl>` Start, popped on `<w:tbl>` End. Nested
@@ -119,20 +135,103 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
     let mut table_drawing_depth: i32 = 0;
     let mut table_pending_alt: Option<String> = None;
 
+    // Markup Compatibility (ECMA-376 Part 3): an `mc:AlternateContent` holds
+    // several `mc:Choice` branches and an `mc:Fallback` that all describe the
+    // SAME object in different vocabularies. A consumer takes exactly one. This
+    // walker reads text by local name, so it can read any Choice — it takes the
+    // first and skips the rest; walking every branch would emit a text box
+    // (or any shape text) once per branch.
+    let mut alt_taken: Vec<bool> = Vec::new();
+    let mut skip_depth: usize = 0;
+    // Every section's header/footer references, collected in this one pass.
+    let mut sections = super::sections::SectionScan::default();
+
     loop {
         // Entity references arrive as their own event; fold them back into text.
         let mut spill = String::new();
         let mut is_entity = false;
-        match read_event_folding_entities!(reader, &mut buf, &mut spill, &mut is_entity) {
+        let ev = read_event_folding_entities!(reader, &mut buf, &mut spill, &mut is_entity);
+        if skip_depth > 0 {
+            match &ev {
+                Ok(Event::Start(_)) => skip_depth += 1,
+                Ok(Event::End(_)) => skip_depth -= 1,
+                _ => {}
+            }
+            if !matches!(ev, Ok(Event::Eof) | Err(_)) {
+                buf.clear();
+                continue;
+            }
+        }
+        match &ev {
+            Ok(Event::Start(e)) => match e.local_name().as_ref() {
+                b"AlternateContent" => alt_taken.push(false),
+                b"Choice" | b"Fallback" => {
+                    if alt_taken.last() == Some(&true) {
+                        skip_depth = 1;
+                        buf.clear();
+                        continue;
+                    }
+                    if let Some(taken) = alt_taken.last_mut() {
+                        *taken = true;
+                    }
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) if e.local_name().as_ref() == b"AlternateContent" => {
+                alt_taken.pop();
+            }
+            _ => {}
+        }
+        // Layout facts — page flips and section references — dispatched once
+        // per element here, not as more arms in the long name chains below:
+        // each arm there is another name comparison for EVERY element.
+        match &ev {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
+                let empty = matches!(ev, Ok(Event::Empty(_)));
+                match e.local_name().as_ref() {
+                    // Anywhere, table cells included: long tables span pages.
+                    b"lastRenderedPageBreak" => pager.rendered(),
+                    b"br" => {
+                        if attr_named(e, b"type").is_some_and(|t| t.eq_ignore_ascii_case("page")) {
+                            pager.explicit();
+                        }
+                    }
+                    b"pageBreakBefore" => {
+                        if attr_val(e).is_none_or(|v| !matches!(v.as_str(), "0" | "false" | "off"))
+                        {
+                            pager.break_before();
+                        }
+                    }
+                    b"txbxContent" if !empty => txbx_depth += 1,
+                    b"sectPr" | b"titlePg" | b"headerReference" | b"footerReference" => {
+                        sections.element(e, empty)
+                    }
+                    _ => {}
+                }
+            }
+            Ok(Event::End(e)) => match e.local_name().as_ref() {
+                b"txbxContent" => txbx_depth = txbx_depth.saturating_sub(1),
+                name => sections.end(name),
+            },
+            _ => {}
+        }
+        match ev {
             Ok(Event::Start(e)) => {
                 let name = e.name();
                 if qname_eq(name, b"tbl") {
+                    if table_stack.is_empty() {
+                        table_page = None;
+                        table_pictures = 0;
+                        table_nested = 0;
+                    }
                     table_stack.push(TableState::default());
                 } else if qname_eq(name, b"tr") {
                     if let Some(top) = table_stack.last_mut() {
                         top.current_row.clear();
                         top.in_header_row = false;
                         top.in_tr_pr = false;
+                        top.rich_row.clear();
+                        top.col = 0;
                     }
                 } else if qname_eq(name, b"trPr") {
                     if let Some(top) = table_stack.last_mut() {
@@ -150,6 +249,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         top.current_cell.clear();
                         top.cell_span = 1;
                         top.cur_cell_is_vmerge_continuation = false;
+                        top.cell_raw.clear();
+                        top.vmerge = VMerge::None;
+                        top.nested.clear();
                     }
                 } else if qname_eq(name, b"gridSpan") {
                     if let Some(top) = table_stack.last_mut() {
@@ -181,41 +283,67 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 }
                             }
                             top.cur_cell_is_vmerge_continuation = !is_restart;
+                            top.vmerge = if is_restart {
+                                VMerge::Restart
+                            } else {
+                                VMerge::Continue
+                            };
                         }
                     }
                 } else if qname_eq(name, b"p") {
                     if table_stack.is_empty() {
+                        if in_paragraph {
+                            para_stack.push(std::mem::take(&mut ps));
+                        }
                         in_paragraph = true;
-                        para_text.clear();
-                        para_sub_texts.clear();
-                        para_is_list = false;
-                        para_list_level = 0;
-                        para_has_drawing = false;
-                        para_has_page_break = false;
-                        para_has_section_break = false;
-                        para_has_rendered_break = false;
-                        para_style = None;
-                        para_outline_lvl = None;
-                        para_image_alt = None;
-                        para_image_rid = None;
-                        para_images.clear();
-                        pending_alt = None;
-                        para_footnote_refs.clear();
-                        para_endnote_refs.clear();
-                        para_num_id = None;
-                        in_hyperlink = false;
-                        hyperlink_rid.clear();
-                        hyperlink_text.clear();
-                        para_hyperlinks.clear();
-                        drawing_depth = 0;
-                        in_run = false;
-                        in_rpr = false;
-                        cur_bold = false;
-                        cur_italic = false;
-                        cur_run_text.clear();
+                        // Clear in place, never `ps = ParaState::default()`:
+                        // replacing the struct frees every buffer, so each
+                        // paragraph re-grew its text buffers from empty —
+                        // measured at +11% on DOCX chunking. `.clear()` keeps
+                        // the capacity, as the original per-field reset did.
+                        ps.run_raw.clear();
+                        ps.page = None;
+                        ps.underline = false;
+                        ps.strike = false;
+                        ps.superscript = false;
+                        ps.subscript = false;
+                        ps.link_anchor = None;
+                        ps.spans.clear();
+                        ps.bookmarks.clear();
+                        ps.comments.clear();
+                        ps.control = None;
+                        if RICH {
+                            ps.comments = open_comments.clone();
+                            ps.control = sdt_stack.last().cloned();
+                        }
+                        ps.runs.clear();
+                        ps.is_list = false;
+                        ps.list_level = 0;
+                        ps.has_drawing = false;
+                        ps.page_break = false;
+                        ps.section_break = false;
+                        ps.rendered_break = false;
+                        ps.style = None;
+                        ps.outline_lvl = None;
+                        ps.image_alt = None;
+                        ps.image_rid = None;
+                        ps.images.clear();
+                        ps.pending_alt = None;
+                        ps.footnote_refs.clear();
+                        ps.endnote_refs.clear();
+                        ps.num_id = None;
+                        ps.in_hyperlink = false;
+                        ps.hyperlink_rid.clear();
+                        ps.hyperlink_text.clear();
+                        ps.hyperlinks.clear();
+                        ps.drawing_depth = 0;
+                        ps.in_run = false;
+                        ps.in_rpr = false;
+                        ps.bold = false;
+                        ps.italic = false;
                     }
                 } else if qname_eq(name, b"numPr") && in_paragraph {
-                    para_is_list = true;
+                    ps.is_list = true;
                 } else if qname_eq(name, b"br") && in_paragraph {
                     let mut is_page = false;
                     for attr in e.attributes().flatten() {
@@ -224,24 +352,31 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 .trim()
                                 .to_ascii_lowercase();
                             if value == "page" {
-                                para_has_page_break = true;
+                                ps.page_break = true;
                                 is_page = true;
                             }
                             break;
                         }
                     }
+                    if RICH && !is_page && ps.in_run {
+                        ps.run_raw.push('\n');
+                    }
                     if !is_page {
-                        // Soft line break — flush accumulated text as a sub-segment.
-                        let flushed = std::mem::take(&mut para_text).trim().to_string();
-                        if !flushed.is_empty() {
-                            para_sub_texts.push(flushed);
+                        // Soft line break: kept in the text as "\n"; the
+                        // paragraph is split into segments when rendered, so
+                        // text before the break in the SAME run stays before
+                        // it (the old flush ran before the run was added).
+                        ps.runs.push('\n');
+                        if !ps.in_run {
+                            ps.runs.close(false, false);
                         }
                     }
                 } else if qname_eq(name, b"sectPr") && in_paragraph {
-                    para_has_section_break = true;
+                    ps.section_break = true;
                 } else if qname_eq(name, b"lastRenderedPageBreak") && in_paragraph {
-                    para_has_rendered_break = true;
+                    ps.rendered_break = true;
                 } else if qname_eq(name, b"drawing") && !table_stack.is_empty() {
+                    table_page.get_or_insert(pager.content());
                     table_drawing_depth = table_drawing_depth.saturating_add(1);
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && table_drawing_depth > 0
@@ -251,50 +386,58 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     }
                 } else if qname_eq(name, b"blip") && table_drawing_depth > 0 {
                     if let Some(rid) = harvest_blip_embed(&e) {
+                        table_pictures += 1;
+                        // The JSON table places each image in its own cell.
+                        // A clone, so the chunking path below is untouched.
+                        if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
+                            top.cell_images
+                                .push((rid.clone(), table_pending_alt.clone()));
+                        }
                         if !table_images.iter().any(|(r, _)| *r == rid) {
                             table_images.push((rid, table_pending_alt.take()));
                         }
                     }
                 } else if qname_eq(name, b"drawing") && in_paragraph {
-                    para_has_drawing = true;
-                    drawing_depth = drawing_depth.saturating_add(1);
+                    ps.has_drawing = true;
+                    ps.page.get_or_insert(pager.content());
+                    ps.drawing_depth = ps.drawing_depth.saturating_add(1);
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && in_paragraph
-                    && drawing_depth > 0
+                    && ps.drawing_depth > 0
                 {
                     // Alt text belongs to the drawing it sits in, so remember it
                     // for the next blip rather than only for the paragraph's
                     // first image.
                     if let Some(alt) = harvest_image_alt(&e) {
-                        if para_image_alt.is_none() {
-                            para_image_alt = Some(alt.clone());
+                        if ps.image_alt.is_none() {
+                            ps.image_alt = Some(alt.clone());
                         }
-                        pending_alt.get_or_insert(alt);
+                        ps.pending_alt.get_or_insert(alt);
                     }
-                } else if qname_eq(name, b"blip") && in_paragraph && drawing_depth > 0 {
+                } else if qname_eq(name, b"blip") && in_paragraph && ps.drawing_depth > 0 {
                     if let Some(rid) = harvest_blip_embed(&e) {
-                        if para_image_rid.is_none() {
-                            para_image_rid = Some(rid.clone());
+                        if ps.image_rid.is_none() {
+                            ps.image_rid = Some(rid.clone());
                         }
                         // Keep EVERY blip: a paragraph can hold a gallery, and
                         // the first one may be a format we cannot decode. (#13)
-                        if !para_images.iter().any(|(r, _)| *r == rid) {
-                            para_images.push((rid, pending_alt.take()));
+                        if !ps.images.iter().any(|(r, _)| *r == rid) {
+                            ps.images.push((rid, ps.pending_alt.take()));
                         }
                     }
                 } else if qname_eq(name, b"footnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
-                        para_footnote_refs.push(id);
+                        ps.footnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"endnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
-                        para_endnote_refs.push(id);
+                        ps.endnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
                             let v = String::from_utf8_lossy(attr.value.as_ref()).to_string();
-                            para_style = Some(v);
+                            ps.style = Some(v);
                             break;
                         }
                     }
@@ -303,7 +446,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u8>() {
-                                para_list_level = v;
+                                ps.list_level = v;
                             }
                             break;
                         }
@@ -313,35 +456,56 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u32>() {
-                                para_num_id = Some(v);
+                                ps.num_id = Some(v);
                             }
                             break;
                         }
                     }
                 } else if qname_eq(name, b"hyperlink") && in_paragraph {
-                    in_hyperlink = true;
-                    hyperlink_text.clear();
+                    ps.in_hyperlink = true;
+                    ps.hyperlink_text.clear();
+                    ps.link_anchor = e.attributes().flatten().find_map(|a| {
+                        qname_eq(a.key, b"anchor").then(|| crate::entities::decode_attr(&a))
+                    });
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"id") {
-                            hyperlink_rid = String::from_utf8_lossy(attr.value.as_ref())
+                            ps.hyperlink_rid = String::from_utf8_lossy(attr.value.as_ref())
                                 .trim()
                                 .to_string();
                             break;
                         }
                     }
                 } else if qname_eq(name, b"r") && in_paragraph {
-                    in_run = true;
-                    cur_bold = false;
-                    cur_italic = false;
-                    cur_run_text.clear();
-                } else if qname_eq(name, b"rPr") && in_run {
-                    in_rpr = true;
+                    ps.in_run = true;
+                    ps.bold = false;
+                    ps.italic = false;
+                    ps.run_raw.clear();
+                    ps.underline = false;
+                    ps.strike = false;
+                    ps.superscript = false;
+                    ps.subscript = false;
+                } else if qname_eq(name, b"rPr") && ps.in_run {
+                    ps.in_rpr = true;
+                } else if RICH && qname_eq(name, b"sdt") {
+                    sdt_stack.push(RichControl::default());
+                } else if RICH && qname_eq(name, b"sdtPr") {
+                    sdt_pr_depth += 1;
+                } else if sdt_pr_depth > 0 && sdt_attr(&e, &mut sdt_stack) {
+                    // alias / tag / kind / placeholder recorded
+                } else if RICH && qname_eq(name, b"fldSimple") {
+                    let instr = e.attributes().flatten().find_map(|a| {
+                        // Decoded: a HYPERLINK URL's query string is `&amp;`-escaped.
+                        qname_eq(a.key, b"instr").then(|| crate::entities::decode_attr(&a))
+                    });
+                    fields.push((instr.unwrap_or_default(), true));
+                } else if RICH && qname_eq(name, b"instrText") {
+                    in_instr = true;
                 } else if qname_eq(name, b"outlineLvl") && in_paragraph {
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u32>() {
-                                para_outline_lvl = Some(v);
+                                ps.outline_lvl = Some(v);
                             }
                             break;
                         }
@@ -373,8 +537,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         }
                     }
                 } else if qname_eq(name, b"numPr") && in_paragraph {
-                    para_is_list = true;
-                } else if qname_eq(name, b"tab") && !in_rpr && ruby_rt_depth == 0 {
+                    ps.is_list = true;
+                } else if qname_eq(name, b"tab") && !ps.in_rpr && ruby_rt_depth == 0 {
                     // A RUN-content tab (`<w:r><w:tab/></w:r>`). The tab-stop
                     // DEFINITION in `w:pPr/w:tabs` shares the element name but
                     // carries `w:val`/`w:pos` attributes — it is layout, not
@@ -403,19 +567,55 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         // not line-start. Line-edge tabs are trimmed at every
                         // flush (paragraph, br sub-segment), which is what
                         // keeps the GFM hazard closed.
-                        let target = if let Some(top) = table_stack.last_mut() {
-                            top.in_cell.then_some(&mut top.current_cell)
+                        if let Some(top) = table_stack.last_mut() {
+                            if top.in_cell {
+                                top.current_cell.push('\t');
+                            }
                         } else if in_paragraph {
-                            Some(if in_run {
-                                &mut cur_run_text
-                            } else {
-                                &mut para_text
-                            })
-                        } else {
-                            None
-                        };
-                        if let Some(t) = target {
-                            t.push('\t');
+                            ps.runs.push('\t');
+                            if !ps.in_run {
+                                ps.runs.close(false, false);
+                            }
+                        }
+                        if !RICH {
+                        } else if let Some(top) = table_stack.last_mut() {
+                            if top.in_cell {
+                                top.cell_raw.push('\t');
+                            }
+                        } else if in_paragraph && ps.in_run {
+                            ps.run_raw.push('\t');
+                        }
+                    }
+                } else if (qname_eq(name, b"noBreakHyphen")
+                    || qname_eq(name, b"ptab")
+                    || qname_eq(name, b"cr")
+                    || qname_eq(name, b"br") && !in_paragraph)
+                    && ruby_rt_depth == 0
+                {
+                    // Characters Word writes as elements. Dropped, they joined
+                    // what stood either side: `555‑1234` read `5551234`.
+                    let ch = if qname_eq(name, b"noBreakHyphen") {
+                        '\u{2011}'
+                    } else if qname_eq(name, b"ptab") {
+                        '\t'
+                    } else {
+                        '\n'
+                    };
+                    if let Some(top) = table_stack.last_mut() {
+                        if top.in_cell {
+                            // A cell is one line of its pipe table.
+                            top.current_cell.push(if ch == '\n' { ' ' } else { ch });
+                            if RICH {
+                                top.cell_raw.push(ch);
+                            }
+                        }
+                    } else if in_paragraph {
+                        ps.runs.push(ch);
+                        if !ps.in_run {
+                            ps.runs.close(false, false);
+                        }
+                        if RICH && ps.in_run {
+                            ps.run_raw.push(ch);
                         }
                     }
                 } else if qname_eq(name, b"sym") && ruby_rt_depth == 0 {
@@ -446,16 +646,22 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 let text = ch.to_string();
                                 if let Some(top) = table_stack.last_mut() {
                                     if top.in_cell {
-                                        push_text(&mut top.current_cell, &text);
+                                        top.current_cell.push_str(&text);
+                                        if RICH {
+                                            top.cell_raw.push_str(&text);
+                                        }
                                     }
                                 } else if in_paragraph {
-                                    if in_run {
-                                        push_text(&mut cur_run_text, &text);
+                                    ps.runs.push_str(&text);
+                                    if ps.in_run {
+                                        if RICH {
+                                            ps.run_raw.push_str(&text);
+                                        }
                                     } else {
-                                        push_text(&mut para_text, &text);
+                                        ps.runs.close(false, false);
                                     }
-                                    if in_hyperlink {
-                                        push_text(&mut hyperlink_text, &text);
+                                    if ps.in_hyperlink {
+                                        ps.hyperlink_text.push_str(&text);
                                     }
                                 }
                             }
@@ -497,6 +703,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 }
                             }
                             top.cur_cell_is_vmerge_continuation = !is_restart;
+                            top.vmerge = if is_restart {
+                                VMerge::Restart
+                            } else {
+                                VMerge::Continue
+                            };
                         }
                     }
                 } else if qname_eq(name, b"br") && in_paragraph {
@@ -507,36 +718,40 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                 .trim()
                                 .to_ascii_lowercase();
                             if value == "page" {
-                                para_has_page_break = true;
+                                ps.page_break = true;
                                 is_page = true;
                             }
                             break;
                         }
                     }
+                    if RICH && !is_page && ps.in_run {
+                        ps.run_raw.push('\n');
+                    }
                     if !is_page {
-                        let flushed = std::mem::take(&mut para_text).trim().to_string();
-                        if !flushed.is_empty() {
-                            para_sub_texts.push(flushed);
+                        ps.runs.push('\n');
+                        if !ps.in_run {
+                            ps.runs.close(false, false);
                         }
                     }
                 } else if qname_eq(name, b"sectPr") && in_paragraph {
-                    para_has_section_break = true;
+                    ps.section_break = true;
                 } else if qname_eq(name, b"lastRenderedPageBreak") && in_paragraph {
-                    para_has_rendered_break = true;
+                    ps.rendered_break = true;
                 } else if qname_eq(name, b"drawing") && in_paragraph {
-                    para_has_drawing = true;
+                    ps.has_drawing = true;
+                    ps.page.get_or_insert(pager.content());
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && in_paragraph
-                    && drawing_depth > 0
+                    && ps.drawing_depth > 0
                 {
                     // Alt text belongs to the drawing it sits in, so remember it
                     // for the next blip rather than only for the paragraph's
                     // first image.
                     if let Some(alt) = harvest_image_alt(&e) {
-                        if para_image_alt.is_none() {
-                            para_image_alt = Some(alt.clone());
+                        if ps.image_alt.is_none() {
+                            ps.image_alt = Some(alt.clone());
                         }
-                        pending_alt.get_or_insert(alt);
+                        ps.pending_alt.get_or_insert(alt);
                     }
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && table_drawing_depth > 0
@@ -548,34 +763,41 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     // `<a:blip/>` is self-closing, so it only ever reaches the
                     // Empty arm — the Start-arm branch never sees it. (#71)
                     if let Some(rid) = harvest_blip_embed(&e) {
+                        table_pictures += 1;
+                        // The JSON table places each image in its own cell.
+                        // A clone, so the chunking path below is untouched.
+                        if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
+                            top.cell_images
+                                .push((rid.clone(), table_pending_alt.clone()));
+                        }
                         if !table_images.iter().any(|(r, _)| *r == rid) {
                             table_images.push((rid, table_pending_alt.take()));
                         }
                     }
-                } else if qname_eq(name, b"blip") && in_paragraph && drawing_depth > 0 {
+                } else if qname_eq(name, b"blip") && in_paragraph && ps.drawing_depth > 0 {
                     if let Some(rid) = harvest_blip_embed(&e) {
-                        if para_image_rid.is_none() {
-                            para_image_rid = Some(rid.clone());
+                        if ps.image_rid.is_none() {
+                            ps.image_rid = Some(rid.clone());
                         }
                         // Keep EVERY blip: a paragraph can hold a gallery, and
                         // the first one may be a format we cannot decode. (#13)
-                        if !para_images.iter().any(|(r, _)| *r == rid) {
-                            para_images.push((rid, pending_alt.take()));
+                        if !ps.images.iter().any(|(r, _)| *r == rid) {
+                            ps.images.push((rid, ps.pending_alt.take()));
                         }
                     }
                 } else if qname_eq(name, b"footnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
-                        para_footnote_refs.push(id);
+                        ps.footnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"endnoteReference") && in_paragraph {
                     if let Some(id) = harvest_note_id(&e) {
-                        para_endnote_refs.push(id);
+                        ps.endnote_refs.push(id);
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
                             let v = String::from_utf8_lossy(attr.value.as_ref()).to_string();
-                            para_style = Some(v);
+                            ps.style = Some(v);
                             break;
                         }
                     }
@@ -584,7 +806,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u8>() {
-                                para_list_level = v;
+                                ps.list_level = v;
                             }
                             break;
                         }
@@ -594,7 +816,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u32>() {
-                                para_num_id = Some(v);
+                                ps.num_id = Some(v);
                             }
                             break;
                         }
@@ -604,12 +826,12 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         if qname_eq(attr.key, b"val") {
                             let raw = String::from_utf8_lossy(attr.value.as_ref()).to_string();
                             if let Ok(v) = raw.trim().parse::<u32>() {
-                                para_outline_lvl = Some(v);
+                                ps.outline_lvl = Some(v);
                             }
                             break;
                         }
                     }
-                } else if qname_eq(name, b"b") && in_rpr {
+                } else if qname_eq(name, b"b") && ps.in_rpr {
                     let mut val = String::new();
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
@@ -619,8 +841,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                             break;
                         }
                     }
-                    cur_bold = val != "false" && val != "0";
-                } else if qname_eq(name, b"i") && in_rpr {
+                    ps.bold = val != "false" && val != "0";
+                } else if qname_eq(name, b"i") && ps.in_rpr {
                     let mut val = String::new();
                     for attr in e.attributes().flatten() {
                         if qname_eq(attr.key, b"val") {
@@ -630,7 +852,65 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                             break;
                         }
                     }
-                    cur_italic = val != "false" && val != "0";
+                    ps.italic = val != "false" && val != "0";
+                } else if RICH && ps.in_rpr && qname_eq(name, b"u") {
+                    ps.underline = !matches!(attr_val(&e).as_deref(), Some("none" | "0" | "false"));
+                } else if RICH
+                    && ps.in_rpr
+                    && (qname_eq(name, b"strike") || qname_eq(name, b"dstrike"))
+                {
+                    ps.strike = !matches!(attr_val(&e).as_deref(), Some("0" | "false" | "off"));
+                } else if RICH && ps.in_rpr && qname_eq(name, b"vertAlign") {
+                    let v = attr_val(&e);
+                    ps.superscript = v.as_deref() == Some("superscript");
+                    ps.subscript = v.as_deref() == Some("subscript");
+                } else if RICH && in_paragraph && qname_eq(name, b"bookmarkStart") {
+                    // `_GoBack` is Word's own "last edit position" marker, not
+                    // something an author created.
+                    if let Some(n) = attr_named(&e, b"name").filter(|n| n != "_GoBack") {
+                        ps.bookmarks.push(n);
+                    }
+                } else if RICH && qname_eq(name, b"commentRangeStart") {
+                    if let Some(id) = attr_named(&e, b"id") {
+                        if in_paragraph && !ps.comments.contains(&id) {
+                            ps.comments.push(id.clone());
+                        }
+                        open_comments.push(id);
+                    }
+                } else if RICH && qname_eq(name, b"commentRangeEnd") {
+                    if let Some(id) = attr_named(&e, b"id") {
+                        open_comments.retain(|c| *c != id);
+                    }
+                } else if RICH && in_paragraph && qname_eq(name, b"commentReference") {
+                    // A comment on a point rather than a range has only this.
+                    if let Some(id) = attr_named(&e, b"id") {
+                        if !ps.comments.contains(&id) {
+                            ps.comments.push(id);
+                        }
+                    }
+                } else if RICH && qname_eq(name, b"fldChar") {
+                    match attr_named(&e, b"fldCharType").as_deref() {
+                        Some("begin") => fields.push((String::new(), false)),
+                        Some("separate") => {
+                            if let Some(f) = fields.last_mut() {
+                                f.1 = true;
+                            }
+                        }
+                        Some("end") => {
+                            fields.pop();
+                        }
+                        _ => {}
+                    }
+                } else if RICH && qname_eq(name, b"gridBefore") {
+                    if let Some(top) = table_stack.last_mut() {
+                        if top.in_tr_pr {
+                            top.col = attr_val(&e)
+                                .and_then(|v| v.trim().parse().ok())
+                                .unwrap_or(0);
+                        }
+                    }
+                } else if sdt_pr_depth > 0 {
+                    sdt_attr(&e, &mut sdt_stack);
                 }
             }
             Ok(Event::End(e)) => {
@@ -641,8 +921,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     in_text = false;
                     // Always taken, so `wt_buf` is cleared for the next run —
                     // then discarded inside `<w:rt>`, keeping `<w:rubyBase>`,
-                    // which is the actual word. `push_text` ignores an empty
-                    // piece, so every routing branch below is a no-op for it.
+                    // which is the actual word. Appending an empty piece is a
+                    // no-op, so every routing branch below ignores it.
                     // (Not `continue`: that would skip this loop's `buf.clear()`
                     // and let quick-xml's buffer grow for the whole document.)
                     let txt = std::mem::take(&mut wt_buf);
@@ -651,25 +931,39 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     } else {
                         txt
                     };
+                    if !txt.trim().is_empty() {
+                        let page = pager.content();
+                        if !table_stack.is_empty() {
+                            table_page.get_or_insert(page);
+                        } else if in_paragraph {
+                            ps.page.get_or_insert(page);
+                        }
+                    }
                     if let Some(top) = table_stack.last_mut() {
                         if top.in_cell {
-                            push_text(&mut top.current_cell, &txt);
+                            // Verbatim, like paragraph text (runs.rs).
+                            top.current_cell.push_str(&txt);
+                            if RICH {
+                                top.cell_raw.push_str(&txt);
+                            }
                         }
                     } else if in_paragraph {
-                        if in_run {
-                            push_text(&mut cur_run_text, &txt);
-                            if in_hyperlink {
-                                push_text(&mut hyperlink_text, &txt);
+                        // Verbatim: runs are joined exactly as written, and
+                        // rendered once per paragraph by `Runs::segments`.
+                        ps.runs.push_str(&txt);
+                        if ps.in_run {
+                            if RICH {
+                                ps.run_raw.push_str(&txt);
                             }
                         } else {
-                            push_text(&mut para_text, &txt);
-                            if in_hyperlink {
-                                push_text(&mut hyperlink_text, &txt);
-                            }
+                            ps.runs.close(false, false);
+                        }
+                        if ps.in_hyperlink {
+                            ps.hyperlink_text.push_str(&txt);
                         }
                     }
                 } else if qname_eq(name, b"drawing") {
-                    drawing_depth = drawing_depth.saturating_sub(1);
+                    ps.drawing_depth = ps.drawing_depth.saturating_sub(1);
                     // Only unwind the table counter for drawings that actually
                     // opened inside a table — decrementing on every </w:drawing>
                     // drove it negative, so the `> 0` guard below never passed
@@ -679,64 +973,101 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         table_pending_alt = None;
                     }
                 } else if qname_eq(name, b"hyperlink") && in_paragraph {
-                    let anchor = hyperlink_text.trim().to_string();
-                    if !anchor.is_empty() && !hyperlink_rid.is_empty() {
-                        para_hyperlinks.push((anchor, hyperlink_rid.clone()));
+                    let anchor = ps.hyperlink_text.trim().to_string();
+                    if !anchor.is_empty() && !ps.hyperlink_rid.is_empty() {
+                        ps.hyperlinks.push((anchor, ps.hyperlink_rid.clone()));
                     }
-                    in_hyperlink = false;
-                    hyperlink_rid.clear();
-                    hyperlink_text.clear();
+                    ps.in_hyperlink = false;
+                    ps.hyperlink_rid.clear();
+                    ps.hyperlink_text.clear();
+                    ps.link_anchor = None;
                 } else if qname_eq(name, b"rPr") {
-                    in_rpr = false;
+                    ps.in_rpr = false;
                 } else if qname_eq(name, b"r") && in_paragraph {
-                    if !cur_run_text.is_empty() {
-                        // A whitespace-only run (a lone tab) must not be
-                        // emphasis-wrapped: `**\t**` is literal asterisks.
-                        let formatted = if cur_run_text.trim().is_empty() {
-                            cur_run_text.clone()
+                    if RICH && !ps.run_raw.is_empty() {
+                        let link_rid = (ps.in_hyperlink && !ps.hyperlink_rid.is_empty())
+                            .then(|| ps.hyperlink_rid.clone());
+                        let link_anchor = if ps.in_hyperlink {
+                            ps.link_anchor.clone()
                         } else {
-                            match (cur_bold, cur_italic) {
-                                (true, true) => format!("***{}***", cur_run_text),
-                                (true, false) => format!("**{}**", cur_run_text),
-                                (false, true) => format!("*{}*", cur_run_text),
-                                (false, false) => cur_run_text.clone(),
-                            }
+                            None
                         };
-                        push_text(&mut para_text, &formatted);
+                        ps.spans.push(RichSpan {
+                            text: std::mem::take(&mut ps.run_raw),
+                            bold: ps.bold,
+                            italic: ps.italic,
+                            underline: ps.underline,
+                            strike: ps.strike,
+                            superscript: ps.superscript,
+                            subscript: ps.subscript,
+                            link_rid,
+                            link_anchor,
+                            field: field_type(&fields),
+                            link_url: field_link(&fields),
+                        });
                     }
-                    in_run = false;
-                    in_rpr = false;
-                    cur_bold = false;
-                    cur_italic = false;
-                    cur_run_text.clear();
+                    // Emphasis is applied when the paragraph is rendered
+                    // (runs.rs), over merged runs — not per run here.
+                    ps.runs.close(ps.bold, ps.italic);
+                    ps.in_run = false;
+                    ps.in_rpr = false;
+                    ps.bold = false;
+                    ps.italic = false;
+                } else if RICH && qname_eq(name, b"instrText") {
+                    in_instr = false;
+                } else if RICH && qname_eq(name, b"fldSimple") {
+                    fields.pop();
+                } else if RICH && qname_eq(name, b"sdtPr") {
+                    sdt_pr_depth = sdt_pr_depth.saturating_sub(1);
+                    // A run-level control sits INSIDE a paragraph that has
+                    // already started; attach it to that paragraph.
+                    if sdt_pr_depth == 0 && in_paragraph && ps.control.is_none() {
+                        ps.control = sdt_stack.last().cloned();
+                    }
+                } else if RICH && qname_eq(name, b"sdt") {
+                    sdt_stack.pop();
                 } else if qname_eq(name, b"trPr") {
                     if let Some(top) = table_stack.last_mut() {
                         top.in_tr_pr = false;
                     }
                 } else if qname_eq(name, b"tc") {
+                    if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
+                        let span = top.cell_span.max(1) as u32;
+                        let cell = RichCell {
+                            text: std::mem::take(&mut top.cell_raw).trim().to_string(),
+                            colspan: span,
+                            vmerge: top.vmerge,
+                            col: top.col,
+                            nested: std::mem::take(&mut top.nested),
+                            images: std::mem::take(&mut top.cell_images),
+                        };
+                        top.rich_row.push(cell);
+                        top.col += span;
+                    }
                     if let Some(top) = table_stack.last_mut() {
                         let col_index = top.current_row.len();
-                        let raw_cell = std::mem::take(&mut top.current_cell).trim().to_string();
+                        let raw_cell = super::runs::plain(&std::mem::take(&mut top.current_cell));
 
-                        let cell = if top.cur_cell_is_vmerge_continuation {
-                            // Repeat content from the cell above this column position.
-                            top.vmerge_col_content
-                                .get(col_index)
-                                .cloned()
-                                .unwrap_or_default()
-                        } else {
-                            raw_cell.clone()
-                        };
+                        // A merged cell repeats the text it is merged with. One
+                        // that continues nothing is a cell of its own, or its
+                        // text would be lost.
+                        let above = top
+                            .cur_cell_is_vmerge_continuation
+                            .then(|| top.vmerge_col_content.get(col_index).cloned().flatten())
+                            .flatten();
+                        let continues = above.is_some();
+                        let cell = above.unwrap_or_else(|| raw_cell.clone());
 
                         let span = top.cell_span.max(1);
                         for i in 0..span {
                             // Update vmerge_col_content for each spanned column
                             let abs_col = col_index + i;
-                            if !top.cur_cell_is_vmerge_continuation {
+                            if !continues {
                                 if top.vmerge_col_content.len() <= abs_col {
-                                    top.vmerge_col_content.resize(abs_col + 1, String::new());
+                                    top.vmerge_col_content.resize(abs_col + 1, None);
                                 }
-                                top.vmerge_col_content[abs_col] = raw_cell.clone();
+                                top.vmerge_col_content[abs_col] =
+                                    (top.vmerge == VMerge::Restart).then(|| raw_cell.clone());
                             }
                             top.current_row.push(cell.clone());
                         }
@@ -747,6 +1078,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     }
                 } else if qname_eq(name, b"tr") {
                     if let Some(top) = table_stack.last_mut() {
+                        if !top.rich_row.is_empty() {
+                            let cells = std::mem::take(&mut top.rich_row);
+                            top.rich_rows.push(RichRow {
+                                cells,
+                                header: top.in_header_row,
+                            });
+                        }
                         if !top.current_row.is_empty() {
                             let row = std::mem::take(&mut top.current_row);
                             top.header_row_flags.push(top.in_header_row);
@@ -756,8 +1094,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         top.in_tr_pr = false;
                     }
                 } else if qname_eq(name, b"tbl") {
-                    if let Some(state) = table_stack.pop() {
+                    if let Some(mut state) = table_stack.pop() {
+                        let rich_table = RichTable {
+                            rows: std::mem::take(&mut state.rich_rows),
+                        };
                         if let Some(parent) = table_stack.last_mut() {
+                            table_nested += 1;
+                            parent.nested.push(rich_table.clone());
                             // Nested table: inline-flatten into the cell
                             // currently being built in the parent.
                             let inline = render_table_inline(&state);
@@ -768,6 +1111,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                     parent.current_cell.push(' ');
                                 }
                                 parent.current_cell.push_str(&inline);
+                                // Text after the table is a new word; a
+                                // closing space is trimmed with the cell.
+                                parent.current_cell.push(' ');
                             }
                         } else {
                             let rendered = render_table_markdown(&state);
@@ -794,6 +1140,21 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                                     num_id: None,
                                     hyperlinks: Vec::new(),
                                     alt_chunk_rid: None,
+                                    continuation: false,
+                                    number: None,
+                                    page: table_page,
+                                    pictures: table_pictures,
+                                    nested_tables: table_nested,
+                                    in_text_box: txbx_depth > 0,
+                                    json_id: 0,
+                                    image_ids: Vec::new(),
+                                    rich: RICH.then(|| {
+                                        Box::new(Rich {
+                                            table: Some(rich_table),
+                                            control: sdt_stack.last().cloned(),
+                                            ..Rich::default()
+                                        })
+                                    }),
                                 });
                             }
                         }
@@ -802,105 +1163,134 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                     if in_paragraph {
                         // Also treat style-named list paragraphs (e.g. "ListNumber",
                         // "ListBullet") as list items even when <w:numPr> is absent.
-                        let style_ref = para_style.as_deref().unwrap_or("");
-                        let is_list = para_is_list || is_list_style(style_ref);
+                        let style_ref = ps.style.as_deref().unwrap_or("");
+                        let is_list = ps.is_list || is_list_style(style_ref);
+                        let mut first_rich = RICH.then(|| {
+                            Box::new(Rich {
+                                spans: coalesce(std::mem::take(&mut ps.spans)),
+                                bookmarks: std::mem::take(&mut ps.bookmarks),
+                                comments: std::mem::take(&mut ps.comments),
+                                control: ps.control.take(),
+                                ..Rich::default()
+                            })
+                        });
 
-                        if para_sub_texts.is_empty() {
+                        let mut segments = ps.runs.segments();
+                        ps.runs.clear();
+                        // Before `images` is moved out below.
+                        let pictures = ps.images.len() as u32;
+                        if segments.len() <= 1 {
                             // Normal case — no soft breaks, emit one block.
                             blocks.push(DocxBlock {
                                 kind: DocxBlockKind::Paragraph,
-                                text: std::mem::take(&mut para_text),
-                                has_drawing: para_has_drawing,
+                                text: segments.pop().unwrap_or_default(),
+                                has_drawing: ps.has_drawing,
                                 is_list,
-                                list_level: para_list_level,
-                                heading_style: para_style.take(),
-                                outline_level: para_outline_lvl.take(),
-                                page_break: para_has_page_break,
-                                section_break: para_has_section_break,
-                                rendered_page_break: para_has_rendered_break,
-                                image_alt: para_image_alt.take(),
-                                image_rid: para_image_rid.take(),
-                                images: std::mem::take(&mut para_images),
-                                footnote_refs: std::mem::take(&mut para_footnote_refs),
-                                endnote_refs: std::mem::take(&mut para_endnote_refs),
-                                num_id: para_num_id,
-                                hyperlinks: std::mem::take(&mut para_hyperlinks),
+                                list_level: ps.list_level,
+                                heading_style: ps.style.take(),
+                                outline_level: ps.outline_lvl.take(),
+                                page_break: ps.page_break,
+                                section_break: ps.section_break,
+                                rendered_page_break: ps.rendered_break,
+                                image_alt: ps.image_alt.take(),
+                                image_rid: ps.image_rid.take(),
+                                images: std::mem::take(&mut ps.images),
+                                footnote_refs: std::mem::take(&mut ps.footnote_refs),
+                                endnote_refs: std::mem::take(&mut ps.endnote_refs),
+                                num_id: ps.num_id,
+                                hyperlinks: std::mem::take(&mut ps.hyperlinks),
                                 alt_chunk_rid: None,
+                                continuation: false,
+                                number: None,
+                                page: ps.page,
+                                pictures,
+                                nested_tables: 0,
+                                in_text_box: txbx_depth > 0,
+                                json_id: 0,
+                                image_ids: Vec::new(),
+                                rich: first_rich.take(),
                             });
                         } else {
                             // Paragraph had soft line breaks — emit one block per segment.
-                            // Flush any trailing text after the last <w:br/>.
-                            let tail = std::mem::take(&mut para_text).trim().to_string();
-                            if !tail.is_empty() {
-                                para_sub_texts.push(tail);
-                            }
-                            for (i, sub_text) in para_sub_texts.drain(..).enumerate() {
+                            for (i, sub_text) in segments.into_iter().enumerate() {
                                 blocks.push(DocxBlock {
                                     kind: DocxBlockKind::Paragraph,
                                     text: sub_text,
                                     // Drawings and break signals only belong to the first
                                     // segment; subsequent ones are plain text continuations.
-                                    has_drawing: para_has_drawing && i == 0,
+                                    has_drawing: ps.has_drawing && i == 0,
                                     is_list,
-                                    list_level: para_list_level,
-                                    heading_style: para_style.clone(),
-                                    outline_level: para_outline_lvl,
-                                    page_break: para_has_page_break && i == 0,
-                                    section_break: para_has_section_break && i == 0,
-                                    rendered_page_break: para_has_rendered_break && i == 0,
-                                    image_alt: if i == 0 { para_image_alt.clone() } else { None },
-                                    image_rid: if i == 0 { para_image_rid.clone() } else { None },
+                                    list_level: ps.list_level,
+                                    heading_style: ps.style.clone(),
+                                    outline_level: ps.outline_lvl,
+                                    page_break: ps.page_break && i == 0,
+                                    section_break: ps.section_break && i == 0,
+                                    rendered_page_break: ps.rendered_break && i == 0,
+                                    image_alt: if i == 0 { ps.image_alt.clone() } else { None },
+                                    image_rid: if i == 0 { ps.image_rid.clone() } else { None },
                                     images: if i == 0 {
-                                        para_images.clone()
+                                        ps.images.clone()
                                     } else {
                                         Vec::new()
                                     },
                                     footnote_refs: if i == 0 {
-                                        para_footnote_refs.clone()
+                                        ps.footnote_refs.clone()
                                     } else {
                                         Vec::new()
                                     },
                                     endnote_refs: if i == 0 {
-                                        para_endnote_refs.clone()
+                                        ps.endnote_refs.clone()
                                     } else {
                                         Vec::new()
                                     },
-                                    num_id: para_num_id,
+                                    num_id: ps.num_id,
                                     hyperlinks: if i == 0 {
-                                        para_hyperlinks.clone()
+                                        ps.hyperlinks.clone()
                                     } else {
                                         Vec::new()
                                     },
                                     alt_chunk_rid: None,
+                                    continuation: i > 0,
+                                    number: None,
+                                    page: ps.page,
+                                    pictures: if i == 0 { pictures } else { 0 },
+                                    nested_tables: 0,
+                                    in_text_box: txbx_depth > 0,
+                                    json_id: 0,
+                                    image_ids: Vec::new(),
+                                    rich: if i == 0 { first_rich.take() } else { None },
                                 });
                             }
                             // Clear shared fields after all sub-blocks are emitted.
-                            para_style = None;
-                            para_outline_lvl = None;
-                            para_image_alt = None;
-                            para_footnote_refs.clear();
-                            para_endnote_refs.clear();
-                            para_hyperlinks.clear();
+                            ps.style = None;
+                            ps.outline_lvl = None;
+                            ps.image_alt = None;
+                            ps.footnote_refs.clear();
+                            ps.endnote_refs.clear();
+                            ps.hyperlinks.clear();
                         }
 
                         in_paragraph = false;
-                        para_is_list = false;
-                        para_list_level = 0;
-                        para_num_id = None;
-                        in_hyperlink = false;
-                        hyperlink_rid.clear();
-                        hyperlink_text.clear();
-                        para_has_drawing = false;
-                        para_has_page_break = false;
-                        para_has_section_break = false;
-                        para_has_rendered_break = false;
-                        para_image_rid = None;
-                        drawing_depth = 0;
-                        in_run = false;
-                        in_rpr = false;
-                        cur_bold = false;
-                        cur_italic = false;
-                        cur_run_text.clear();
+                        ps.is_list = false;
+                        ps.list_level = 0;
+                        ps.num_id = None;
+                        ps.in_hyperlink = false;
+                        ps.hyperlink_rid.clear();
+                        ps.hyperlink_text.clear();
+                        ps.has_drawing = false;
+                        ps.page_break = false;
+                        ps.section_break = false;
+                        ps.rendered_break = false;
+                        ps.image_rid = None;
+                        ps.drawing_depth = 0;
+                        ps.in_run = false;
+                        ps.in_rpr = false;
+                        ps.bold = false;
+                        ps.italic = false;
+                        if let Some(outer) = para_stack.pop() {
+                            ps = outer;
+                            in_paragraph = true;
+                        }
                     } else if let Some(top) = table_stack.last_mut() {
                         // Separate paragraphs within a table cell with a
                         // single space so multi-paragraph cells stay legible.
@@ -910,7 +1300,19 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
                         {
                             top.current_cell.push(' ');
                         }
+                        if RICH
+                            && top.in_cell
+                            && !top.cell_raw.is_empty()
+                            && !top.cell_raw.ends_with('\n')
+                        {
+                            top.cell_raw.push('\n');
+                        }
                     }
+                }
+            }
+            Ok(Event::Text(t)) if in_instr => {
+                if let (Some(f), Ok(v)) = (fields.last_mut(), t.decode()) {
+                    f.0.push_str(&v);
                 }
             }
             Ok(Event::Text(t)) if in_text => {
@@ -931,5 +1333,100 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read>(
         buf.clear();
     }
 
-    Ok(blocks)
+    Ok((blocks, pager, sections.finish()))
+}
+
+fn attr_named(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {
+    e.attributes()
+        .flatten()
+        .find(|a| qname_eq(a.key, local))
+        .map(|a| crate::entities::decode_attr(&a).trim().to_string())
+}
+
+fn attr_val(e: &quick_xml::events::BytesStart<'_>) -> Option<String> {
+    attr_named(e, b"val")
+}
+
+/// Type of the innermost field currently displaying its result: the first
+/// token of its instruction, upper-cased (producers write `ddeauto` too).
+/// Instructions are split across several `w:instrText` runs in real files
+/// (poi_02_45690.docm), so they are accumulated before this reads them.
+fn field_type(fields: &[(String, bool)]) -> Option<String> {
+    fields
+        .iter()
+        .rev()
+        .find(|(_, shown)| *shown)
+        .and_then(|(instr, _)| instr.split_whitespace().next())
+        .map(|t| t.to_ascii_uppercase())
+}
+
+/// Record one `w:sdtPr` child on the innermost content control. Returns true
+/// when the element was one of ours.
+fn sdt_attr(e: &quick_xml::events::BytesStart<'_>, stack: &mut [RichControl]) -> bool {
+    let Some(top) = stack.last_mut() else {
+        return false;
+    };
+    match e.local_name().as_ref() {
+        b"alias" => top.alias = attr_val(e).filter(|s| !s.is_empty()),
+        b"tag" => top.tag = attr_val(e).filter(|s| !s.is_empty()),
+        // The reliable placeholder signal. Bracketed text like "[Your Name]"
+        // is NOT one: without this element it is real user data.
+        b"showingPlcHdr" => top.placeholder = true,
+        k @ (b"text" | b"richText" | b"date" | b"comboBox" | b"dropDownList" | b"checkbox"
+        | b"docPartObj" | b"docPartList" | b"picture" | b"citation" | b"group"
+        | b"bibliography" | b"equation") => {
+            if top.kind.is_none() {
+                top.kind = Some(String::from_utf8_lossy(k).to_string());
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// URL of the innermost displayed HYPERLINK field: its first quoted argument,
+/// plus `\l "bookmark"` as a fragment. Instructions are free text split across
+/// runs, so this reads the accumulated instruction, not a single run.
+fn field_link(fields: &[(String, bool)]) -> Option<String> {
+    let (instr, _) = fields.iter().rev().find(|(_, shown)| *shown)?;
+    let mut words = instr.trim_start();
+    words = words
+        .strip_prefix("HYPERLINK")
+        .or_else(|| words.strip_prefix("hyperlink"))?;
+    let quoted = |s: &str| -> Option<String> {
+        let start = s.find('"')? + 1;
+        let end = s[start..].find('"')? + start;
+        Some(s[start..end].to_string())
+    };
+    let (target, rest) = match words.trim_start().strip_prefix("\\l") {
+        Some(_) => (None, words),
+        None => (quoted(words), words),
+    };
+    let anchor = rest.find("\\l").and_then(|i| quoted(&rest[i + 2..]));
+    match (target.filter(|t| !t.is_empty()), anchor) {
+        (Some(t), Some(a)) => Some(format!("{t}#{a}")),
+        (Some(t), None) => Some(t),
+        (None, Some(a)) => Some(format!("#{a}")),
+        (None, None) => None,
+    }
+}
+
+#[cfg(test)]
+mod field_link_tests {
+    use super::field_link;
+
+    #[test]
+    fn hyperlink_field_urls_and_bookmarks() {
+        let f = |s: &str| field_link(&[(s.to_string(), true)]);
+        assert_eq!(
+            f(r#" HYPERLINK "http://ru.wikipedia.org/wiki/X" "#).as_deref(),
+            Some("http://ru.wikipedia.org/wiki/X")
+        );
+        assert_eq!(
+            f(r#"HYPERLINK "http://a.org/p" \l "bib1" \o """#).as_deref(),
+            Some("http://a.org/p#bib1")
+        );
+        assert_eq!(f(r#"HYPERLINK \l "_Toc1""#).as_deref(), Some("#_Toc1"));
+        assert_eq!(f(" PAGE "), None);
+    }
 }

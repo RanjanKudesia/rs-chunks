@@ -1,9 +1,9 @@
 use serde_json::{json, Value};
 
 use super::common::{
-    classify_prose, extend_span, extract_heading_text, heading_level, parse_markdown_blocks,
-    split_at_sentences, strip_block_content, union_span, BlockSpan, ChunkRecordInput, ContentType,
-    MdBlock, MdBlockType, SpannedRecord, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
+    classify_prose, extend_span, extract_heading_text, heading_level, split_at_sentences,
+    strip_block_content, union_span, BlockSpan, ChunkRecordInput, ContentType, MdBlock,
+    MdBlockType, SpannedRecord, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
 };
 
 // ── Prose helpers ─────────────────────────────────────────────────────────────
@@ -224,19 +224,11 @@ impl StructuralBuilder {
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_chunks_from_md_bytes(bytes: &[u8]) -> Result<Vec<SpannedRecord>, String> {
-    let text = super::common::decode_body(bytes);
-
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
+pub fn build_chunks_from_md_bytes(
+    blocks: Vec<super::common::MdBlock>,
+) -> Result<Vec<SpannedRecord>, String> {
     let mut builder = StructuralBuilder::new();
-    for block in parse_markdown_blocks(&text) {
+    for block in blocks {
         builder.advance(block);
     }
     let chunks = merge_short_prose(builder.finish(), MIN_CHUNK_CHARS);

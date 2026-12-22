@@ -25,10 +25,14 @@ pub(super) enum PageBreakSignal {
 pub(super) struct ParagraphEvent {
     pub text: String,
     pub signal: PageBreakSignal,
+    /// The source block's estimated page (`DocxBlock::page`).
+    pub page: Option<u32>,
     pub is_heading: bool,
     pub heading_level: Option<u32>,
     pub is_list: bool,
     pub is_table: bool,
+    /// `DocxBlock::json_id` of the source block.
+    pub json_id: usize,
 }
 
 /// A single logical paragraph emitted by [`parse_docx_indexed_paragraphs`].
@@ -42,6 +46,8 @@ pub(super) struct IndexedParagraph {
     pub heading_level: Option<u32>,
     pub is_list: bool,
     pub is_table: bool,
+    /// `DocxBlock::json_id` of the source block.
+    pub json_id: usize,
 }
 
 /// Resolve a DOCX heading level from `<w:pStyle val="..."/>` and/or
@@ -77,7 +83,31 @@ pub(super) fn docx_heading_level(style: Option<&str>, outline: Option<u32>) -> O
             }
         }
     }
-    outline.map(|n| n + 1)
+    // outlineLvl 9 is the spec's "body text", not a tenth heading level.
+    outline.filter(|n| *n < 9).map(|n| n + 1)
+}
+
+/// Word's numbering of one paragraph.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct ListNumber {
+    /// What Word displays (`9.`, `a)`, `1.2.`, a bullet glyph); `None` when
+    /// the paragraph is a list only by style name and has no numbering.
+    pub marker: Option<String>,
+    /// The counter at the paragraph's level (0 for bullets). Markdown can
+    /// only write decimal markers, so it writes this.
+    pub value: u32,
+    /// The LIST is numbered (its top level). A level inside it can still be a
+    /// bullet — see [`ListNumber::numbered`].
+    pub ordered: bool,
+}
+
+impl ListNumber {
+    /// This paragraph's own level shows a number. A numbered list's bulleted
+    /// sub-level (quarterly_report.docx: `○`) does not; a list known only by
+    /// its "List Number" style name, with no numbering to read, does.
+    pub fn numbered(&self) -> bool {
+        self.ordered && (self.value > 0 || self.marker.is_none())
+    }
 }
 
 /// Kind of block emitted by [`parse_docx_blocks`].
@@ -92,9 +122,10 @@ pub(super) enum DocxBlockKind {
 /// list-item prefixing, heading detection, …) is applied by callers on top of
 /// this stream.
 ///
-/// - For `Paragraph` kind: `text` is the concatenation of run text fragments
-///   (joined with a single space by [`push_text`]), no further normalization
-///   applied.
+/// - For `Paragraph` kind: `text` is the paragraph's runs rendered by
+///   `runs::Runs::segments` — joined verbatim, emphasis markers around merged
+///   runs, repeated spaces collapsed, edges trimmed. One block per soft-line
+///   segment.
 /// - For `Table` kind: `text` is the table rendered as a Markdown pipe table
 ///   (`| a | b |` rows with a `| --- |` separator after the header row).
 ///   Header rows are detected via `<w:tblHeader/>` in `<w:trPr>`; if absent,
@@ -160,4 +191,34 @@ pub(super) struct DocxBlock {
     /// body is only an altChunk produced no blocks at all and every mode
     /// returned 0 chunks, with no error.
     pub alt_chunk_rid: Option<String>,
+    /// Line 2+ of a paragraph split at soft line breaks (`<w:br/>`): the same
+    /// paragraph, not a new one. A list item spanning two lines is ONE item,
+    /// so it must not advance Word's numbering twice.
+    pub continuation: bool,
+    /// Word's numbering for a list paragraph or numbered heading, computed
+    /// ONCE, in document order, where every consumer's input passes
+    /// (`block_api::number_paragraphs`). Markdown, semantic chunks and the
+    /// JSON all read it, so their numbers cannot disagree.
+    pub number: Option<ListNumber>,
+    /// Estimated page of the block's first content (`rich::Pager`), when the
+    /// document has any page information. Chunk page numbers and the JSON's
+    /// `location.page` both read it.
+    pub page: Option<u32>,
+    /// Pictures placed in this block, counted as the JSON counts its `image`
+    /// blocks: a paragraph's own (one per distinct picture in it), a table's
+    /// every picture in every cell, nested tables included — a picture
+    /// repeated in two cells is two. `document_metadata.image_count` sums it.
+    pub pictures: u32,
+    /// Tables nested in this table's cells, at any depth.
+    pub nested_tables: u32,
+    /// The block came from inside a text box.
+    pub in_text_box: bool,
+    /// The structured document's id of the top-level block this one is in,
+    /// and of each of its own pictures (`provenance`).
+    pub json_id: usize,
+    pub image_ids: Vec<usize>,
+    /// Structure for the JSON document only; the chunking modes never read it.
+    /// Boxed and `None` unless requested: inline, it grew every block by ~200
+    /// bytes, and every move and clone of a block paid for it.
+    pub rich: Option<Box<super::rich::Rich>>,
 }

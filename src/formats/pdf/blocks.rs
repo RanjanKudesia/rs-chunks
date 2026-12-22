@@ -8,6 +8,8 @@
 //! full width of its column, so the region cut in [`super::regions`] leaves it
 //! whole; a run of such lines whose gaps line up is a table.
 
+use std::ops::Range;
+
 #[cfg(test)]
 use super::lines::Segment;
 use super::lines::{Line, Span};
@@ -45,13 +47,14 @@ pub(crate) enum Block {
 
 /// The document's type sizes: what body text is set in, and which larger sizes
 /// are used often enough to be structure rather than accident.
+#[derive(Clone)]
 pub(crate) struct Style {
     body: f32,
     headings: Vec<f32>,
 }
 
 impl Style {
-    pub fn of(lines: &[Line]) -> Style {
+    pub fn of<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Style {
         let mut weights: Vec<(f32, usize)> = Vec::new();
         for line in lines {
             let n = line.text.chars().filter(|c| !c.is_whitespace()).count();
@@ -89,6 +92,19 @@ impl Style {
         self.body
     }
 
+    /// Whether laying `lines` out by `other` could give anything different:
+    /// blocks read a style only through what is compared here.
+    pub fn agrees<'a>(&self, other: &Style, lines: impl IntoIterator<Item = &'a Line>) -> bool {
+        lines.into_iter().all(|l| {
+            let bold = l.mostly(|s| s.bold);
+            self.level(l.size) == other.level(l.size)
+                && (!bold
+                    || self.levels() == other.levels()
+                        && (l.size < self.body - SIZE_EPSILON)
+                            == (l.size < other.body - SIZE_EPSILON))
+        })
+    }
+
     /// How many size-based heading levels the document has.
     pub fn levels(&self) -> usize {
         self.headings.len()
@@ -104,8 +120,8 @@ impl Style {
     }
 }
 
-/// Turn one region's lines into blocks.
-pub(crate) fn build(lines: &[Line], style: &Style) -> Vec<Block> {
+/// Turn one region's lines into blocks, each with the lines it holds.
+pub(crate) fn build(lines: &[Line], style: &Style) -> Vec<(Range<usize>, Block)> {
     // The measure is the region's, not the running block's: a paragraph ends
     // where a line falls short of the *column*, and its own first line may
     // already be that short line.
@@ -117,14 +133,17 @@ pub(crate) fn build(lines: &[Line], style: &Style) -> Vec<Block> {
     let mut i = 0;
     while i < lines.len() {
         if let Some(end) = table_end(lines, i) {
-            out.push(Block::Table {
-                rows: rows_of(&lines[i..end]),
-            });
+            out.push((
+                i..end,
+                Block::Table {
+                    rows: rows_of(&lines[i..end]),
+                },
+            ));
             i = end;
             continue;
         }
         let end = prose_end(lines, i, style, measure);
-        out.push(prose(&lines[i..end], style, measure));
+        out.push((i..end, prose(&lines[i..end], style, measure)));
         i = end;
     }
     out
@@ -490,7 +509,10 @@ mod tests {
             test_line("and the second continues it", 688.0, 40.0, 550.0, 10.0),
             test_line("short end.", 676.0, 40.0, 200.0, 10.0),
         ];
-        let blocks = build(&lines, &Style::of(&lines));
+        let blocks: Vec<Block> = build(&lines, &Style::of(&lines))
+            .into_iter()
+            .map(|(_, b)| b)
+            .collect();
         assert_eq!(blocks.len(), 1);
         let Block::Paragraph { spans } = &blocks[0] else {
             panic!("expected a paragraph")
@@ -528,7 +550,7 @@ mod tests {
                 10.0,
             ),
         ];
-        let Block::Paragraph { spans } = &build(&split_word, &Style::of(&split_word))[0] else {
+        let Block::Paragraph { spans } = &build(&split_word, &Style::of(&split_word))[0].1 else {
             panic!()
         };
         assert!(
@@ -547,7 +569,7 @@ mod tests {
                 10.0,
             ),
         ];
-        let Block::Paragraph { spans } = &build(&compound, &Style::of(&compound))[0] else {
+        let Block::Paragraph { spans } = &build(&compound, &Style::of(&compound))[0].1 else {
             panic!()
         };
         assert!(
@@ -574,7 +596,10 @@ mod tests {
             test_line("Recurrent  O(n)  O(1)", 688.0, 40.0, 550.0, 10.0),
             test_line("Convolutional  O(k)  O(1)", 676.0, 40.0, 550.0, 10.0),
         ];
-        let blocks = build(&lines, &Style::of(&lines));
+        let blocks: Vec<Block> = build(&lines, &Style::of(&lines))
+            .into_iter()
+            .map(|(_, b)| b)
+            .collect();
         let Block::Table { rows } = &blocks[0] else {
             panic!("expected a table, got {blocks:?}")
         };
@@ -595,7 +620,7 @@ mod tests {
             ),
         ];
         assert!(!matches!(
-            build(&lines, &Style::of(&lines))[0],
+            build(&lines, &Style::of(&lines))[0].1,
             Block::Table { .. }
         ));
     }

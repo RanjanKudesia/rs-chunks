@@ -77,17 +77,37 @@ impl SectionTracker {
 pub(crate) struct Positioned {
     pub paragraph: DocParagraph,
     pub context: ChunkContext,
+    /// The structured document's id of the block holding this paragraph: its
+    /// own, or its list's for a list item (`json::document`).
+    pub json_id: usize,
 }
 
 /// Walk the paragraph list once, resolving each paragraph's position.
 pub(crate) fn position(paragraphs: Vec<DocParagraph>) -> Vec<Positioned> {
     let mut tracker = SectionTracker::default();
+    let (mut next, mut list) = (0usize, None);
     paragraphs
         .into_iter()
         .map(|paragraph| {
             tracker.observe(&paragraph);
             let context = tracker.context_for(&paragraph);
-            Positioned { paragraph, context }
+            let json_id = if paragraph.paragraph_type == ParagraphType::ListItem {
+                let id = *list.get_or_insert_with(|| {
+                    next += 1;
+                    next - 1
+                });
+                next += 1;
+                id
+            } else {
+                list = None;
+                next += 1;
+                next - 1
+            };
+            Positioned {
+                json_id: paragraph.block.unwrap_or(json_id),
+                paragraph,
+                context,
+            }
         })
         .collect()
 }

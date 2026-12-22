@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::common::{
     current_section_heading, current_section_level, has_keyword_overlap, heading_path_strings,
-    html_metadata_with_path, parse_html_blocks, remove_comments, tokenize_keywords,
-    update_heading_stack, ChunkRecordInput, ContentType, HtmlBlockType,
+    html_metadata_with_path, tokenize_keywords, update_heading_stack, ChunkRecordInput,
+    ContentType, HtmlBlockType,
 };
 use crate::shared::{
     ci_starts_with, CAUSE_EFFECT_STARTS, CONTRAST_CONTINUATION, ELABORATION_STARTS, EXAMPLE_STARTS,
@@ -21,6 +21,7 @@ struct SemPart {
 }
 struct SemAccum {
     parts: Vec<SemPart>,
+    ids: Vec<usize>,
     section_heading: Option<String>,
     heading_path: Vec<String>,
     section_level: u8,
@@ -34,6 +35,7 @@ struct SemAccum {
 }
 impl SemAccum {
     fn new(
+        id: usize,
         content: String,
         sh: Option<String>,
         hp: Vec<String>,
@@ -48,6 +50,7 @@ impl SemAccum {
                 content,
                 reason: "initial",
             }],
+            ids: vec![id],
             section_heading: sh,
             heading_path: hp,
             section_level: sl,
@@ -58,13 +61,20 @@ impl SemAccum {
             starts_with_heading: false,
         }
     }
-    fn new_heading(content: String, sh: Option<String>, hp: Vec<String>, sl: u8) -> Self {
+    fn new_heading(
+        id: usize,
+        content: String,
+        sh: Option<String>,
+        hp: Vec<String>,
+        sl: u8,
+    ) -> Self {
         let cc = content.len();
         SemAccum {
             parts: vec![SemPart {
                 content,
                 reason: "initial",
             }],
+            ids: vec![id],
             section_heading: sh,
             heading_path: hp,
             section_level: sl,
@@ -75,7 +85,8 @@ impl SemAccum {
             starts_with_heading: true,
         }
     }
-    fn push(&mut self, content: String, reason: &'static str) {
+    fn push(&mut self, id: usize, content: String, reason: &'static str) {
+        self.ids.push(id);
         self.char_count += content.len() + 2;
         self.ends_with_question = content.trim_end().ends_with('?');
         self.ends_with_definition_label = content.len() <= 80 && content.trim_end().ends_with(':');
@@ -123,6 +134,7 @@ impl SemAccum {
             ContentType::Semantic
         };
         ChunkRecordInput {
+            blocks: self.ids,
             content_type,
             content,
             metadata: json!({
@@ -197,16 +209,9 @@ fn emit_chunk(chunk: ChunkRecordInput, result: &mut Vec<ChunkRecordInput>, ci: &
     }
 }
 
-pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    let text = super::encoding::decode_html(bytes);
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let blocks = parse_html_blocks(&remove_comments(&text));
+pub fn build_semantic_chunks(
+    blocks: Vec<super::common::HtmlBlock>,
+) -> Result<Vec<ChunkRecordInput>, String> {
     let total = blocks.len();
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
@@ -239,6 +244,7 @@ pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, Stri
             // gets emitted as a standalone HeadingSection on the next flush.
             let parent_heading = current_section_heading(&heading_stack[..heading_stack.len() - 1]);
             accum = Some(SemAccum::new_heading(
+                block.id,
                 block.content.clone(),
                 parent_heading,
                 heading_path_strings(&heading_stack),
@@ -260,6 +266,7 @@ pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, Stri
                     heading_path_strings(&heading_stack),
                     current_section_level(&heading_stack),
                 ),
+                blocks: vec![block.id],
             };
             emit_chunk(chunk, &mut result, &mut chunk_index);
         } else {
@@ -271,6 +278,7 @@ pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, Stri
             match accum.as_mut() {
                 None => {
                     accum = Some(SemAccum::new(
+                        block.id,
                         clean,
                         current_section_heading(&heading_stack),
                         heading_path_strings(&heading_stack),
@@ -280,11 +288,12 @@ pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, Stri
                 }
                 Some(a) => match decide_merge(&clean, a) {
                     Some(reason) => {
-                        a.push(clean, reason);
+                        a.push(block.id, clean, reason);
                     }
                     None => {
                         flush(&mut accum, &mut result, &mut chunk_index, total);
                         accum = Some(SemAccum::new(
+                            block.id,
                             clean,
                             current_section_heading(&heading_stack),
                             heading_path_strings(&heading_stack),

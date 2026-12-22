@@ -7,8 +7,16 @@ mod block_model;
 pub mod common;
 mod docx_aux;
 mod harvest;
+mod image_list;
 mod images_rels;
+mod json;
+mod lower;
+mod lower_table;
+mod numbering;
 mod page_aware;
+mod para_state;
+mod provenance;
+mod rich;
 mod section;
 mod semantic;
 mod sentence;
@@ -19,8 +27,12 @@ mod structural_build;
 mod structural_build_images;
 mod structural_model;
 mod structural_text;
+mod styles;
 mod sym_table;
 mod table_render;
+use crate::formats::ooxml_runs as runs;
+mod sections;
+mod source;
 mod to_markdown;
 mod xml_text;
 
@@ -70,46 +82,122 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    let res = match mode {
-        "default" | "structural" => structural::chunk(bytes),
-        "section" => section::chunk(bytes),
-        "semantic" => semantic::chunk(bytes),
-        "sentence" => {
-            if sentences_per_chunk == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "sentences_per_chunk must be greater than 0".into(),
-                ));
-            }
-            sentence::chunk(bytes, sentences_per_chunk)
+    let needs = needs_of(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    let src = source::Source::from_bytes(bytes, needs).map_err(ChunkError::Parse)?;
+    Ok(chunk_source(
+        src,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    ))
+}
+
+/// Validate a mode and its parameters before any parsing (as each mode always
+/// did), and say which side reads it needs.
+fn needs_of(
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<source::Needs> {
+    let needs = match mode {
+        "default" | "structural" => source::Needs::Structural,
+        "section" => source::Needs::Blocks,
+        "semantic" => source::Needs::BlocksNumbered,
+        "sentence" if sentences_per_chunk == 0 => {
+            return Err(ChunkError::InvalidArg(
+                "sentences_per_chunk must be greater than 0".into(),
+            ))
         }
-        "page_aware" => {
-            if paragraphs_per_page == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "paragraphs_per_page must be greater than 0".into(),
-                ));
-            }
-            page_aware::chunk(bytes, paragraphs_per_page)
+        "page_aware" if paragraphs_per_page == 0 => {
+            return Err(ChunkError::InvalidArg(
+                "paragraphs_per_page must be greater than 0".into(),
+            ))
         }
-        "sliding_window" => {
-            if window_size == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "window_size must be greater than 0".into(),
-                ));
-            }
-            if overlap >= window_size {
-                return Err(ChunkError::InvalidArg(
-                    "overlap must be less than window_size".into(),
-                ));
-            }
-            sliding_window::chunk(bytes, window_size, overlap)
+        "sliding_window" if window_size == 0 => {
+            return Err(ChunkError::InvalidArg(
+                "window_size must be greater than 0".into(),
+            ))
         }
+        "sliding_window" if overlap >= window_size => {
+            return Err(ChunkError::InvalidArg(
+                "overlap must be less than window_size".into(),
+            ))
+        }
+        "sentence" | "page_aware" | "sliding_window" => source::Needs::Blocks,
         other => {
             return Err(ChunkError::InvalidArg(format!(
                 "Unknown DOCX mode: {other}"
             )))
         }
     };
-    res.map_err(ChunkError::Parse)
+    Ok(needs)
+}
+
+/// Chunk a structured document (`get_json`'s output, possibly edited) the
+/// way [`chunk_from_bytes`] chunks the file it came from: the same modes over
+/// the same block list, built from the document instead of the package.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    needs_of(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    let src = lower::source(doc).map_err(ChunkError::Unsupported)?;
+    Ok(chunk_source(
+        src,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    ))
+}
+
+/// Markdown for a structured document, as [`to_markdown_from_bytes`] renders
+/// the file it came from.
+pub fn markdown_from_document(doc: &crate::document::Document) -> Result<String> {
+    let src = lower::source(doc).map_err(ChunkError::Unsupported)?;
+    Ok(to_markdown::markdown_from_source(&src))
+}
+
+/// Chunk a [`source::Source`] — the one dispatch whether the source was read
+/// from the file or built from a JSON document. `mode` and its parameters are
+/// already validated by the caller.
+fn chunk_source(
+    src: source::Source,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Vec<Chunk> {
+    match mode {
+        "section" => section::chunk(src),
+        "semantic" => semantic::chunk(src),
+        "sentence" => sentence::chunk(src, sentences_per_chunk),
+        "page_aware" => page_aware::chunk(src, paragraphs_per_page),
+        "sliding_window" => sliding_window::chunk(src, window_size, overlap),
+        _ => structural::chunk(src),
+    }
 }
 
 /// No-filesystem Markdown.
@@ -220,6 +308,32 @@ pub fn to_markdown(file_path: &str) -> Result<String> {
     ensure_docx(file_path)?;
     let bytes = fs::read(file_path).map_err(ChunkError::Io)?;
     to_markdown::to_markdown(&bytes).map_err(ChunkError::Parse)
+}
+
+/// The document as structured data: typed blocks (headings with numbering,
+/// lists with real markers, tables as cell grids with colspan/rowspan, images,
+/// text boxes), inline formatting spans, properties, and annotations (notes,
+/// comments with reply threads, per-section headers and footers).
+///
+/// The shape is `crate::document::Document`, shared by every format.
+pub fn to_document(file_path: &str) -> Result<crate::document::Document> {
+    ensure_docx(file_path)?;
+    let bytes = fs::read(file_path).map_err(ChunkError::Io)?;
+    to_document_from_bytes(&bytes)
+}
+
+pub fn to_document_from_bytes(bytes: &[u8]) -> Result<crate::document::Document> {
+    json::document_from_bytes(bytes).map_err(ChunkError::Parse)
+}
+
+/// [`to_document`] serialised as compact JSON, byte-identical across runs,
+/// platforms and bindings.
+pub fn to_json(file_path: &str) -> Result<String> {
+    to_document(file_path).map(|d| d.to_json())
+}
+
+pub fn to_json_from_bytes(bytes: &[u8]) -> Result<String> {
+    to_document_from_bytes(bytes).map(|d| d.to_json())
 }
 
 pub fn to_markdown_with_images(file_path: &str) -> Result<crate::chunk::MarkdownWithImages> {

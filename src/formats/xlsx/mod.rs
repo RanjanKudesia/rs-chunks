@@ -2,8 +2,11 @@
 //! / `.xltm`) via calamine. Modes: row, table, sheet, semantic, page_aware,
 //! sliding_window.
 
+mod book;
 pub mod common;
 pub mod images;
+mod json;
+mod lower;
 mod page_aware;
 pub mod repair;
 mod semantic;
@@ -103,6 +106,61 @@ pub fn chunk_from_bytes(
     skip_empty_rows: bool,
     max_chunk_chars: usize,
 ) -> Result<Vec<Chunk>> {
+    check_args(mode, rows_per_chunk, window_size, overlap, max_chunk_chars)?;
+    records_from_bytes(
+        data,
+        ext,
+        mode,
+        rows_per_chunk,
+        window_size,
+        overlap,
+        include_headers,
+        sheet_names,
+        skip_empty_rows,
+        max_chunk_chars,
+    )
+    .map(to_chunks)
+    .map_err(build_err)
+}
+
+/// Chunk a spreadsheet structured document as the dispatch chunks the file it
+/// came from (headers included, every sheet, empty rows skipped).
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    rows_per_chunk: usize,
+    window_size: usize,
+    overlap: usize,
+) -> Result<Vec<Chunk>> {
+    check_args(mode, rows_per_chunk, window_size, overlap, 2000)?;
+    records(
+        &lower::book(doc),
+        mode,
+        rows_per_chunk,
+        window_size,
+        overlap,
+        true,
+        Vec::new(),
+        true,
+        2000,
+    )
+    .map(to_chunks)
+    .map_err(build_err)
+}
+
+/// Markdown for a spreadsheet structured document.
+pub fn markdown_from_document(doc: &crate::document::Document) -> Result<String> {
+    to_markdown::markdown_from_book(&lower::book(doc)).map_err(ChunkError::Parse)
+}
+
+/// The mode and its parameters, checked before the workbook is read.
+fn check_args(
+    mode: &str,
+    rows_per_chunk: usize,
+    window_size: usize,
+    overlap: usize,
+    max_chunk_chars: usize,
+) -> Result<()> {
     if rows_per_chunk < 1 {
         return Err(ChunkError::InvalidArg(
             "rows_per_chunk must be greater than 0".into(),
@@ -113,12 +171,8 @@ pub fn chunk_from_bytes(
             "max_chunk_chars must be greater than 0".into(),
         ));
     }
-    let res = match mode {
-        "row" | "default" => build_row_chunks(data, ext, rows_per_chunk, include_headers, sheet_names, skip_empty_rows),
-        "table" => table_region::build_table_chunks(data, ext, include_headers, sheet_names, skip_empty_rows, max_chunk_chars),
-        "sheet" => sheet::build_sheet_chunks(data, ext, include_headers, sheet_names, skip_empty_rows, max_chunk_chars),
-        "semantic" => semantic::build_semantic_chunks(data, ext, rows_per_chunk, include_headers, sheet_names, skip_empty_rows),
-        "page_aware" => page_aware::build_page_aware_chunks(data, ext, include_headers, sheet_names, skip_empty_rows, max_chunk_chars),
+    match mode {
+        "row" | "default" | "table" | "sheet" | "semantic" | "page_aware" => {}
         "sliding_window" => {
             if window_size < 1 {
                 return Err(ChunkError::InvalidArg("window_size must be greater than 0".into()));
@@ -126,13 +180,148 @@ pub fn chunk_from_bytes(
             if overlap >= window_size {
                 return Err(ChunkError::InvalidArg("overlap must be less than window_size".into()));
             }
-            sliding_window::build_sliding_window_chunks(data, ext, window_size, overlap, include_headers, sheet_names, skip_empty_rows)
         }
         other => return Err(ChunkError::InvalidArg(format!(
             "mode must be one of [default, page_aware, row, semantic, sheet, sliding_window, table] for XLSX, got: '{other}'"
         ))),
-    };
-    res.map(to_chunks).map_err(build_err)
+    }
+    Ok(())
+}
+
+/// What each mode reads beyond the grid.
+fn needs(mode: &str) -> book::Needs {
+    book::Needs {
+        tables: mode == "table",
+        table_names: mode == "sheet",
+        print_areas: mode == "page_aware",
+    }
+}
+
+/// Build the [`book::Book`] a mode needs, then its records. Mode and
+/// parameters are already checked.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn records_from_bytes(
+    data: &[u8],
+    ext: &str,
+    mode: &str,
+    rows_per_chunk: usize,
+    window_size: usize,
+    overlap: usize,
+    include_headers: bool,
+    sheet_names: Vec<String>,
+    skip_empty_rows: bool,
+    max_chunk_chars: usize,
+) -> std::result::Result<Vec<XlsxChunkRecord>, String> {
+    let book = book::Book::from_bytes(data, ext, needs(mode))?;
+    records(
+        &book,
+        mode,
+        rows_per_chunk,
+        window_size,
+        overlap,
+        include_headers,
+        sheet_names,
+        skip_empty_rows,
+        max_chunk_chars,
+    )
+}
+
+/// One dispatch over a [`book::Book`], whether it was read from the file or
+/// built from a JSON document.
+#[allow(clippy::too_many_arguments)]
+fn records(
+    book: &book::Book,
+    mode: &str,
+    rows_per_chunk: usize,
+    window_size: usize,
+    overlap: usize,
+    include_headers: bool,
+    sheet_names: Vec<String>,
+    skip_empty_rows: bool,
+    max_chunk_chars: usize,
+) -> std::result::Result<Vec<XlsxChunkRecord>, String> {
+    let mut records = match mode {
+        "table" => table_region::build_table_chunks(
+            book,
+            include_headers,
+            sheet_names,
+            skip_empty_rows,
+            max_chunk_chars,
+        ),
+        "sheet" => sheet::build_sheet_chunks(
+            book,
+            include_headers,
+            sheet_names,
+            skip_empty_rows,
+            max_chunk_chars,
+        ),
+        "semantic" => semantic::build_semantic_chunks(
+            book,
+            rows_per_chunk,
+            include_headers,
+            sheet_names,
+            skip_empty_rows,
+        ),
+        "page_aware" => page_aware::build_page_aware_chunks(
+            book,
+            include_headers,
+            sheet_names,
+            skip_empty_rows,
+            max_chunk_chars,
+        ),
+        "sliding_window" => sliding_window::build_sliding_window_chunks(
+            book,
+            window_size,
+            overlap,
+            include_headers,
+            sheet_names,
+            skip_empty_rows,
+        ),
+        _ => build_row_chunks(
+            book,
+            rows_per_chunk,
+            include_headers,
+            sheet_names,
+            skip_empty_rows,
+        ),
+    }?;
+    // A chunk's rows are in its sheet's one table block.
+    for r in &mut records {
+        let id = r
+            .metadata
+            .get("sheet_index")
+            .and_then(|v| v.as_u64())
+            .and_then(|i| book.sheets.get(i as usize))
+            .map(|s| s.table_id);
+        crate::shared::put_blocks(&mut r.metadata, id.into_iter().collect());
+    }
+    let mut added = 0;
+    Ok(records
+        .into_iter()
+        .flat_map(|r| cap(r, max_chunk_chars, &mut added))
+        .collect())
+}
+
+/// Cut a record over the size limit on any chunk, or over `max_chunk_chars`
+/// where the caller allows more.
+pub(super) fn cap(
+    r: XlsxChunkRecord,
+    max_chunk_chars: usize,
+    added: &mut usize,
+) -> Vec<XlsxChunkRecord> {
+    crate::shared::cap_record(r.content, r.metadata, max_chunk_chars, added)
+        .into_iter()
+        .map(|(content, metadata)| XlsxChunkRecord {
+            content,
+            content_type: r.content_type.clone(),
+            metadata,
+        })
+        .collect()
+}
+
+/// The structured document for a spreadsheet (`get_json`).
+pub fn to_document_from_bytes(data: &[u8], ext: &str) -> Result<crate::document::Document> {
+    json::document_from_bytes(data, ext).map_err(ChunkError::Parse)
 }
 
 /// Dispatch entry mirroring Python `get_chunks` spreadsheet routing.
@@ -235,47 +424,8 @@ pub fn chunk_with_images_from_bytes(
     drop(workbook);
 
     let normalized = if mode == "default" { "row" } else { mode };
-    let text_records = match normalized {
-        "row" => build_row_chunks(
-            data,
-            ext,
-            rows_per_chunk,
-            include_headers,
-            sheet_names,
-            skip_empty_rows,
-        ),
-        "table" => table_region::build_table_chunks(
-            data,
-            ext,
-            include_headers,
-            sheet_names,
-            skip_empty_rows,
-            max_chunk_chars,
-        ),
-        "sheet" => sheet::build_sheet_chunks(
-            data,
-            ext,
-            include_headers,
-            sheet_names,
-            skip_empty_rows,
-            max_chunk_chars,
-        ),
-        "semantic" => semantic::build_semantic_chunks(
-            data,
-            ext,
-            rows_per_chunk,
-            include_headers,
-            sheet_names,
-            skip_empty_rows,
-        ),
-        "page_aware" => page_aware::build_page_aware_chunks(
-            data,
-            ext,
-            include_headers,
-            sheet_names,
-            skip_empty_rows,
-            max_chunk_chars,
-        ),
+    match normalized {
+        "row" | "table" | "sheet" | "semantic" | "page_aware" => {}
         "sliding_window" => {
             if window_size < 1 {
                 return Err(ChunkError::InvalidArg(
@@ -287,15 +437,6 @@ pub fn chunk_with_images_from_bytes(
                     "overlap must be less than window_size".into(),
                 ));
             }
-            sliding_window::build_sliding_window_chunks(
-                data,
-                ext,
-                window_size,
-                overlap,
-                include_headers,
-                sheet_names,
-                skip_empty_rows,
-            )
         }
         other => {
             return Err(ChunkError::InvalidArg(format!(
@@ -303,6 +444,18 @@ pub fn chunk_with_images_from_bytes(
             )))
         }
     }
+    let text_records = records_from_bytes(
+        data,
+        ext,
+        normalized,
+        rows_per_chunk,
+        window_size,
+        overlap,
+        include_headers,
+        sheet_names,
+        skip_empty_rows,
+        max_chunk_chars,
+    )
     .map_err(build_err)?;
 
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();

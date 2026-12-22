@@ -1,6 +1,8 @@
 use serde_json::{json, Value};
 
-use super::common::{parse_docx_indexed_paragraphs, IndexedParagraph};
+use super::common::{indexed_paragraphs, IndexedParagraph};
+use super::provenance::split_ids;
+use super::source::{Needs, Source};
 
 #[derive(Debug, Clone)]
 struct ChunkRecordInput {
@@ -64,10 +66,16 @@ fn build_sliding_window_chunks(
         // unchanged by both stages, and only three corpus fixtures exceed it.
         // This is NOT the excluded semantic sentence-splitter swap, which would
         // move prose boundaries on every docx.
-        for content in crate::shared::split_block_on_lines_and_sentences(
+        let pieces = crate::shared::split_block_on_lines_and_sentences(
             &raw_content,
             MAX_WINDOW_CONTENT_CHARS,
-        ) {
+        );
+        let parts: Vec<(usize, &str)> = window
+            .iter()
+            .map(|p| (p.json_id, p.text.as_str()))
+            .collect();
+        let ids = split_ids(&parts, &pieces);
+        for (content, ids) in pieces.into_iter().zip(ids) {
             // The splitter can yield an empty part (an all-whitespace window,
             // or a trailing separator). An empty chunk violates the standard
             // schema — `content` must be a non-empty string — which pytest
@@ -75,7 +83,7 @@ fn build_sliding_window_chunks(
             if content.trim().is_empty() {
                 continue;
             }
-            chunks.push(ChunkRecordInput {
+            let mut record = ChunkRecordInput {
                 content,
                 metadata: json!({
                     "window_size": window_size,
@@ -99,7 +107,9 @@ fn build_sliding_window_chunks(
                         "source_type": "docx"
                     }
                 }),
-            });
+            };
+            crate::shared::put_blocks(&mut record.metadata, ids);
+            chunks.push(record);
         }
 
         if end == paragraphs.len() {
@@ -113,18 +123,11 @@ fn build_sliding_window_chunks(
     chunks
 }
 
-pub(super) fn chunk(
-    bytes: &[u8],
-    window_size: usize,
-    overlap: usize,
-) -> Result<Vec<crate::chunk::Chunk>, String> {
-    let paragraphs = parse_docx_indexed_paragraphs(bytes)?;
-    Ok(
-        build_sliding_window_chunks(paragraphs, window_size, overlap)
-            .into_iter()
-            .map(|c| crate::chunk::Chunk::new(c.content, "sliding_window", c.metadata))
-            .collect(),
-    )
+pub(super) fn chunk(src: Source, window_size: usize, overlap: usize) -> Vec<crate::chunk::Chunk> {
+    build_sliding_window_chunks(indexed_paragraphs(src.blocks), window_size, overlap)
+        .into_iter()
+        .map(|c| crate::chunk::Chunk::new(c.content, "sliding_window", c.metadata))
+        .collect()
 }
 
 pub(super) fn chunk_with_images(
@@ -133,7 +136,8 @@ pub(super) fn chunk_with_images(
     overlap: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let items = super::common::parse_docx_indexed_items_with_images(bytes)?;
+    let items =
+        super::common::indexed_items_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut text_paragraphs: Vec<IndexedParagraph> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     let mut para_index = 0usize;
@@ -147,6 +151,7 @@ pub(super) fn chunk_with_images(
                     heading_level: ev.heading_level,
                     is_list: ev.is_list,
                     is_table: ev.is_table,
+                    json_id: ev.json_id,
                 });
                 para_index += 1;
             }

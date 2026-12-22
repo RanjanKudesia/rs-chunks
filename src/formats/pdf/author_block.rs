@@ -63,6 +63,15 @@ pub fn normalize(markdown: &str) -> String {
     }
 }
 
+/// One line per author when `table_markdown` (a whole rendered table) is a
+/// contact block — what [`normalize`] would put in its place.
+pub(crate) fn byline(table_markdown: &str) -> Option<Vec<String>> {
+    let lines: Vec<&str> = table_markdown.lines().collect();
+    (table_at(&lines, 0) == Some(lines.len()))
+        .then(|| transpose_contact_block(&lines))
+        .flatten()
+}
+
 /// End index of the markdown table starting at `start`, if one does.
 fn table_at(lines: &[&str], start: usize) -> Option<usize> {
     if !is_row(lines.get(start)?) || !is_delimiter(lines.get(start + 1)?) {
@@ -88,10 +97,10 @@ fn is_delimiter(line: &str) -> bool {
 }
 
 fn split_row(line: &str) -> Vec<String> {
-    let t = line.trim();
-    let t = t.strip_prefix('|').unwrap_or(t);
-    let t = t.strip_suffix('|').unwrap_or(t);
-    t.split('|').map(|c| c.trim().to_string()).collect()
+    crate::formats::md::common::split_cells(line)
+        .into_iter()
+        .map(|c| c.replace("\\|", "|"))
+        .collect()
 }
 
 /// Transpose a table into one line per column, if it reads as a contact block.

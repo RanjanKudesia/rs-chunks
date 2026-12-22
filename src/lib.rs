@@ -24,6 +24,7 @@
 
 pub mod chunk;
 pub mod dispatch;
+pub mod document;
 pub mod error;
 pub mod formats;
 pub mod options;
@@ -35,8 +36,10 @@ pub(crate) mod text_encoding;
 
 pub use chunk::{Chunk, ChunksWithImages, ExtractedImage, ExtractedImages, MarkdownWithImages};
 pub use dispatch::{
-    get_chunks, get_chunks_from_bytes, get_chunks_with_images_from_bytes, get_markdown,
-    get_markdown_from_bytes, get_markdown_with_images_from_bytes,
+    chunk_document, get_chunks, get_chunks_from_bytes, get_chunks_with_images_from_bytes, get_json,
+    get_json_from_bytes, get_markdown, get_markdown_from_bytes,
+    get_markdown_with_images_from_bytes, render_markdown, JSON_FORMATS,
 };
+pub use document::Document;
 pub use error::{ChunkError, Result};
 pub use options::{ChunkMode, ChunkOptions};

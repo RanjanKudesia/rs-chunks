@@ -3,6 +3,7 @@
 /// Single source of truth for stop-words, keyword helpers, sentence splitting,
 /// and semantic-signal constants so batch and streaming paths are always in sync.
 use std::collections::HashSet;
+use std::ops::Range;
 
 // ── Stop-word list ────────────────────────────────────────────────────────────
 
@@ -222,7 +223,7 @@ pub fn split_sentences(text: &str) -> Vec<String> {
 ///
 /// Only the caller knows whether a line is divisible: a table row, a CSV
 /// record and a rendered JSON object are single units whose halves mean
-/// nothing, and `table` is documented as "kept whole". So this is a separate
+/// nothing, so it is cut only over [`MAX_PART_CHARS`]. So this is a separate
 /// function rather than a change to `split_block_on_lines`.
 pub fn split_block_on_lines_and_sentences(content: &str, max_chars: usize) -> Vec<String> {
     let mut out = Vec::new();
@@ -290,8 +291,16 @@ pub fn split_block_on_lines(content: &str, max_chars: usize, repeat_prefix: usiz
         return vec![content.to_string()];
     }
     let lines: Vec<&str> = content.lines().collect();
-    let prefix: Vec<&str> = lines.iter().take(repeat_prefix).copied().collect();
-    let prefix_len: usize = prefix.iter().map(|l| l.chars().count() + 1).sum();
+    let mut prefix: Vec<&str> = lines.iter().take(repeat_prefix).copied().collect();
+    let mut prefix_len: usize = prefix.iter().map(|l| l.chars().count() + 1).sum();
+    // Repeating a header this long would multiply the text, not label it.
+    let repeat_prefix = if prefix_len > MAX_PART_CHARS / 2 {
+        prefix.clear();
+        prefix_len = 0;
+        0
+    } else {
+        repeat_prefix
+    };
 
     let mut parts: Vec<String> = Vec::new();
     let mut cur: Vec<&str> = prefix.clone();
@@ -311,6 +320,141 @@ pub fn split_block_on_lines(content: &str, max_chars: usize, repeat_prefix: usiz
         parts.push(cur.join("\n"));
     }
     parts
+}
+
+/// The most characters any chunk holds, in every format and mode. Each mode
+/// aims lower; this is what a single huge row, line, page or window is cut at.
+pub(crate) const MAX_PART_CHARS: usize = 6000;
+
+/// Where to cut `text` so that no part is over `max` characters: at a blank
+/// line, else a line end, a sentence end, a space, and only then mid-word.
+/// The whitespace at a cut belongs to neither part, except the indentation of
+/// a line that starts one.
+pub(crate) fn cut_ranges(text: &str, max: usize) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some((end, _)) = text[at..].char_indices().nth(max) {
+        let window = &text[at..at + end];
+        // A cut this early would leave a sliver: try the next kind.
+        let late = |i: &usize| *i >= end / 4;
+        let cut = window
+            .rfind("\n\n")
+            .filter(late)
+            .or_else(|| window.rfind('\n').filter(late))
+            .or_else(|| {
+                let ends = [". ", "! ", "? "].iter().filter_map(|s| window.rfind(s));
+                let wide = window.rfind(['。', '！', '？']).map(|i| i + 2);
+                ends.chain(wide).max().map(|i| i + 1).filter(late)
+            })
+            .or_else(|| window.rfind(char::is_whitespace).filter(late))
+            .unwrap_or(end);
+        let part = window[..cut].trim_end();
+        if !part.is_empty() {
+            out.push(at..at + part.len());
+        }
+        let rest = &text[at + cut..];
+        let next = if rest.starts_with(['\n', '\r']) {
+            rest.trim_start_matches(['\n', '\r'])
+        } else {
+            rest.trim_start()
+        };
+        at = text.len() - next.len();
+    }
+    if !text[at..].trim().is_empty() || out.is_empty() {
+        out.push(at..text.len());
+    }
+    out
+}
+
+/// A table or code block cut at [`MAX_PART_CHARS`]. A Markdown table's header
+/// and delimiter rows are repeated in each part.
+pub(crate) fn cap_block(content: &str) -> Vec<String> {
+    if !over_cap(content) {
+        return vec![content.to_string()];
+    }
+    let header = content
+        .match_indices('\n')
+        .nth(1)
+        .map(|(i, _)| &content[..=i])
+        .filter(|h| {
+            let rule = h.lines().nth(1).unwrap_or_default();
+            rule.contains("--") && rule.chars().all(|c| "|-: ".contains(c))
+        })
+        .filter(|h| h.chars().count() <= MAX_PART_CHARS / 2)
+        .unwrap_or_default();
+    let body = &content[header.len()..];
+    cut_ranges(body, MAX_PART_CHARS - header.chars().count())
+        .into_iter()
+        .map(|r| format!("{header}{}", &body[r]))
+        .collect()
+}
+
+/// `parts` — each a block's id and its text — joined by `sep`, cut at
+/// [`MAX_PART_CHARS`]: each piece with the ids of the blocks in it.
+pub(crate) fn cap_parts(parts: &[(usize, &str)], sep: &str) -> Vec<(String, Vec<usize>)> {
+    let content = parts.iter().map(|p| p.1).collect::<Vec<_>>().join(sep);
+    if !over_cap(&content) {
+        return vec![(content, parts.iter().map(|p| p.0).collect())];
+    }
+    let mut at = 0;
+    let spans: Vec<(Range<usize>, usize)> = parts
+        .iter()
+        .map(|(id, text)| {
+            let start = at;
+            at += text.len() + sep.len();
+            (start..start + text.len(), *id)
+        })
+        .collect();
+    // Room for the emphasis marks Word text gets back at a cut.
+    cut_ranges(&content, MAX_PART_CHARS - 8)
+        .into_iter()
+        .map(|r| {
+            let first = spans.partition_point(|(s, _)| s.end <= r.start);
+            let ids = spans[first..]
+                .iter()
+                .take_while(|(s, _)| s.start < r.end)
+                .map(|(_, id)| *id)
+                .collect();
+            (content[r].to_string(), ids)
+        })
+        .collect()
+}
+
+fn over_cap(text: &str) -> bool {
+    text.len() > MAX_PART_CHARS && text.chars().count() > MAX_PART_CHARS
+}
+
+/// Cut a chunk whose blocks do not depend on where it is cut (`max` is at
+/// least [`MAX_PART_CHARS`]). The parts share its metadata; `added` counts
+/// the extra chunks so far, so `chunk_index` stays the position.
+pub(crate) fn cap_record(
+    content: String,
+    mut metadata: serde_json::Value,
+    max: usize,
+    added: &mut usize,
+) -> Vec<(String, serde_json::Value)> {
+    let max = max.max(MAX_PART_CHARS);
+    let index = metadata.get("chunk_index").and_then(|v| v.as_u64());
+    let number = |metadata: &mut serde_json::Value, by: usize| {
+        if let (Some(index), true) = (index, by > 0) {
+            metadata["chunk_index"] = (index as usize + by).into();
+        }
+    };
+    if content.len() <= max {
+        number(&mut metadata, *added);
+        return vec![(content, metadata)];
+    }
+    let cuts = cut_ranges(&content, max);
+    let before = *added;
+    *added += cuts.len() - 1;
+    cuts.into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let mut metadata = metadata.clone();
+            number(&mut metadata, before + i);
+            (content[r].to_string(), metadata)
+        })
+        .collect()
 }
 
 pub fn split_at_sentences(text: &str, max_chars: usize) -> Vec<String> {
@@ -554,5 +698,22 @@ mod oversized_line_tests {
     fn a_block_already_within_the_cap_is_untouched() {
         let text = "short enough";
         assert_eq!(split_block_on_lines_and_sentences(text, CAP), vec![text]);
+    }
+}
+
+/// The last component of a path, as a `.doc` / `.ppt` chunk reports its
+/// `source`: the same in every SDK and on every machine, and no local folder
+/// ends up in stored chunks. Splits on both separators whatever the platform.
+pub(crate) fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+/// Set a chunk's `metadata.blocks`: the ids, ascending and without repeats,
+/// of the structured document's (`get_json`) top-level blocks it holds.
+pub(crate) fn put_blocks(metadata: &mut serde_json::Value, mut ids: Vec<usize>) {
+    ids.sort_unstable();
+    ids.dedup();
+    if let serde_json::Value::Object(map) = metadata {
+        map.insert("blocks".into(), ids.into());
     }
 }

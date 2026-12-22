@@ -70,6 +70,9 @@ pub struct HtmlBlock {
     /// `true` when the list came from `<ol>`, `false` for `<ul>`.
     /// Always `false` for non-List blocks.
     pub is_ordered: bool,
+    /// The structured document's id of this block (set by `blocks_of`, and
+    /// by `lower` to the document's own): what a chunk's `blocks` lists.
+    pub id: usize,
 }
 
 // ── Chunk output ──────────────────────────────────────────────────────────────
@@ -79,6 +82,8 @@ pub struct ChunkRecordInput {
     pub content_type: ContentType,
     pub content: String,
     pub metadata: Value,
+    /// Ids (`HtmlBlock::id`) of the blocks whose text is in the chunk.
+    pub blocks: Vec<usize>,
 }
 
 // ── Heading helpers ───────────────────────────────────────────────────────────
@@ -169,26 +174,29 @@ pub fn parse_tag_at(s: &str, start: usize) -> Option<ParsedTag> {
         return None;
     }
     let mut i = start + 1;
-    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+    let is_closing = bytes.get(i) == Some(&b'/');
+    if is_closing {
         i += 1;
     }
-    if i >= bytes.len() {
+    // A name starts at once, with a letter: `3 < 4` and `<3` are text.
+    if !bytes.get(i).is_some_and(u8::is_ascii_alphabetic) {
         return None;
-    }
-    let mut is_closing = false;
-    if bytes[i] == b'/' {
-        is_closing = true;
-        i += 1;
     }
     let name_start = i;
     while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
         i += 1;
     }
-    if i == name_start {
-        return None;
-    }
     let name = s[name_start..i].to_ascii_lowercase();
+    // A quoted value may hold a `>`: `<a title="a > b">`.
+    let mut after_equals = false;
     while i < bytes.len() && bytes[i] != b'>' {
+        let c = bytes[i];
+        if after_equals && matches!(c, b'"' | b'\'') {
+            if let Some(len) = s[i + 1..].find(c as char) {
+                i += len + 1;
+            }
+        }
+        after_equals = c == b'=' || after_equals && c.is_ascii_whitespace();
         i += 1;
     }
     if i >= bytes.len() {
@@ -491,7 +499,12 @@ fn skip_non_element_markup(html: &str, at: usize) -> Option<usize> {
             },
         });
     }
-    if rest.starts_with("<!") {
+    // `<!…>`, and a `</` no name follows (`</>`, `</ p>`): comments to a browser.
+    if rest.starts_with("<!")
+        || rest.starts_with("</")
+            && !rest[2..].starts_with(|c: char| c.is_ascii_alphabetic())
+            && rest.contains('>')
+    {
         return Some(match rest.find('>') {
             Some(k) => at + k + 1,
             None => html.len(),
@@ -536,13 +549,14 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
     macro_rules! flush_loose {
         () => {
             if !loose.trim().is_empty() {
-                let text = normalize_inline_text(&strip_tags(&loose, true));
+                let text = normalize_inline_text(&strip_tags(&loose, |_| true));
                 if !text.is_empty() && !is_noise_text(&text) {
                     blocks.push(HtmlBlock {
                         block_type: HtmlBlockType::Paragraph,
                         content: text,
                         heading_level: 0,
                         is_ordered: false,
+                        id: 0,
                     });
                 }
             }
@@ -624,6 +638,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                     content,
                     heading_level,
                     is_ordered: tag.name == "ol",
+                    id: 0,
                 });
             }
         }
@@ -635,9 +650,9 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
 
 /// Split any block still over the cap so a chunk cannot be unbounded (#68).
 ///
-/// `Table` and `Code` are left whole: a table's rows carry its structure and it
-/// is documented as "kept whole", and a code block's lines are its meaning.
-/// Everything else is prose. `.epub` reuses these builders, so this bounds
+/// `Table` and `Code` are left whole: a table's rows carry its structure and a
+/// code block's lines are its meaning. `records_from_blocks` cuts them where
+/// they are over the limit on any chunk. Everything else is prose. `.epub` reuses these builders, so this bounds
 /// EPUB too — `gutenberg_moby_dick.epub` had 112 chunks over the cap.
 fn bound_block_size(blocks: Vec<HtmlBlock>) -> Vec<HtmlBlock> {
     let mut out = Vec::with_capacity(blocks.len());
@@ -656,6 +671,7 @@ fn bound_block_size(blocks: Vec<HtmlBlock>) -> Vec<HtmlBlock> {
                 content: part,
                 heading_level: block.heading_level,
                 is_ordered: block.is_ordered,
+                id: 0,
             });
         }
     }
@@ -668,7 +684,11 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
     match block_type {
         HtmlBlockType::Heading | HtmlBlockType::Paragraph => {
             let inner = extract_inner_html(raw, tag)?;
-            let text = normalize_inline_text(&strip_tags(&inner, true));
+            let text = if block_type == HtmlBlockType::Heading {
+                lines_of(&inner, |_| false)
+            } else {
+                normalize_inline_text(&strip_tags(&inner, |_| true))
+            };
             if text.is_empty() || is_noise_text(&text) {
                 None
             } else {
@@ -677,7 +697,7 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
         }
         HtmlBlockType::Code => {
             let inner = extract_inner_html(raw, tag)?;
-            let text = normalize_code_text(&strip_tags(&inner, false));
+            let text = normalize_code_text(&strip_tags(&inner, |_| true));
             if text.is_empty() {
                 None
             } else {
@@ -688,7 +708,8 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
             let mut items = Vec::new();
             for li_raw in extract_tag_blocks(raw, "li") {
                 if let Some(inner) = extract_inner_html(li_raw, "li") {
-                    let item = normalize_inline_text(&strip_tags(&inner, true));
+                    // Items of a list inside this one are lines of their own.
+                    let item = lines_of(&inner, |t| matches!(t, "li" | "ul" | "ol"));
                     if !item.is_empty() {
                         items.push(item);
                     }
@@ -774,8 +795,11 @@ fn extract_blocks_skipping_nested<'a>(html: &'a str, tag: &str, container: &str)
             i = if end > i { end } else { parsed.end };
             continue;
         }
-        // A self-closing `<td/>` is an empty cell: it has no block to extract,
-        // and treating it as an opening tag swallows the cells that follow.
+        // A self-closing `<td/>` is an empty cell, whole in itself: treating
+        // it as an opening tag swallows the cells that follow.
+        if parsed.is_self_closing && parsed.name == tag {
+            out.push(&html[i..parsed.end]);
+        }
         if parsed.is_closing || parsed.is_self_closing || parsed.name != tag {
             i = parsed.end;
             continue;
@@ -807,48 +831,102 @@ fn render_table(raw: &str) -> Option<String> {
 /// row's line, or a single outer row looks like several.
 fn render_table_with(raw: &str, row_sep: &str) -> Option<String> {
     let inner = extract_inner_html(raw, "table").unwrap_or_else(|| raw.to_string());
-    let mut rows = Vec::new();
+    // Each row's texts with the column they start in, spans counted, so a value
+    // stays under its heading whatever is empty or merged before it.
+    let mut rows: Vec<Vec<(usize, String)>> = Vec::new();
+    let mut held: std::collections::HashMap<usize, usize> = Default::default();
     for tr_raw in extract_blocks_skipping_nested(&inner, "tr", "table") {
-        let mut cells = Vec::new();
-        for cell_tag in ["th", "td"] {
-            for cell_raw in extract_blocks_skipping_nested(tr_raw, cell_tag, "table") {
-                let Some(cell_inner) = extract_inner_html(cell_raw, cell_tag) else {
-                    continue;
-                };
-                // A cell may hold its own table; render it rather than letting
-                // strip_tags run its cells together.
-                let mut parts: Vec<String> = Vec::new();
-                let nested_tables = extract_tag_blocks(&cell_inner, "table");
-                // The cell's own text excludes its nested tables — otherwise
-                // their cells appear twice: once run together by strip_tags,
-                // once rendered properly below.
-                let mut own_text = cell_inner.clone();
-                for nested in &nested_tables {
-                    own_text = own_text.replace(*nested, " ");
+        let mut raws = extract_blocks_skipping_nested(tr_raw, "th", "table");
+        raws.extend(extract_blocks_skipping_nested(tr_raw, "td", "table"));
+        raws.sort_by_key(|c| c.as_ptr());
+        let mut row = Vec::new();
+        let mut spanned = Vec::new();
+        let mut at = 0usize;
+        for cell_raw in raws {
+            while held.contains_key(&at) {
+                at += 1;
+            }
+            let text = cell_text(cell_raw);
+            if !text.is_empty() {
+                row.push((at, text));
+            }
+            let rowspan = span(cell_raw, "rowspan");
+            for _ in 0..span(cell_raw, "colspan") {
+                if rowspan > 1 {
+                    spanned.push((at, rowspan));
                 }
-                let text = normalize_inline_text(&strip_tags(&own_text, true));
-                if !text.is_empty() {
-                    parts.push(text);
-                }
-                for nested in &nested_tables {
-                    if let Some(rendered) = render_table_with(nested, " / ") {
-                        parts.push(rendered);
-                    }
-                }
-                if !parts.is_empty() {
-                    cells.push(parts.join(" "));
-                }
+                at += 1;
             }
         }
-        if !cells.is_empty() {
-            rows.push(cells.join(" | "));
+        held.extend(spanned);
+        held.retain(|_, left| {
+            *left -= 1;
+            *left > 0
+        });
+        if !row.is_empty() {
+            rows.push(row);
         }
     }
-    if rows.is_empty() {
-        None
-    } else {
-        Some(rows.join(row_sep))
+    // Columns with no text in any row are layout, not data.
+    let mut columns: Vec<usize> = rows.iter().flatten().map(|(at, _)| *at).collect();
+    columns.sort_unstable();
+    columns.dedup();
+    // ponytail: past a million cells a hostile page's padding would outgrow
+    // its text many times over, so such a table is left unaligned.
+    let aligned = columns.len().saturating_mul(rows.len()) <= 1_000_000;
+    let rows: Vec<String> = rows
+        .into_iter()
+        .map(|row| {
+            let mut cells: Vec<String> = Vec::new();
+            for (at, text) in row {
+                if aligned {
+                    cells.resize(columns.partition_point(|&c| c < at), String::new());
+                }
+                cells.push(text);
+            }
+            cells.join(" | ")
+        })
+        .collect();
+    (!rows.is_empty()).then(|| rows.join(row_sep))
+}
+
+/// A cell's `colspan` / `rowspan`; at most 100, beyond which it says nothing.
+fn span(cell: &str, name: &str) -> usize {
+    let tag = &cell[..parse_tag_at(cell, 0).map_or(0, |t| t.end)];
+    let lower = tag.to_ascii_lowercase();
+    lower
+        .split(|c: char| c.is_whitespace())
+        .find_map(|a| a.strip_prefix(name)?.trim_start().strip_prefix('='))
+        .map(|v| v.trim_start_matches(['"', '\'']))
+        .and_then(|v| {
+            let digits = v.len() - v.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+            v[..digits].parse().ok()
+        })
+        .unwrap_or(1)
+        .clamp(1, 100)
+}
+
+/// The text of one `<td>` / `<th>`, tables inside it rendered in place.
+fn cell_text(raw: &str) -> String {
+    let inner = ["td", "th"]
+        .iter()
+        .find_map(|t| extract_inner_html(raw, t))
+        .unwrap_or_default();
+    // The cell's own text excludes its nested tables — otherwise their cells
+    // appear twice: once run together by strip_tags, once rendered below.
+    let nested_tables = extract_tag_blocks(&inner, "table");
+    let mut own_text = inner.clone();
+    for nested in &nested_tables {
+        own_text = own_text.replace(*nested, " ");
     }
+    let mut parts = vec![lines_of(&own_text, |_| false)];
+    parts.extend(
+        nested_tables
+            .iter()
+            .filter_map(|t| render_table_with(t, " / ")),
+    );
+    parts.retain(|p| !p.is_empty());
+    parts.join(" ")
 }
 
 pub fn extract_tag_blocks<'a>(html: &'a str, tag: &str) -> Vec<&'a str> {
@@ -897,15 +975,28 @@ fn find_last_close_tag(html: &str, tag: &str) -> Option<usize> {
 
 // ── Text cleaning ─────────────────────────────────────────────────────────────
 
-pub fn strip_tags(input: &str, newline_for_breaks: bool) -> String {
+/// Whether a tag separates what stands either side of it. `<b>`, `<span>` and
+/// the like do not: `<b>bold</b>face` is one word, as a browser renders it.
+fn separates(tag: &str) -> bool {
+    breaks_line_when_loose(tag)
+        || tag_to_block_type(tag).is_some() && !matches!(tag, "label" | "button")
+}
+
+/// The text of `input`. Where a tag [`separates`], a new line if `breaks` says
+/// so and a space if not.
+pub fn strip_tags(input: &str, breaks: fn(&str) -> bool) -> String {
     let mut out = String::with_capacity(input.len());
     let bytes = input.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
         if bytes[i] == b'<' {
+            if let Some(end) = skip_non_element_markup(input, i) {
+                i = end;
+                continue;
+            }
             if let Some(tag) = parse_tag_at(input, i) {
-                if newline_for_breaks && matches!(tag.name.as_str(), "br" | "p" | "li" | "tr") {
-                    out.push('\n');
+                if separates(&tag.name) {
+                    out.push(if breaks(&tag.name) { '\n' } else { ' ' });
                 }
                 i = tag.end;
                 continue;
@@ -915,10 +1006,8 @@ pub fn strip_tags(input: &str, newline_for_breaks: bool) -> String {
             i += 1;
             continue;
         }
-        // Non-tag run: advance until the next '<' and push the slice as-is.
-        // This preserves multi-byte UTF-8 sequences correctly — we never cast
-        // individual bytes to char.  '<' is ASCII so byte positions of '<'
-        // are always valid char boundaries in a UTF-8 string.
+        // Up to the next '<' as it stands: '<' is ASCII, so both ends are
+        // character boundaries.
         let text_start = i;
         while i < bytes.len() && bytes[i] != b'<' {
             i += 1;
@@ -928,42 +1017,22 @@ pub fn strip_tags(input: &str, newline_for_breaks: bool) -> String {
     decode_html_entities(&out)
 }
 
+/// Text that has to stay on one line — a heading, a table cell — or, with
+/// `breaks`, one line per list item. A line break in the page's source is a
+/// space, and so is a `<br>`: kept, it would end the heading, the row or the item.
+fn lines_of(html: &str, breaks: fn(&str) -> bool) -> String {
+    normalize_inline_text(&strip_tags(&html.replace(['\n', '\r'], " "), breaks))
+}
+
+/// Text out of `strip_tags`: tags are gone and entities decoded, so any `<`
+/// left is one the page shows (`List&lt;String&gt;`), not markup.
 pub fn normalize_inline_text(input: &str) -> String {
     input
         .lines()
         .map(collapse_whitespace)
-        .map(|line| strip_angle_wrapped_tokens(&line))
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn strip_angle_wrapped_tokens(input: &str) -> String {
-    let chars: Vec<char> = input.chars().collect();
-    let mut out = String::with_capacity(input.len());
-    let mut i = 0usize;
-    while i < chars.len() {
-        if chars[i] == '<' {
-            let mut j = i + 1;
-            while j < chars.len() && chars[j] != '>' {
-                j += 1;
-            }
-            if j < chars.len() && j > i + 1 {
-                let inner: String = chars[i + 1..j].iter().collect();
-                if inner
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_'))
-                {
-                    out.push_str(inner.trim_matches('/'));
-                    i = j + 1;
-                    continue;
-                }
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-    collapse_whitespace(&out)
 }
 
 pub fn normalize_code_text(input: &str) -> String {

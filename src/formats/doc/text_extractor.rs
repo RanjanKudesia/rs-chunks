@@ -29,9 +29,16 @@ pub struct DocParagraph {
     /// 0-based list nesting depth, from `sprmPIlvl`. Set only on a `ListItem`
     /// (TECH_DEBT #12).
     pub list_level: Option<u8>,
+    /// The block of a JSON document this paragraph was rebuilt from; `None`
+    /// from a file, whose ids follow from the order (`context::position`).
+    pub block: Option<usize>,
     /// Row/column/cell counts of the table this paragraph renders. Set only on
     /// a `Table` paragraph, which holds a whole table (TECH_DEBT #12).
     pub table: Option<TableShape>,
+    /// The table's cells as read, each row its own length (the pipe table in
+    /// `content` pads them). Set only on a `Table` paragraph; the structured
+    /// JSON is built from it.
+    pub table_rows: Option<Vec<Vec<String>>>,
 }
 
 impl DocParagraph {
@@ -52,7 +59,9 @@ impl DocParagraph {
             heading_level,
             page_index,
             list_level: None,
+            block: None,
             table: None,
+            table_rows: None,
         }
     }
 }
@@ -206,7 +215,9 @@ pub fn extract_paragraphs_indexed(
                         heading_level: None,
                         page_index: declares_pages.then_some(page_index),
                         list_level: None,
+                        block: None,
                         table: Some(shape),
+                        table_rows: Some(table.rows.clone()),
                     },
                 ));
             }
@@ -314,7 +325,9 @@ fn classify_paragraph(
         heading_level,
         page_index: None,
         list_level,
+        block: None,
         table: None,
+        table_rows: None,
     })
 }
 

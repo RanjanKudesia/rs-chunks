@@ -1,6 +1,7 @@
 //! Plain-text (`.txt`) chunking with structure inference.
 
 pub mod common;
+mod json;
 pub(crate) mod page_aware;
 pub(crate) mod section;
 pub(crate) mod semantic;
@@ -52,18 +53,83 @@ fn build_records(
         sentences_per_chunk,
         paragraphs_per_page,
     )?;
-    let res = match normalized {
-        "structural" => structural::build_chunks_from_txt_bytes(bytes),
-        "section" => section::build_section_chunks(bytes),
-        "semantic" => semantic::build_semantic_chunks(bytes),
-        "sentence" => sentence::build_sentence_chunks(bytes, sentences_per_chunk),
-        "page_aware" => page_aware::build_page_aware_chunks(bytes, paragraphs_per_page),
-        "sliding_window" => {
-            sliding_window::build_sliding_window_chunks(bytes, window_size, overlap)
+    if !matches!(
+        normalized,
+        "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window"
+    ) {
+        return Err(ChunkError::InvalidArg(format!(
+            "Unknown TXT mode: {normalized}"
+        )));
+    }
+    records_from_text(
+        &crate::text_encoding::decode_text(bytes).0,
+        normalized,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+        None,
+    )
+}
+
+/// One dispatch over the decoded text — from the bytes, or rebuilt from a
+/// JSON document. `mode` is already normalised and checked.
+fn records_from_text(
+    text: &str,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+    origins: Option<&[crate::formats::md::origins::Origin]>,
+) -> Result<Vec<ChunkRecordInput>> {
+    // Empty input is not a failure: a blank document has nothing to chunk
+    // (TECH_DEBT T6).
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let split = common::split_blocks(text);
+    let (blocks, ids): (Vec<common::TxtBlock>, Vec<Vec<usize>>) = match origins {
+        Some(at) => {
+            let (blocks, _) = common::bounded_blocks(split.clone());
+            let contents: Vec<&str> = split.iter().map(String::as_str).collect();
+            let ids = crate::formats::md::origins::ids_at(
+                text,
+                &contents,
+                blocks.iter().map(|b| (b.source, b.content.as_str())),
+                at,
+            );
+            (blocks, ids)
         }
-        other => return Err(ChunkError::InvalidArg(format!("Unknown TXT mode: {other}"))),
+        None => {
+            let (blocks, own) = common::bounded_blocks(split);
+            let ids = blocks.iter().map(|b| vec![own[b.source]]).collect();
+            (blocks, ids)
+        }
     };
-    res.map_err(ChunkError::Parse)
+    match mode {
+        "section" => section::build_section_chunks(blocks),
+        "semantic" => semantic::build_semantic_chunks(blocks),
+        "sentence" => sentence::build_sentence_chunks(blocks, sentences_per_chunk),
+        "page_aware" => page_aware::build_page_aware_chunks(blocks, paragraphs_per_page),
+        "sliding_window" => {
+            sliding_window::build_sliding_window_chunks(blocks, window_size, overlap)
+        }
+        _ => structural::build_chunks_from_txt_bytes(blocks),
+    }
+    .map_err(ChunkError::Parse)
+    .map(|mut records| {
+        for r in &mut records {
+            crate::shared::put_blocks(
+                &mut r.metadata,
+                r.blocks
+                    .iter()
+                    .flat_map(|&s| ids[s].iter().copied())
+                    .collect(),
+            );
+        }
+        records
+    })
 }
 
 pub fn chunk(
@@ -106,6 +172,58 @@ pub fn chunk_from_bytes(
 }
 
 /// No-filesystem Markdown (`.txt` is returned as-is, lossy-UTF8).
+/// The structured document for a plain-text file (`get_json`).
+pub fn to_document_from_bytes(bytes: &[u8]) -> Result<crate::document::Document> {
+    Ok(json::document_from_bytes(bytes))
+}
+
+/// Chunk a plain-text structured document as [`chunk_from_bytes`] chunks the
+/// file: the blocks' sources joined are its text.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    let normalized = if mode == "default" {
+        "structural"
+    } else {
+        mode
+    };
+    crate::options::validate_mode_args(
+        normalized,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    if !matches!(
+        normalized,
+        "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window"
+    ) {
+        return Err(ChunkError::InvalidArg(format!(
+            "Unknown TXT mode: {normalized}"
+        )));
+    }
+    let (text, at) = crate::formats::md::lower::body_with_origins(&doc.blocks);
+    Ok(records_to_chunks(records_from_text(
+        &text,
+        normalized,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+        Some(&at),
+    )?))
+}
+
+/// Markdown for a plain-text structured document: its text.
+pub fn markdown_from_document(doc: &crate::document::Document) -> String {
+    crate::formats::md::lower::body(&doc.blocks)
+}
+
 pub fn to_markdown_from_bytes(bytes: &[u8]) -> Result<String> {
     Ok(crate::text_encoding::decode_text(bytes).0)
 }

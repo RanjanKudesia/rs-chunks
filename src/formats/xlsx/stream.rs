@@ -249,6 +249,8 @@ impl RowStreamState {
                     "actual_row_count": actual_row_count,
                     "chunk_index": chunk_index,
                     "skipped_sheets": self.skipped_sheets.clone(),
+                    // A sheet's table block is numbered by the sheet (`json`).
+                    "blocks": [sheet_index],
                 }),
             });
         }
@@ -350,6 +352,8 @@ impl SlidingWindowStreamState {
                     "col_count": col_count,
                     "chunk_index": chunk_index,
                     "skipped_sheets": self.skipped_sheets.clone(),
+                    // A sheet's table block is numbered by the sheet (`json`).
+                    "blocks": [sheet_index],
                 }),
             });
         }
@@ -374,23 +378,36 @@ enum Backend {
 /// are incremental and which batch-drain.
 pub struct XlsxChunkStream {
     backend: Backend,
+    max_chunk_chars: usize,
+    /// Parts of the last record not handed out yet, and the parts so far
+    /// beyond one per record.
+    parts: std::vec::IntoIter<XlsxChunkRecord>,
+    added: usize,
 }
 
 impl Iterator for XlsxChunkStream {
     type Item = Result<Chunk>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let record = match &mut self.backend {
-            Backend::Row(s) => s.advance(),
-            Backend::SlidingWindow(s) => s.advance(),
-            Backend::Batch(s) => s.chunks.next(),
-        }?;
-        Some(Ok(Chunk::new(
-            record.content,
-            record.content_type,
-            record.metadata,
-        )))
+        let record = match self.parts.next() {
+            Some(part) => part,
+            None => {
+                let whole = match &mut self.backend {
+                    Backend::Row(s) => s.advance(),
+                    Backend::SlidingWindow(s) => s.advance(),
+                    // Cut already, by `records`.
+                    Backend::Batch(s) => return s.chunks.next().map(to_chunk),
+                }?;
+                self.parts = super::cap(whole, self.max_chunk_chars, &mut self.added).into_iter();
+                self.parts.next()?
+            }
+        };
+        Some(to_chunk(record))
     }
+}
+
+fn to_chunk(r: XlsxChunkRecord) -> Result<Chunk> {
+    Ok(Chunk::new(r.content, r.content_type, r.metadata))
 }
 
 /// Reject the argument combinations a mode cannot use. Mirrors the batch
@@ -479,9 +496,13 @@ pub fn stream_from_bytes(
             }))
         }
         "table" => Backend::Batch(BatchDrainState {
-            chunks: super::table_region::build_table_chunks(
+            chunks: super::records_from_bytes(
                 data,
                 ext,
+                "table",
+                rows_per_chunk,
+                1,
+                0,
                 include_headers,
                 sheet_names,
                 skip_empty_rows,
@@ -491,9 +512,13 @@ pub fn stream_from_bytes(
             .into_iter(),
         }),
         "sheet" => Backend::Batch(BatchDrainState {
-            chunks: super::sheet::build_sheet_chunks(
+            chunks: super::records_from_bytes(
                 data,
                 ext,
+                "sheet",
+                rows_per_chunk,
+                1,
+                0,
                 include_headers,
                 sheet_names,
                 skip_empty_rows,
@@ -503,9 +528,13 @@ pub fn stream_from_bytes(
             .into_iter(),
         }),
         "page_aware" => Backend::Batch(BatchDrainState {
-            chunks: super::page_aware::build_page_aware_chunks(
+            chunks: super::records_from_bytes(
                 data,
                 ext,
+                "page_aware",
+                rows_per_chunk,
+                1,
+                0,
                 include_headers,
                 sheet_names,
                 skip_empty_rows,
@@ -515,13 +544,17 @@ pub fn stream_from_bytes(
             .into_iter(),
         }),
         "semantic" => Backend::Batch(BatchDrainState {
-            chunks: super::semantic::build_semantic_chunks(
+            chunks: super::records_from_bytes(
                 data,
                 ext,
+                "semantic",
                 rows_per_chunk,
+                1,
+                0,
                 include_headers,
                 sheet_names,
                 skip_empty_rows,
+                max_chunk_chars,
             )
             .map_err(build_err)?
             .into_iter(),
@@ -533,5 +566,10 @@ pub fn stream_from_bytes(
         }
     };
 
-    Ok(XlsxChunkStream { backend })
+    Ok(XlsxChunkStream {
+        backend,
+        max_chunk_chars,
+        parts: Vec::new().into_iter(),
+        added: 0,
+    })
 }

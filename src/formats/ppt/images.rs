@@ -263,7 +263,7 @@ pub(super) fn chunk_with_images_impl_bytes(
             img.hash_name.clone(),
             "image",
             serde_json::json!({
-                "source": file_path,
+                "source": crate::shared::file_name(file_path),
                 "chunk_index": i,
                 "total_chunks": total,
                 "paragraph_type": "image",

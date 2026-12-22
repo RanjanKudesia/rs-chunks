@@ -36,17 +36,27 @@ pub(super) fn extract_text_from_xml(xml: &str) -> Result<String, String> {
             .map_err(|e| format!("Failed to decode XML entities: {e}"))?
             .into_owned();
 
-        if !decoded.trim().is_empty() {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(decoded.trim());
+        // Runs of one paragraph join verbatim — a space was inserted between
+        // every `<w:t>`, splitting words that change formatting mid-word
+        // (`Бет ўў ў` in poi_WordWithAttachments' header). Paragraphs are
+        // separated by one space.
+        let between = &xml[cursor..start];
+        if between.contains("<w:noBreakHyphen") {
+            out.push('\u{2011}');
         }
+        if !out.is_empty()
+            && ["</w:p>", "<w:tab/>", "<w:ptab", "<w:br", "<w:cr"]
+                .iter()
+                .any(|gap| between.contains(gap))
+        {
+            out.push(' ');
+        }
+        out.push_str(&decoded);
 
         cursor = close + "</w:t>".len();
     }
 
-    Ok(out)
+    Ok(super::runs::plain(&out))
 }
 
 pub(super) fn find_next_wt_tag_start(xml: &str, from: usize) -> Option<usize> {
@@ -76,6 +86,16 @@ pub(super) fn extract_notes_map(xml: &str, tag: &str) -> HashMap<String, String>
 
     while let Some(rel_start) = xml[cursor..].find(&open_marker) {
         let start = cursor + rel_start;
+        // `<w:footnote ` — not the `<w:footnotes` around them all, which took
+        // the first note with it wherever no separator entry came first.
+        let after = start + open_marker.len();
+        if !matches!(
+            xml.as_bytes().get(after),
+            Some(b' ' | b'\t' | b'\r' | b'\n' | b'>')
+        ) {
+            cursor = after;
+            continue;
+        }
         let end = match xml[start..].find(close_marker.as_str()) {
             Some(i) => start + i + close_marker.len(),
             None => break,
@@ -141,7 +161,10 @@ pub(super) fn first_tag_attr(block: &str, attr: &str) -> Option<String> {
         }
         let rest = &after[1..];
         let end_q = rest.find(quote_char)?;
-        return Some(rest[..end_q].to_string());
+        // Values arrive escaped: an author "AT&amp;T" is AT&T.
+        return Some(crate::entities::decode_attr_value(
+            &rest.as_bytes()[..end_q],
+        ));
     }
     None
 }
@@ -168,48 +191,4 @@ pub(super) fn read_zip_entry<R: Read + std::io::Seek>(
         Err(zip::result::ZipError::FileNotFound) => Ok(None),
         Err(e) => Err(format!("Failed to open {name}: {e}")),
     }
-}
-
-pub(super) fn read_first_prefixed_entry<R: Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    prefix: &str,
-    max_bytes: u64,
-) -> Result<Option<String>, String> {
-    for i in 0..archive.len() {
-        let mut file = archive
-            .by_index(i)
-            .map_err(|e| format!("Failed to inspect zip entry at index {i}: {e}"))?;
-        if file.name().starts_with(prefix) {
-            let size = file.size();
-            if size > max_bytes {
-                return Err(format!(
-                    "{} is too large after decompression: {} bytes (limit: {} bytes)",
-                    file.name(),
-                    size,
-                    max_bytes
-                ));
-            }
-            let mut content = String::new();
-            file.read_to_string(&mut content)
-                .map_err(|e| format!("Failed to read {}: {e}", file.name()))?;
-            return Ok(Some(content));
-        }
-    }
-    Ok(None)
-}
-
-pub(super) fn count_prefixed_entries<R: Read + std::io::Seek>(
-    archive: &mut ZipArchive<R>,
-    prefix: &str,
-) -> Result<usize, String> {
-    let mut count = 0usize;
-    for i in 0..archive.len() {
-        let file = archive
-            .by_index(i)
-            .map_err(|e| format!("Failed to inspect zip entry at index {i}: {e}"))?;
-        if file.name().starts_with(prefix) {
-            count += 1;
-        }
-    }
-    Ok(count)
 }

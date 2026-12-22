@@ -8,6 +8,9 @@ use quick_xml::events::Event;
 use quick_xml::Reader as XmlReader;
 
 use super::container::OdfKind;
+use crate::formats::md::common::is_list_item_line;
+use crate::formats::md::inline::{mark, settle};
+use crate::formats::md::list::MdList;
 
 /// Collapse runs of whitespace to a single space and trim. ODF flow text treats
 /// inter-element indentation whitespace (from pretty-printed content.xml) as
@@ -117,6 +120,8 @@ struct Walker {
     list_depth: usize,
     in_list_item: bool,
     ordered_stack: Vec<bool>,
+    /// Numbers and indents list items so nested ones stay nested.
+    list: MdList,
     /// `draw:name` of the frame currently being walked, used as image alt text.
     pending_frame_name: Option<String>,
     /// Original basename → hashed image key, from the container.
@@ -168,6 +173,7 @@ impl Walker {
             list_depth: 0,
             in_list_item: false,
             ordered_stack: Vec::new(),
+            list: MdList::default(),
             pending_frame_name: None,
             image_names: std::collections::HashMap::new(),
             list_styles: std::collections::HashMap::new(),
@@ -182,7 +188,10 @@ impl Walker {
         }
     }
 
+    /// Text from the document: `content_to_markdown` escapes any of it that
+    /// would read as markup.
     fn push_text(&mut self, s: &str) {
+        let s = &*mark(s);
         if self.in_note_body {
             self.note_buf.push_str(s);
         } else if let Some(t) = self.tables.last_mut().filter(|t| t.in_cell) {
@@ -213,13 +222,15 @@ impl Walker {
             let hashes = "#".repeat((lvl as usize).clamp(1, 6));
             self.blocks.push(format!("{hashes} {content}"));
         } else if self.in_list_item && self.list_depth > 0 {
-            let indent = "  ".repeat(self.list_depth.saturating_sub(1));
             let ordered = self.ordered_stack.last().copied().unwrap_or(false);
-            let marker = if ordered { "1." } else { "-" };
-            self.blocks.push(format!("{indent}{marker} {content}"));
+            let level = self.list_depth.min(u8::MAX as usize) as u8 - 1;
+            let line = self.list.line(0, level, ordered, None, &content);
+            self.blocks.push(line.trim_end().to_string());
+            return;
         } else {
             self.blocks.push(content);
         }
+        self.list.clear();
     }
 
     fn flush_table(&mut self) {
@@ -289,7 +300,20 @@ impl Walker {
     }
 }
 
-/// Walk `content.xml` and produce a markdown document.
+/// Blocks a blank line apart; the items of one list, one line apart. A blank
+/// line between items would make each a list of its own.
+fn join_blocks(blocks: &[String]) -> String {
+    let mut out = String::new();
+    for (i, b) in blocks.iter().enumerate() {
+        if i > 0 {
+            let tight = is_list_item_line(&blocks[i - 1]) && is_list_item_line(b);
+            out.push_str(if tight { "\n" } else { "\n\n" });
+        }
+        out.push_str(b);
+    }
+    out
+}
+
 /// Map each `<text:list-style>` name to whether it numbers its items.
 ///
 /// ODF puts the marker style in a definition elsewhere in the document, so a
@@ -379,7 +403,7 @@ pub fn content_to_markdown(
                         let href = attr(&e, b"xlink:href").unwrap_or_default();
                         let base = href.rsplit('/').next().unwrap_or(&href).to_string();
                         let name = w.image_names.get(&base).cloned().unwrap_or(base);
-                        w.blocks.push(format!("![{}]({})", alt.trim(), name));
+                        w.blocks.push(format!("![{}]({})", mark(alt.trim()), name));
                     }
                     b"frame" => {
                         // `draw:name` is the closest thing ODF gives an image to
@@ -523,6 +547,8 @@ pub fn content_to_markdown(
         }
     }
 
-    let md = w.blocks.join("\n\n");
-    Ok((md.trim().to_string(), w.slide_count))
+    Ok((
+        settle(&join_blocks(&w.blocks)).trim().to_string(),
+        w.slide_count,
+    ))
 }

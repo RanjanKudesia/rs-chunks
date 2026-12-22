@@ -4,6 +4,8 @@
 
 use serde_json::Value;
 
+use crate::formats::md::inline::literal;
+
 /// Max nesting depth we expand in the markdown; deeper values are compacted to
 /// inline JSON so output stays readable and bounded.
 const MAX_RENDER_DEPTH: usize = 6;
@@ -31,12 +33,13 @@ pub struct JsonDoc {
     pub envelope_key: Option<String>,
 }
 
+/// A scalar as Markdown: its text is data, never markup.
 fn scalar_to_string(v: &Value) -> String {
     match v {
         Value::Null => "null".to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => n.to_string(),
-        Value::String(s) => s.clone(),
+        Value::String(s) => literal(s),
         _ => serde_json::to_string(v).unwrap_or_default(),
     }
 }
@@ -48,6 +51,7 @@ fn is_scalar(v: &Value) -> bool {
 /// Render a key/value pair into `out` as one or more indented bullet lines.
 fn render_kv(key: &str, value: &Value, indent: usize, depth: usize, out: &mut Vec<String>) {
     let pad = "  ".repeat(indent);
+    let key = literal(key);
     match value {
         v if is_scalar(v) => out.push(format!("{pad}- **{key}:** {}", scalar_to_string(v))),
         Value::Array(arr) if arr.iter().all(is_scalar) => {
@@ -86,9 +90,12 @@ fn compact(v: &Value) -> String {
     let s = serde_json::to_string(v).unwrap_or_default();
     // Bound pathological single-value blowups.
     if s.len() > 4000 {
-        format!("{}…", &s[..crate::shared::floor_char_boundary(&s, 4000)])
+        literal(&format!(
+            "{}…",
+            &s[..crate::shared::floor_char_boundary(&s, 4000)]
+        ))
     } else {
-        s
+        literal(&s)
     }
 }
 
@@ -142,7 +149,7 @@ fn block_starts(rendered: &[String]) -> Vec<usize> {
 /// containers summarised through the ordinary record renderer.
 fn render_scalarish(v: &Value) -> String {
     match v {
-        Value::String(s) => s.clone(),
+        Value::String(s) => literal(s),
         Value::Number(n) => n.to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Null => "null".to_string(),
@@ -195,7 +202,7 @@ pub fn parse_document(raw: &[u8]) -> Result<JsonDoc, String> {
             if !preamble.is_empty() {
                 preamble.push('\n');
             }
-            preamble.push_str(&format!("{k}: {}", render_scalarish(v)));
+            preamble.push_str(&format!("{}: {}", literal(k), render_scalarish(v)));
         }
         if !preamble.is_empty() {
             rendered.insert(0, preamble);
@@ -242,7 +249,7 @@ pub fn parse_lines(raw: &[u8]) -> JsonDoc {
         count += 1;
         match serde_json::from_str::<Value>(trimmed) {
             Ok(v) => sections.push(render_record(&v)),
-            Err(_) => sections.push(trimmed.to_string()),
+            Err(_) => sections.push(literal(trimmed)),
         }
     }
     let record_starts = block_starts(&sections);

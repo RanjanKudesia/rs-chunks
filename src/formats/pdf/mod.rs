@@ -24,18 +24,22 @@ pub(crate) mod font;
 pub(crate) mod geom;
 pub(crate) mod glyph_names;
 pub(crate) mod images;
+pub(crate) mod json;
 pub(crate) mod lines;
+pub(crate) mod lower;
 pub(crate) mod markdown;
 pub(crate) mod page_render;
 pub(crate) mod parse;
 #[cfg(feature = "pdf-native")]
 pub(crate) mod pdfium_render;
+pub(crate) mod properties;
 pub(crate) mod regions;
 pub mod stream;
 pub(crate) mod type1;
 
 use crate::chunk::Chunk;
 use crate::error::{ChunkError, Result};
+use crate::formats::md::origins::BlockIds;
 use crate::formats::pipeline::{self, Loaded};
 use crate::options::ChunkOptions;
 
@@ -45,12 +49,14 @@ fn pdf_loaded(
     markdown: String,
     images: crate::chunk::ExtractedImages,
     total_pages: usize,
+    ids: BlockIds,
 ) -> Loaded {
     Loaded {
         markdown: author_block::normalize(&markdown),
         images,
         metadata: serde_json::json!({ "source_type": "pdf", "total_pages": total_pages }),
         records: None,
+        ids,
     }
 }
 
@@ -65,7 +71,12 @@ pub fn chunk_pdf_markdown(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    let loaded = pdf_loaded(markdown.to_string(), Vec::new(), total_pages);
+    let loaded = pdf_loaded(
+        markdown.to_string(),
+        Vec::new(),
+        total_pages,
+        BlockIds::Unknown,
+    );
     pipeline::chunk(
         &loaded,
         mode,
@@ -90,7 +101,7 @@ pub fn chunk_pdf_markdown_with_images(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
-    let loaded = pdf_loaded(markdown.to_string(), images, total_pages);
+    let loaded = pdf_loaded(markdown.to_string(), images, total_pages, BlockIds::Unknown);
     pipeline::chunk_with_images(
         &loaded,
         mode,
@@ -114,8 +125,18 @@ pub(crate) fn headings_for(mode: &str) -> parse::Headings {
     }
 }
 
-fn load(bytes: &[u8], want_images: bool, headings: parse::Headings) -> Result<Loaded> {
-    let parsed = parse::parse(bytes, want_images, headings).map_err(ChunkError::Parse)?;
+/// For chunks, which name the structured document's blocks.
+fn load_for_chunks(bytes: &[u8], want_images: bool, mode: &str) -> Result<Loaded> {
+    load(bytes, want_images, headings_for(mode), true)
+}
+
+fn load(
+    bytes: &[u8],
+    want_images: bool,
+    headings: parse::Headings,
+    want_ids: bool,
+) -> Result<Loaded> {
+    let parsed = parse::parse(bytes, want_images, headings, want_ids).map_err(ChunkError::Parse)?;
     let mut images = parsed.images;
     // A document with pictures and no prose renders as nothing but `![](…)`
     // references. That is not text, and reporting it as such would hide a
@@ -149,7 +170,7 @@ fn load(bytes: &[u8], want_images: bool, headings: parse::Headings) -> Result<Lo
             ));
         }
     }
-    Ok(pdf_loaded(markdown, images, parsed.total_pages))
+    Ok(pdf_loaded(markdown, images, parsed.total_pages, parsed.ids))
 }
 
 /// First few reasons, so a 500-image document does not produce a 500-line error.
@@ -229,7 +250,7 @@ pub fn chunk_from_bytes(
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
     pipeline::chunk(
-        &load(bytes, false, headings_for(mode))?,
+        &load_for_chunks(bytes, false, mode)?,
         mode,
         window_size,
         overlap,
@@ -241,7 +262,7 @@ pub fn chunk_from_bytes(
 pub fn chunk_with_options(file_path: &str, opts: &ChunkOptions) -> Result<Vec<Chunk>> {
     {
         let mode = crate::formats::pipeline::mode_str(opts.mode)?;
-        pipeline::chunk_opts(&load(&read(file_path)?, false, headings_for(mode))?, opts)
+        pipeline::chunk_opts(&load_for_chunks(&read(file_path)?, false, mode)?, opts)
     }
 }
 
@@ -272,7 +293,7 @@ pub fn chunk_with_images_from_bytes(
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
     pipeline::chunk_with_images(
-        &load(bytes, true, headings_for(mode))?,
+        &load_for_chunks(bytes, true, mode)?,
         mode,
         window_size,
         overlap,
@@ -286,7 +307,7 @@ pub fn to_markdown(file_path: &str) -> Result<String> {
 }
 
 pub fn to_markdown_from_bytes(bytes: &[u8]) -> Result<String> {
-    Ok(load(bytes, false, parse::Headings::Ranked)?.markdown)
+    Ok(load(bytes, false, parse::Headings::Ranked, false)?.markdown)
 }
 
 pub fn to_markdown_with_images(file_path: &str) -> Result<crate::chunk::MarkdownWithImages> {
@@ -296,7 +317,7 @@ pub fn to_markdown_with_images(file_path: &str) -> Result<crate::chunk::Markdown
 pub fn to_markdown_with_images_from_bytes(
     bytes: &[u8],
 ) -> Result<crate::chunk::MarkdownWithImages> {
-    let loaded = load(bytes, true, parse::Headings::Ranked)?;
+    let loaded = load(bytes, true, parse::Headings::Ranked, false)?;
     Ok((loaded.markdown, loaded.images))
 }
 
@@ -338,4 +359,34 @@ pub fn stream_from_bytes(
         sentences_per_chunk,
         paragraphs_per_page,
     )
+}
+
+/// The structured document for a PDF (`get_json`).
+pub fn to_document_from_bytes(bytes: &[u8]) -> Result<crate::document::Document> {
+    json::document_from_bytes(bytes).map_err(ChunkError::Parse)
+}
+
+/// Chunk a PDF structured document as [`chunk_from_bytes`] chunks the file —
+/// except `default`, which ranks headings document-wide here (TECH_DEBT G38).
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    pipeline::chunk(
+        &lower::loaded(doc),
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
+}
+
+/// Markdown for a PDF structured document; equals `get_markdown` on the file.
+pub fn markdown_from_document(doc: &crate::document::Document) -> String {
+    lower::loaded(doc).markdown
 }

@@ -1,4 +1,4 @@
-use calamine::{Data, Reader};
+use calamine::Data;
 
 fn escape_md_cell(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
@@ -47,11 +47,16 @@ fn render_sheet_markdown(sheet_name: &str, rows: &[Vec<String>], has_header: boo
 }
 
 pub(super) fn to_markdown(data: &[u8], ext: &str) -> Result<String, String> {
-    use super::common::{
-        detect_header_row, open_spreadsheet_from_bytes, read_worksheet_range, row_is_empty_public,
-    };
-    let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
-    let sheet_names = workbook.sheet_names().to_vec();
+    markdown_from_book(&super::book::Book::from_bytes(
+        data,
+        ext,
+        Default::default(),
+    )?)
+}
+
+pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, String> {
+    use super::common::{detect_header_row, row_is_empty_public};
+    let sheet_names = book.sheet_names();
     let mut parts: Vec<String> = Vec::new();
 
     let mut readable_sheets = 0usize;
@@ -59,7 +64,7 @@ pub(super) fn to_markdown(data: &[u8], ext: &str) -> Result<String, String> {
     for sheet_name in &sheet_names {
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match read_worksheet_range(&mut workbook, sheet_name) {
+        let range = match book.range(sheet_name) {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -118,11 +123,9 @@ pub(super) fn to_markdown_with_images(
     data: &[u8],
     ext: &str,
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
-    use super::common::{
-        detect_header_row, open_spreadsheet_from_bytes, read_worksheet_range, row_is_empty_public,
-    };
-    let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
-    let sheet_names = workbook.sheet_names().to_vec();
+    use super::common::{detect_header_row, row_is_empty_public};
+    let book = super::book::Book::from_bytes(data, ext, Default::default())?;
+    let sheet_names = book.sheet_names();
 
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
     let image_infos =
@@ -142,7 +145,7 @@ pub(super) fn to_markdown_with_images(
     for (sheet_idx, sheet_name) in sheet_names.iter().enumerate() {
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match read_worksheet_range(&mut workbook, sheet_name) {
+        let range = match book.range(sheet_name) {
             Ok(range) => {
                 readable_sheets += 1;
                 range

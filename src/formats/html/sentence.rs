@@ -1,33 +1,25 @@
 use serde_json::json;
 
 use super::common::{
-    current_section_heading, heading_path_strings, parse_html_blocks, remove_comments,
-    split_sentences, update_heading_stack, ChunkRecordInput, ContentType, HtmlBlockType,
+    current_section_heading, heading_path_strings, split_sentences, update_heading_stack,
+    ChunkRecordInput, ContentType, HtmlBlockType,
 };
 
 struct IndexedSentence {
     text: String,
+    block: usize,
     para_index: usize,
     section_heading: Option<String>,
     heading_path: Vec<String>,
 }
 
 pub fn build_sentence_chunks(
-    bytes: &[u8],
+    blocks: Vec<super::common::HtmlBlock>,
     sentences_per_chunk: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
     if sentences_per_chunk == 0 {
         return Err("sentences_per_chunk must be > 0".to_string());
     }
-    let text = super::encoding::decode_html(bytes);
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let blocks = parse_html_blocks(&remove_comments(&text));
     let total = blocks.len();
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
@@ -44,12 +36,8 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let content = window
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !content.is_empty() {
+            let parts: Vec<_> = window.iter().map(|s| (s.block, s.text.as_str())).collect();
+            for (content, blocks) in crate::shared::cap_parts(&parts, " ") {
                 result.push(ChunkRecordInput {
                     content_type: ContentType::Sentence, content,
                     metadata: json!({
@@ -58,6 +46,7 @@ pub fn build_sentence_chunks(
                         "section_heading": window[0].section_heading, "heading_path": window[0].heading_path,
                         "document_metadata": { "source_type": "html", "total_input_blocks": total }
                     }),
+                    blocks,
                 });
                 *ci += 1;
             }
@@ -88,6 +77,7 @@ pub fn build_sentence_chunks(
                         "heading_path": heading_path_strings(&heading_stack), "chunk_index": chunk_index,
                         "document_metadata": { "source_type": "html", "total_input_blocks": total }
                     }),
+                    blocks: vec![block.id],
                 });
                 chunk_index += 1;
             }
@@ -107,6 +97,7 @@ pub fn build_sentence_chunks(
                 result.push(ChunkRecordInput {
                     content_type: ct, content: block.content.clone(),
                     metadata: json!({ "section_heading": current_section_heading(&heading_stack), "heading_path": heading_path_strings(&heading_stack), "chunk_index": chunk_index, "document_metadata": { "source_type": "html", "total_input_blocks": total } }),
+                    blocks: vec![block.id],
                 });
                 chunk_index += 1;
                 para_index += 1;
@@ -120,6 +111,7 @@ pub fn build_sentence_chunks(
                     if !t.is_empty() {
                         sentences.push(IndexedSentence {
                             text: t,
+                            block: block.id,
                             para_index: pi,
                             section_heading: sh.clone(),
                             heading_path: hp.clone(),
@@ -139,6 +131,7 @@ pub fn build_sentence_chunks(
                 for s in split_sentences(&clean) {
                     sentences.push(IndexedSentence {
                         text: s,
+                        block: block.id,
                         para_index: pi,
                         section_heading: sh.clone(),
                         heading_path: hp.clone(),

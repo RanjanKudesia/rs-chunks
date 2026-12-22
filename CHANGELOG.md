@@ -14,6 +14,214 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+### Added
+- **`get_json(path)` / `get_json_from_bytes(data, filename)`** — the structured
+  document (`chunk-engine/document@1`) as compact JSON; types in
+  `chunks_rs::document`, supported extensions in `JSON_FORMATS`. Typed blocks
+  in reading order, table cells with spans, formatting, list markers, comments,
+  notes, headers, footers and properties. Every format the engine reads.
+  Schema: `schema/document-1.schema.json`.
+
+- **`chunk_document(json, mode, …)` / `render_markdown(json)`** — chunks and
+  markdown from a structured document (`get_json` output, edited or not), with
+  the modes and parameters of `get_chunks`. For an unedited document the output
+  equals `get_chunks` / `get_markdown` on the file, except the cases listed per
+  format below and, in Word, three documented ones (nested-table position in a cell, headings with direct list
+  numbering, chart-only list paragraphs). `Document::from_json` reads a
+  document back and refuses any other schema or an unknown block type.
+- **JSON: `drawing` blocks and `paragraph` links.** A chart, shape or SmartArt
+  with no picture behind it is a `drawing` block with its alt text (it was
+  missing). Pictures, drawings and breaks that share a paragraph with an
+  earlier block carry `paragraph: <id>`.
+- **Structured JSON for PDF.** `.pdf` joins the structured document: headings
+  (inferred from type size, ranked across the document), paragraphs with
+  bold / italic / link spans, lists, tables, images by their published name,
+  each with its real page (`pagination.basis: "physical"`), plus the file's
+  properties (`/Info` and XMP, XMP winning unless `/Info` is newer —
+  ISO 32000-1 §14.3.2; `/Lang`). Chunks and markdown from a PDF
+  document equal the file's in every mode except `default`, which ranks
+  headings per page on the file path (23 of 48 test PDFs differ there).
+- **Structured JSON for PowerPoint** (`.pptx` `.potx` `.potm` `.ppsx`
+  `.ppsm`). Each slide's title is a level-1 heading, followed by its text
+  (paragraphs and lists, with bold / italic / link spans), tables with real
+  merged cells (`colspan` / `rowspan`), pictures by their published name,
+  and SmartArt and charts as `drawing` blocks holding their text or data
+  table. Every block carries `location.slide`, and text also carries
+  `location.shape`. `annotations.slides` holds one record per slide:
+  `number`, `title`, `hidden`, `section`, `notes`. The schema adds
+  `location.shape`, `drawing.blocks` and `annotations.slides`, all optional.
+  For an unedited deck, `chunk_document` / `render_markdown` give exactly what
+  `get_chunks` / `get_markdown` give on the file, in every mode (all 64 test
+  decks, no exceptions).
+- **Structured JSON for spreadsheets and delimited text** (`.xlsx` `.xls`
+  `.xlsm` `.xlsb` `.ods` `.xltx` `.xltm` `.csv` `.tsv`).
+  - Each sheet is one `table` block with `location.sheet` and
+    `location.range` (`"B5:K200"`); the workbook's pictures follow all the
+    tables, each naming its sheet. A table's `id` is its sheet's position.
+  - Cells carry the text chunks show, plus a `type` (`number`, `boolean`,
+    `date`, `duration`, `error`, or `string` for an empty string) where the
+    text does not say it.
+  - `annotations.sheets` holds one record per worksheet: `name`, `error`,
+    named `tables`, ODS `named_ranges`, `print_areas`.
+  - A CSV/TSV file is one `table` of its records, with the detected
+    delimiter in `metadata.custom.delimiter`.
+  - For an unedited file, `chunk_document` / `render_markdown` give exactly
+    what `get_chunks` / `get_markdown` give, in every spreadsheet and
+    delimited mode (all 148 test files, no exceptions).
+- **Structured JSON for HTML and EPUB** (`.html` `.htm` `.epub`).
+  - Headings, paragraphs, code, lists and tables, as the engine's HTML reader
+    finds them. HTML properties come from `<head>`.
+  - An EPUB's blocks carry `location.chapter`, and `annotations.chapters`
+    records each spine document's `href` and whether it is the book's
+    navigation. The package's Dublin Core metadata fills `metadata`.
+  - Chunks and markdown from the JSON equal the file's in every mode (all 68
+    test files).
+- **Structured JSON for Markdown and plain text** (`.md` `.txt`).
+  - Headings, paragraphs, lists, tables and code as the engine's readers
+    find them, with fields cleaned for reading.
+  - Each block also keeps `source`, its text as written, so the sources
+    joined are the file's body.
+  - Markdown front matter fills `metadata`.
+  - Chunks and markdown from the JSON equal the file's in every mode (83 test
+    files), except the markdown of a file that is only whitespace, which has
+    no blocks.
+- **Structured JSON for email, OpenDocument, RTF, notebooks and JSON**
+  (`.eml` `.mbox` `.msg` `.odt` `.odp` `.rtf` `.ipynb` `.json` `.jsonl`
+  `.ndjson`).
+  - The blocks of the Markdown each format is chunked from, with `source`.
+  - `metadata.custom` is the format's `document_metadata` (common keys also
+    typed).
+  - `location.record` marks each JSON block's record.
+  - `annotations.messages` holds a mailbox's message headers.
+  - Chunks and markdown from the JSON equal the file's in every mode (146
+    readable test files).
+- **Structured JSON for legacy `.doc` and `.ppt`.**
+  - Headings, paragraphs, lists (with depth) and tables, with real
+    per-row cells.
+  - `.doc` blocks carry their hard page; `.ppt` blocks their slide, with one
+    `annotations.slides` record per live slide.
+  - `metadata.custom.source` is the name chunks report as `source`.
+  - Chunks and markdown from the JSON equal the file's in every mode (all 56
+    test files). Every format the engine reads now has structured JSON.
+- **Every chunk says which JSON blocks it came from: `metadata.blocks`.**
+  - The ids, ascending, of the top-level `get_json` blocks whose text is in the
+    chunk: go from a search hit back to the table, heading or list it was cut
+    from, with its page, rows and formatting.
+  - In every format and mode, from `get_chunks` and `chunk_document`. A document you
+    edited keeps its own ids.
+  - Not on image chunks, and not when streaming a PDF in `default` mode: that
+    stream reads a page at a time, and block ids depend on the whole
+    document. `default` without streaming has it, and so do the other modes'
+    streams.
+- **JSON positions.** `.doc` documents say `pagination.basis: "breaks"`,
+  `.mbox` blocks carry `location.message` and `.odp` blocks `location.slide`.
+
+### Changed — chunk output
+
+Measured against 0.6.4 on every test file, in every mode and markdown. Every
+text chunk gains `metadata.blocks`. Beyond that, output changed in Word and
+PowerPoint files, and in the formats read as HTML or Markdown: `.md`, `.html`,
+`.epub`, e-mail, `.rtf`, `.odt`, `.odp`, the JSON family and `.pdf`. In `.doc`
+and `.ppt` only `source` and section cuts changed. Spreadsheets and `.txt`
+changed only where a chunk was too long. No text was lost in a changed file; HTML comments
+and tag attributes that leaked into chunks are gone.
+
+- **No chunk is over 6,000 characters**, in any format, mode or parameters. One
+  huge table row, cell, line of code, page or window used to come out as a
+  single chunk (1.1 million characters in one test file). It is now cut at a
+  blank line, line, sentence or word, and each part of a table repeats its
+  header rows. The parts share the chunk's metadata, and `metadata.blocks` is
+  right for each. Spreadsheet chunkers given a larger `max_chunk_chars` keep it.
+  PowerPoint windows are cut the same way instead of shortened, so `truncated`
+  is always `false`.
+- **Word and `.doc` sections and pages are no longer cut mid-word.**
+- **Characters that look like markup are kept.** Citations `[12]`, `arr[0]`,
+  `M*A*S*H`, `__init__`, `List<String>`, `<name>` and backslash paths came out
+  of e-mails, JSON, RTF, OpenDocument, PDF and HTML with characters missing.
+  Chunks now hold them as written, and markdown escapes them where a Markdown
+  reader would otherwise swallow them.
+- **A wrapped list item is one item.** A Markdown item typed over several
+  lines was cut into an item and a paragraph; it now stays together, on one
+  line. Lists give fewer, longer chunks.
+- **HTML: a line break in the source is a space.** It no longer splits a
+  heading, a list item or a table cell over two lines.
+- **HTML: table values stay in their column.** Empty cells keep their place,
+  `colspan` and `rowspan` are counted, and `<th>` and `<td>` keep their order.
+  Columns with no text at all are left out.
+- **HTML: `<` before a space or digit is text** (`3 < 4`), and a quoted
+  attribute may contain `>`.
+- **E-mail: a message with only an HTML body is read by the HTML reader**, so
+  headings and table cells no longer run together. `text/enriched` and
+  `text/richtext` bodies show their words, not their commands.
+- **`.doc` / `.ppt`: `source` is the file's name** in all three SDKs. Python
+  and Rust reported the path, JavaScript the name.
+- **Word: no phantom spaces inside words or before punctuation.** Runs are
+  joined as written, not with a space. `Hope this works .` → `Hope this
+  works.`; `[ править ]` → `[править]`.
+- **Word: a page break inside a paragraph separates the text on either side.**
+  `BLA BLA` → `BLA` / `BLA` (`poi_saut_page.docx`).
+- **Word: headings defined through styles are headings.** A paragraph whose
+  style is based on a heading style, or is named like one, is now a heading
+  in markdown and in chunk metadata: markdown `Test` → `# Test`, and
+  `section_heading` `null` → `"Репортажи"`.
+- **Word: list nesting and numbering.** Nested bullets indent in markdown
+  (`- Text-based formats` → `  - Text-based formats`). Numbered lists use
+  Word's own numbers, and `semantic` writes Word's marker.
+- **Word: page numbers come from Word's saved layout.** When the file
+  records where Word broke its pages, `page_number` follows Word
+  (`all_round.docx`: 3 → 2) and `page_aware` groups by Word's pages.
+  `page_break_type` is now `explicit`, `rendered` or `estimated`. Files
+  without that record behave as before.
+- **Word `document_metadata`.** The header/footer is the first section's
+  default one (was the first `header*.xml` in the zip), and `image_count`
+  counts the pictures the document uses (was every file under
+  `word/media/`).
+- **PowerPoint** — see the phantom-space, alt-text and placeholder entries
+  under Fixed. `slide_title` and `section_heading` lose the same stray
+  spaces, and `keyword_density` is recomputed from the corrected text.
+- Where a change moves chunk boundaries, `chunk_index`, `total_chunks` and
+  `paragraph_count` follow.
+
+### Fixed
+- **Word: the first footnote's text** was missing from `footnotes`.
+- **Word: non-breaking hyphens and line breaks in cells** are kept:
+  `555‑1234` came out as `5551234`.
+- **Word: a cell marked as merged with nothing above it** lost its text.
+- **CSV: a file whose every line starts with `#`** (a colour list) was read as
+  comments only and came out empty.
+- **PowerPoint image chunks: alt text is decoded.** `alt_text` came through
+  with escapes such as `&#xA;` still in it. It is now decoded, with whitespace
+  collapsed, as markdown already did (11 images, one test deck).
+- **PowerPoint: "Content Placeholder N" is not alt text.** Markdown showed
+  `[Image: Content Placeholder 6]` for a picture whose only name is
+  PowerPoint's generic one. It now shows `[Image]`, as image chunks already
+  did (3 test decks).
+- **PowerPoint: no phantom spaces inside words.** A word split across
+  formatting runs (`Ki` + `-Yung`) came out with a space inside it
+  (`Ki -Yung`), and repeated spaces were kept. Runs are now joined as written;
+  a line break is still one space. Markdown wraps emphasis around merged runs
+  (`**Ki-Yung**`, not `**Ki** **-Yung**`). Affects 13 of 64 test decks.
+- **Every image in a paragraph is returned.** Markdown, `section` and
+  `semantic` looked only at a paragraph's first drawing, so a paragraph whose
+  first picture was a `.wmf`/`.emf` returned no images at all, and later
+  pictures in the same paragraph were dropped. All outputs now return the same
+  images for the same file.
+- **Pictures inside table cells appear in markdown**, after their table.
+- **Image `alt_text` in `default` / `structural` image chunks** was empty
+  whenever the paragraph also contained text; it now carries the alt text.
+- **Escaped characters in Word attributes are decoded**: image alt text
+  (`&#xA;`, `&quot;`, `&amp;`), comment authors, and URLs inside HYPERLINK
+  fields. `[Image: …]` markers stay on one line.
+- **Numbered sub-lists nest in markdown.** Children are indented to their
+  parent's content column (3 spaces under `1. `), which CommonMark requires.
+
+## [0.6.4] - 2026-09-12
+
+No engine changes: this release carried Python and JavaScript token-budget
+features. Output is identical to 0.6.3.
+
 ## [0.6.3] - 2026-08-18
 
 ### Changed

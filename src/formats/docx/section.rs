@@ -1,8 +1,10 @@
 use serde_json::{json, Value};
 
-use super::common::{image_hash_name, parse_docx_blocks, DocxBlock, DocxBlockKind};
+use super::common::{DocxBlock, DocxBlockKind};
+use super::provenance::{split_ids, Prov};
+use super::source::{Needs, Source};
 use std::collections::HashMap;
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use zip::ZipArchive;
 
 const MAX_SECTION_CHARS: usize = 2000;
@@ -20,7 +22,9 @@ struct DocumentBlock {
     block_type: BlockType,
     text: String,
     heading_level: Option<u32>,
-    image_rid: Option<String>,
+    prov: Prov,
+    /// `(rid, alt)` per image, in order — every one, not just the first (#13).
+    images: Vec<(Option<String>, Option<String>)>,
 }
 
 #[derive(Debug, Clone)]
@@ -28,7 +32,7 @@ struct SectionState {
     heading: String,
     level: u32,
     path: Vec<String>,
-    lines: Vec<String>,
+    lines: Vec<(Prov, String)>,
     /// Position of this section's heading in the document.
     ///
     /// Sections are *closed* in the reverse of the order they open — a nested
@@ -55,33 +59,22 @@ fn build_section_chunks_with_images(
     let section_chunks = build_section_chunks(blocks.clone());
 
     let mut image_results: Vec<(String, String, serde_json::Value)> = Vec::new();
+    // Every block, not only image paragraphs: a picture in a table cell, a
+    // heading or a list item is still an image of the document.
     for block in &blocks {
-        if block.block_type != BlockType::Image {
-            continue;
-        }
-        if let Some(rid) = &block.image_rid {
-            if let Some(zip_path) = image_rids_map.get(rid) {
-                if let Ok(mut entry) = archive.by_name(zip_path) {
-                    let mut bytes = Vec::new();
-                    if entry.read_to_end(&mut bytes).is_ok() {
-                        if let Some(hash_name) = image_hash_name(&bytes, zip_path) {
-                            if !image_out.iter().any(|(n, _)| n == &hash_name) {
-                                image_out.push((hash_name.clone(), bytes));
-                            }
-                            let alt = block
-                                .text
-                                .strip_prefix("[Image: ")
-                                .and_then(|s| s.strip_suffix(']'))
-                                .unwrap_or("");
-                            image_results.push((
-                                "image".to_string(),
-                                hash_name.clone(),
-                                json!({ "image_name": hash_name, "alt_text": alt }),
-                            ));
-                        }
-                    }
-                }
-            }
+        for (rid, alt) in &block.images {
+            let Some(rid) = rid else { continue };
+            let Some(hash_name) =
+                super::image_list::extract_named(rid, image_rids_map, archive, image_out)
+            else {
+                continue;
+            };
+            let alt = alt.as_deref().map_or("", str::trim);
+            image_results.push((
+                "image".to_string(),
+                hash_name.clone(),
+                json!({ "image_name": hash_name, "alt_text": alt }),
+            ));
         }
     }
 
@@ -104,7 +97,8 @@ fn lower_blocks(raw: Vec<DocxBlock>) -> Vec<DocumentBlock> {
                         block_type: BlockType::Table,
                         text: table_text,
                         heading_level: None,
-                        image_rid: None,
+                        prov: block.prov(),
+                        images: super::image_list::image_slots(&block),
                     });
                 }
             }
@@ -139,11 +133,8 @@ fn lower_blocks(raw: Vec<DocxBlock>) -> Vec<DocumentBlock> {
                     block_type,
                     text: normalized,
                     heading_level,
-                    image_rid: if block.has_drawing {
-                        block.image_rid.clone()
-                    } else {
-                        None
-                    },
+                    prov: block.prov(),
+                    images: super::image_list::image_slots(&block),
                 });
             }
         }
@@ -189,7 +180,7 @@ fn parse_heading_level(style_val: Option<&str>, outline_level: Option<u32>) -> O
 }
 fn build_section_chunks(blocks: Vec<DocumentBlock>) -> Vec<ChunkRecordInput> {
     let mut chunks = Vec::new();
-    let mut preamble_lines: Vec<String> = Vec::new();
+    let mut preamble_lines: Vec<(Prov, String)> = Vec::new();
     let mut sections: Vec<SectionState> = Vec::new();
     let mut seen_heading = false;
     // Sections are collected as they close and sorted back into document order
@@ -221,7 +212,7 @@ fn build_section_chunks(blocks: Vec<DocumentBlock>) -> Vec<ChunkRecordInput> {
                 heading: heading.clone(),
                 level,
                 path,
-                lines: vec![heading],
+                lines: vec![(block.prov, heading)],
                 order: next_order,
             });
             next_order += 1;
@@ -234,9 +225,9 @@ fn build_section_chunks(blocks: Vec<DocumentBlock>) -> Vec<ChunkRecordInput> {
         }
 
         if let Some(current) = sections.last_mut() {
-            current.lines.push(line);
+            current.lines.push((block.prov, line));
         } else if !seen_heading {
-            preamble_lines.push(line);
+            preamble_lines.push((block.prov, line));
         }
     }
 
@@ -277,17 +268,26 @@ fn emit_section_chunks(
     heading: &str,
     level: u32,
     path: &[String],
-    lines: &[String],
+    lines: &[(Prov, String)],
 ) {
-    let full_content = lines.join("\n").trim().to_string();
+    let full_content = lines
+        .iter()
+        .map(|(_, l)| l.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string();
     if full_content.is_empty() {
         return;
     }
 
-    let splits = split_text_by_max_chars(&full_content, MAX_SECTION_CHARS);
+    let mut splits = split_text_by_max_chars(&full_content, MAX_SECTION_CHARS);
+    super::runs::rebalance_emphasis(&mut splits);
     let total = splits.len();
+    let parts: Vec<(usize, &str)> = lines.iter().flat_map(|(p, l)| p.parts(l)).collect();
+    let ids = split_ids(&parts, &splits);
 
-    for (idx, content) in splits.into_iter().enumerate() {
+    for (idx, (content, ids)) in splits.into_iter().zip(ids).enumerate() {
         let mut metadata = json!({
             "section_heading": heading,
             "section_level": level,
@@ -305,6 +305,7 @@ fn emit_section_chunks(
             }
         }
 
+        crate::shared::put_blocks(&mut metadata, ids);
         out.push(ChunkRecordInput { content, metadata });
     }
 }
@@ -329,19 +330,11 @@ fn split_text_by_max_chars(text: &str, max_chars: usize) -> Vec<String> {
                 current.clear();
             }
 
-            let mut start = 0usize;
-            while start < line.len() {
-                let mut end = (start + max_chars).min(line.len());
-                end = crate::shared::floor_char_boundary(line, end);
-                if end <= start {
-                    // max_chars smaller than a single char; advance one whole char.
-                    end = crate::shared::floor_char_boundary(line, start + 4)
-                        .max(start + 1)
-                        .min(line.len());
-                }
-                out.push(line[start..end].trim().to_string());
-                start = end;
-            }
+            out.extend(
+                crate::shared::cut_ranges(line, max_chars)
+                    .into_iter()
+                    .map(|r| line[r].to_string()),
+            );
             continue;
         }
 
@@ -372,18 +365,16 @@ fn split_text_by_max_chars(text: &str, max_chars: usize) -> Vec<String> {
     }
 }
 
-pub(super) fn chunk(bytes: &[u8]) -> Result<Vec<crate::chunk::Chunk>, String> {
-    let raw_blocks = parse_docx_blocks(bytes)?;
-    let blocks = lower_blocks(raw_blocks);
-    Ok(build_section_chunks(blocks)
+pub(super) fn chunk(src: Source) -> Vec<crate::chunk::Chunk> {
+    build_section_chunks(lower_blocks(src.blocks))
         .into_iter()
         .map(|c| crate::chunk::Chunk::new(c.content, "section", c.metadata))
-        .collect())
+        .collect()
 }
 
 pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let blocks = lower_blocks(parse_docx_blocks(bytes)?);
+    let blocks = lower_blocks(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut image_out = Vec::new();
     let combined =
         build_section_chunks_with_images(blocks, &image_rids_map, &mut archive, &mut image_out);

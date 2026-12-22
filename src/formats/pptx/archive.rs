@@ -3,8 +3,6 @@
 use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
-use super::slide_xml::parse_slide_xml;
-
 // ── Archive helpers ───────────────────────────────────────────────────────────
 
 pub type PptxArchive = ZipArchive<Cursor<Vec<u8>>>;
@@ -92,22 +90,4 @@ pub(super) fn find_notes_for_slide(archive: &mut PptxArchive, slide_name: &str) 
         }
     }
     None
-}
-
-/// Extracts text from a notes-slide XML.  Reuses the slide parser; body
-/// paragraphs contain the speaker notes (the title slot holds the image).
-pub(super) fn parse_notes_xml(xml_bytes: &[u8]) -> Option<String> {
-    let slide = parse_slide_xml(xml_bytes).ok()?;
-    let text = slide
-        .body_paragraphs
-        .iter()
-        .map(|p| p.trim())
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n");
-    if text.is_empty() {
-        None
-    } else {
-        Some(text)
-    }
 }

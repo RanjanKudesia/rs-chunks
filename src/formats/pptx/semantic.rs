@@ -1,10 +1,7 @@
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
-use super::common::{
-    collect_slide_names, has_keyword_overlap, open_pptx, parse_presentation_sections,
-    read_all_slides, tokenize_keywords, ChunkRecordInput, ContentType, PptxArchive,
-};
+use super::common::{has_keyword_overlap, tokenize_keywords, ChunkRecordInput, ContentType};
 use crate::shared::{
     ci_starts_with, CAUSE_EFFECT_STARTS, CONTRAST_CONTINUATION, ELABORATION_STARTS, EXAMPLE_STARTS,
     REFERENCE_STARTS, SHORT_PARA_CHARS, TRANSITION_BREAKS,
@@ -184,16 +181,16 @@ fn decide_merge(text: &str, accum: &SemAccum, bkws: &HashSet<String>) -> Option<
 
 /// Build a slide_num → section_name map from PPTX presentation.xml sections.
 /// Falls back to an empty map when no XML sections are defined.
-fn build_section_map(archive: &mut PptxArchive, total_slides: usize) -> HashMap<usize, String> {
+fn build_section_map(
+    sections: &[(String, Vec<usize>)],
+    total_slides: usize,
+) -> HashMap<usize, String> {
     let mut map = HashMap::new();
-    let Ok(sections) = parse_presentation_sections(archive) else {
-        return map;
-    };
     if sections.is_empty() {
         return map;
     }
     let mut slide_to_section: HashMap<usize, String> = HashMap::new();
-    for (name, positions) in &sections {
+    for (name, positions) in sections {
         for &pos in positions {
             slide_to_section.insert(pos, name.clone());
         }
@@ -210,15 +207,13 @@ fn build_section_map(archive: &mut PptxArchive, total_slides: usize) -> HashMap<
     map
 }
 
-pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    let mut archive = open_pptx(bytes)?;
-    let slide_names = collect_slide_names(&archive);
-    if slide_names.is_empty() {
+pub fn build_semantic_chunks(src: &super::source::Source) -> Result<Vec<ChunkRecordInput>, String> {
+    if src.slides.is_empty() {
         return Err("No slides found".to_string());
     }
-    let total_slides = slide_names.len();
+    let total_slides = src.slides.len();
 
-    let section_map = build_section_map(&mut archive, total_slides);
+    let section_map = build_section_map(&src.sections, total_slides);
 
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     let mut accum: Option<SemAccum> = None;
@@ -235,7 +230,7 @@ pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, Stri
         }
     };
 
-    for (slide_num, slide) in read_all_slides(&mut archive, &slide_names)? {
+    for (slide_num, slide) in src.slide_contents() {
         // Override section from XML section map if present
         if let Some(sec) = section_map.get(&slide_num) {
             current_section = Some(sec.clone());
@@ -301,6 +296,13 @@ pub fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
+        super::build_semantic_chunks(&super::super::source::Source::from_bytes(
+            bytes,
+            super::super::source::Needs::Chunks,
+        )?)
+    }
     use std::io::{Cursor, Write};
 
     fn slide_xml(title: &str, body: &str) -> String {

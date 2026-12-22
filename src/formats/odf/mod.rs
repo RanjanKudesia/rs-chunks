@@ -171,6 +171,7 @@ fn load_bytes(bytes: &[u8], filename: &str) -> Result<Loaded> {
         images: container.images,
         metadata,
         records: None,
+        ids: Default::default(),
     })
 }
 
@@ -269,4 +270,32 @@ pub fn stream(
     )?
     .into_iter()
     .map(Ok))
+}
+
+/// The structured document (`get_json`): see `formats::pipeline_json`.
+pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::document::Document> {
+    Ok(crate::formats::pipeline_json::document(
+        "odt",
+        &load_bytes(data, filename)?,
+        &[],
+    ))
+}
+
+/// Chunk a structured document as the file it came from is chunked.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    chunk_odp(
+        &crate::formats::pipeline_json::loaded(doc).0,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
 }

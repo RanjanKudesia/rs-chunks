@@ -11,27 +11,24 @@
 use serde_json::json;
 
 use super::common::{
-    classify_chunk, collect_slide_names, open_pptx, parse_presentation_sections, read_all_slides,
-    split_large_text, ChunkRecordInput, ContentType, SlideContent,
+    classify_chunk, split_large_text, ChunkRecordInput, ContentType, SlideContent,
 };
 
 const MAX_SECTION_CHARS: usize = 2000;
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_section_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    let mut archive = open_pptx(bytes)?;
-    let slide_names = collect_slide_names(&archive);
-    if slide_names.is_empty() {
+pub fn build_section_chunks(src: &super::source::Source) -> Result<Vec<ChunkRecordInput>, String> {
+    if src.slides.is_empty() {
         return Err("No slides found in PPTX archive".to_string());
     }
-    let total_slides = slide_names.len();
+    let total_slides = src.slides.len();
 
     // Read all slides.
-    let slides = read_all_slides(&mut archive, &slide_names)?;
+    let slides = src.slide_contents();
 
     // Try named sections from presentation.xml.
-    let named_sections = parse_presentation_sections(&mut archive).unwrap_or_default();
+    let named_sections = src.sections.clone();
 
     let result = if !named_sections.is_empty() {
         build_from_named_sections(slides, named_sections, total_slides)

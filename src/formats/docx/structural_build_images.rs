@@ -6,12 +6,12 @@ use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
 use super::common::image_hash_name;
+use super::provenance::split_ids;
 use super::structural_build::{
     base_chunk_metadata, collect_element_refs, flush_outside_shorts, flush_section, NoteSlices,
 };
 use super::structural_model::{
-    ChunkRecordInput, ContentType, DocumentElement, MAX_TABLE_CHARS, SEMANTIC_SPLIT_MAX_BYTES,
-    TABLE_HEADER_LINES,
+    ChunkRecordInput, ContentType, DocumentElement, SEMANTIC_SPLIT_MAX_BYTES,
 };
 use super::structural_text::semantic_chunks;
 
@@ -67,28 +67,8 @@ pub(super) fn build_chunks_from_elements_with_images(
                     bullets.push(elements[j].clone());
                     j += 1;
                 }
-                let list_text = bullets
-                    .iter()
-                    .map(|b| b.text.clone())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-
                 if section_heading.is_some() {
-                    let mut merged_footnotes: Vec<String> = Vec::new();
-                    let mut merged_endnotes: Vec<String> = Vec::new();
-                    for b in &bullets {
-                        merged_footnotes.extend(b.footnote_refs.iter().cloned());
-                        merged_endnotes.extend(b.endnote_refs.iter().cloned());
-                    }
-                    section_parts.push(DocumentElement {
-                        content_type: ContentType::BulletNumberedList,
-                        text: list_text,
-                        page_number: element.page_number,
-                        heading_level: None,
-                        footnote_refs: merged_footnotes,
-                        endnote_refs: merged_endnotes,
-                        image_rid: None,
-                    });
+                    section_parts.extend(bullets);
                 } else {
                     flush_outside_shorts(
                         &mut chunks,
@@ -103,18 +83,23 @@ pub(super) fn build_chunks_from_elements_with_images(
                     for b in &bullets {
                         collect_element_refs(b, footnote_map, endnote_map, &mut fns, &mut ens);
                     }
-                    chunks.push(ChunkRecordInput {
-                        content_type: ContentType::BulletNumberedList,
-                        content: list_text,
-                        metadata: base_chunk_metadata(
-                            None,
-                            None,
-                            &fns,
-                            &ens,
-                            doc_metadata,
-                            element.page_number,
-                        ),
-                    });
+                    let items: Vec<_> =
+                        bullets.iter().flat_map(|b| b.prov.parts(&b.text)).collect();
+                    for (list_text, ids) in super::runs::cap_parts(&items, "\n") {
+                        chunks.push(ChunkRecordInput {
+                            content_type: ContentType::BulletNumberedList,
+                            content: list_text,
+                            metadata: base_chunk_metadata(
+                                None,
+                                None,
+                                &fns,
+                                &ens,
+                                doc_metadata,
+                                element.page_number,
+                                ids,
+                            ),
+                        });
+                    }
                 }
                 i = j - 1;
             }
@@ -138,26 +123,9 @@ pub(super) fn build_chunks_from_elements_with_images(
                 let mut fns = Vec::new();
                 let mut ens = Vec::new();
                 collect_element_refs(element, footnote_map, endnote_map, &mut fns, &mut ens);
-                // A 522,261-char single chunk is not a chunk. `poi_bug65649.docx`
-                // renders one table that large; `_stress_big_table.docx` 39,673.
-                //
-                // "Tables are kept whole" is preserved, not broken: the split is
-                // on ROW boundaries only — `split_block_on_lines` never breaks a
-                // line, the same guarantee that protects a CSV record — and the
-                // markdown header block (header row + `| --- |` separator, hence
-                // 2) is repeated onto every part, so each one is still a valid
-                // table carrying its column labels.
-                //
-                // A soft bound by design: a single row longer than the cap still
-                // comes out over it, because halving a row would corrupt the
-                // record. Measured on poi_bug65649.docx: 523,788 -> 136 parts,
-                // largest 15,440. `poi_bug59058.docx` is deliberately unaffected
-                // — 93,024 of its 93,066 chars are one cell, i.e. one line.
-                for part in crate::shared::split_block_on_lines(
-                    &element.text,
-                    MAX_TABLE_CHARS,
-                    TABLE_HEADER_LINES,
-                ) {
+                // Cut at rows, each part with the header rows; a single row over
+                // the limit is cut too (`poi_bug59058.docx`: one 93,024-char cell).
+                for part in crate::shared::cap_block(&element.text) {
                     chunks.push(ChunkRecordInput {
                         content_type: ContentType::Table,
                         content: part,
@@ -168,6 +136,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                             &ens,
                             doc_metadata,
                             element.page_number,
+                            element.prov.ids(),
                         ),
                     });
                 }
@@ -192,18 +161,21 @@ pub(super) fn build_chunks_from_elements_with_images(
                 let mut fns = Vec::new();
                 let mut ens = Vec::new();
                 collect_element_refs(element, footnote_map, endnote_map, &mut fns, &mut ens);
-                chunks.push(ChunkRecordInput {
-                    content_type: ContentType::CodeBlock,
-                    content: element.text.clone(),
-                    metadata: base_chunk_metadata(
-                        None,
-                        None,
-                        &fns,
-                        &ens,
-                        doc_metadata,
-                        element.page_number,
-                    ),
-                });
+                for content in crate::shared::cap_block(&element.text) {
+                    chunks.push(ChunkRecordInput {
+                        content_type: ContentType::CodeBlock,
+                        content,
+                        metadata: base_chunk_metadata(
+                            None,
+                            None,
+                            &fns,
+                            &ens,
+                            doc_metadata,
+                            element.page_number,
+                            element.prov.ids(),
+                        ),
+                    });
+                }
             }
             ContentType::ShortDisconnectedParagraph => {
                 if section_heading.is_some() {
@@ -231,7 +203,8 @@ pub(super) fn build_chunks_from_elements_with_images(
                     let mut fns = Vec::new();
                     let mut ens = Vec::new();
                     collect_element_refs(element, footnote_map, endnote_map, &mut fns, &mut ens);
-                    for (idx, s) in split.into_iter().enumerate() {
+                    let ids = split_ids(&element.prov.parts(&element.text), &split);
+                    for (idx, (s, ids)) in split.into_iter().zip(ids).enumerate() {
                         let (chunk_fns, chunk_ens): NoteSlices = if idx == 0 {
                             (fns.as_slice(), ens.as_slice())
                         } else {
@@ -247,6 +220,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                                 chunk_ens,
                                 doc_metadata,
                                 element.page_number,
+                                ids,
                             ),
                         });
                     }
@@ -271,10 +245,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                                             content: hash_name.clone(),
                                             metadata: json!({
                                                 "image_name": hash_name,
-                                                "alt_text": element.text
-                                                    .strip_prefix("[Image: ")
-                                                    .and_then(|s| s.strip_suffix(']'))
-                                                    .unwrap_or(""),
+                                                "alt_text": element.image_alt.as_deref().map_or("", str::trim),
                                             }),
                                         });
                                     }
@@ -308,10 +279,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                                             content: hash_name.clone(),
                                             metadata: json!({
                                                 "image_name": hash_name,
-                                                "alt_text": element.text
-                                                    .strip_prefix("[Image: ")
-                                                    .and_then(|s| s.strip_suffix(']'))
-                                                    .unwrap_or(""),
+                                                "alt_text": element.image_alt.as_deref().map_or("", str::trim),
                                             }),
                                         });
                                     }

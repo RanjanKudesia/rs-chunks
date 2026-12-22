@@ -22,8 +22,8 @@ use serde_json::json;
 
 use super::common::{
     current_section_heading, current_section_level, extract_heading_text, heading_level,
-    heading_path_strings, parse_markdown_blocks, strip_block_content, update_heading_stack,
-    ChunkRecordInput, ContentType, MdBlockType, SpannedRecord,
+    heading_path_strings, strip_block_content, update_heading_stack, ChunkRecordInput, ContentType,
+    MdBlockType, SpannedRecord,
 };
 
 // ── Sentence splitting ────────────────────────────────────────────────────────
@@ -144,23 +144,13 @@ struct IndexedSentence {
 // ── Core algorithm ────────────────────────────────────────────────────────────
 
 pub fn build_sentence_chunks(
-    bytes: &[u8],
+    blocks: Vec<super::common::MdBlock>,
     sentences_per_chunk: usize,
 ) -> Result<Vec<SpannedRecord>, String> {
     if sentences_per_chunk == 0 {
         return Err("sentences_per_chunk must be greater than 0".to_string());
     }
 
-    let text = super::common::decode_body(bytes);
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let blocks = parse_markdown_blocks(&text);
     let total_input_blocks = blocks.len();
     let mut result: Vec<SpannedRecord> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
@@ -178,13 +168,8 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let content = window
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !content.is_empty() {
-                let span = Some((window[0].block, window[window.len() - 1].block));
+            let parts: Vec<_> = window.iter().map(|s| (s.block, s.text.as_str())).collect();
+            for (content, blocks) in crate::shared::cap_parts(&parts, " ") {
                 result.push(SpannedRecord::spanning(
                     ChunkRecordInput {
                         content_type: ContentType::Sentence,
@@ -203,7 +188,7 @@ pub fn build_sentence_chunks(
                             }
                         }),
                     },
-                    span,
+                    blocks.first().copied().zip(blocks.last().copied()),
                 ));
                 *chunk_index += 1;
             }

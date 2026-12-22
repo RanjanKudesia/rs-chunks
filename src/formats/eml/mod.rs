@@ -135,6 +135,7 @@ fn load_bytes(raw: &[u8], file_path: &str) -> Result<(Loaded, Vec<MboxMessageInf
                 images: load.images,
                 metadata,
                 records: None,
+                ids: Default::default(),
             },
             load.infos,
         ))
@@ -164,6 +165,7 @@ fn load_bytes(raw: &[u8], file_path: &str) -> Result<(Loaded, Vec<MboxMessageInf
                 images: doc.images,
                 metadata,
                 records: None,
+                ids: Default::default(),
             },
             Vec::new(),
         ))
@@ -265,4 +267,31 @@ pub fn stream(
     )?
     .into_iter()
     .map(Ok))
+}
+
+/// The structured document (`get_json`): see `formats::pipeline_json`.
+pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::document::Document> {
+    let (loaded, messages) = load_bytes(data, filename)?;
+    Ok(crate::formats::pipeline_json::document(
+        "eml", &loaded, &messages,
+    ))
+}
+
+/// Chunk a structured document as the file it came from is chunked.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    chunk_mbox(
+        &crate::formats::pipeline_json::loaded(doc),
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
 }

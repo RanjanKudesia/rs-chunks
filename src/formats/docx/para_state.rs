@@ -1,0 +1,58 @@
+//! Per-paragraph accumulator for the canonical walker.
+//!
+//! Everything the walker learns about one `<w:p>` lives here, so a paragraph
+//! can be suspended and resumed as a unit. That matters because paragraphs
+//! NEST: a text box (`<w:txbxContent>`) holds its own `<w:p>` elements inside a
+//! run of an ordinary body paragraph. When these were loose locals, opening the
+//! inner paragraph wiped the outer one, and after the inner `</w:p>` the walker
+//! believed it was outside any paragraph — so text sharing a paragraph with a
+//! text box was silently dropped (e.g. "Objective" in three résumé templates,
+//! "Hyperlink" / "Ссылка" in poi_WordWithAttachments.docx).
+
+#[derive(Debug, Default)]
+pub(super) struct ParaState {
+    /// The paragraph's text, verbatim, with run boundaries and emphasis;
+    /// rendered to chunk text once, at the paragraph's end (runs.rs).
+    pub runs: super::runs::Runs,
+    pub is_list: bool,
+    pub list_level: u8,
+    pub has_drawing: bool,
+    pub page_break: bool,
+    pub section_break: bool,
+    pub rendered_break: bool,
+    pub style: Option<String>,
+    pub outline_lvl: Option<u32>,
+    pub image_alt: Option<String>,
+    pub image_rid: Option<String>,
+    pub images: Vec<(String, Option<String>)>,
+    pub pending_alt: Option<String>,
+    pub footnote_refs: Vec<String>,
+    pub endnote_refs: Vec<String>,
+    pub num_id: Option<u32>,
+    pub in_hyperlink: bool,
+    pub hyperlink_rid: String,
+    pub hyperlink_text: String,
+    pub hyperlinks: Vec<(String, String)>,
+    /// Depth inside `<w:drawing>`, so alt text is only harvested from a real
+    /// drawing (the same local names occur in shape XML elsewhere).
+    pub drawing_depth: u32,
+    pub in_run: bool,
+    pub in_rpr: bool,
+    pub bold: bool,
+    pub italic: bool,
+    // ── rich capture for the JSON document (see rich.rs) ──
+    /// The current run's text VERBATIM — not trimmed, not space-joined.
+    pub run_raw: String,
+    pub underline: bool,
+    pub strike: bool,
+    pub superscript: bool,
+    pub subscript: bool,
+    /// `w:anchor` of the enclosing hyperlink (an internal bookmark target).
+    pub link_anchor: Option<String>,
+    pub spans: Vec<super::rich::RichSpan>,
+    pub bookmarks: Vec<String>,
+    pub comments: Vec<String>,
+    pub control: Option<super::rich::RichControl>,
+    /// Page of the paragraph's first content (text or drawing), when seen.
+    pub page: Option<u32>,
+}

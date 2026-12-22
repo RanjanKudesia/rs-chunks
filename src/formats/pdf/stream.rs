@@ -242,7 +242,7 @@ impl Incremental {
 
 impl Deferred {
     fn run(&self) -> Result<Vec<Chunk>> {
-        let loaded = super::load(&self.bytes, false, super::headings_for(&self.mode))?;
+        let loaded = super::load_for_chunks(&self.bytes, false, &self.mode)?;
         pipeline::chunk(
             &loaded,
             &self.mode,

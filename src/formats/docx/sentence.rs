@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
-use super::common::{collapse_whitespace, parse_docx_indexed_paragraphs, IndexedParagraph};
+use super::common::{collapse_whitespace, indexed_paragraphs, IndexedParagraph};
+use super::source::{Needs, Source};
 
 const TITLE_ABBREVIATIONS: [&str; 22] = [
     "mr.", "mrs.", "ms.", "dr.", "prof.", "sr.", "jr.", "vs.", "etc.", "st.", "capt.", "lt.",
@@ -19,6 +20,7 @@ struct IndexedSentence {
     paragraph_heading_level: Option<u32>,
     paragraph_is_list: bool,
     paragraph_is_table: bool,
+    json_id: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -42,31 +44,33 @@ fn build_sentence_chunks(
     while start < sentences.len() {
         let end = (start + sentences_per_chunk).min(sentences.len());
         let window = &sentences[start..end];
-        let content = window
+        let parts: Vec<_> = window
             .iter()
-            .map(|sentence| sentence.text.clone())
-            .collect::<Vec<_>>()
-            .join(" ");
-
-        chunks.push(ChunkRecordInput {
-            content,
-            metadata: json!({
-                "sentences_per_chunk": sentences_per_chunk,
-                "actual_sentence_count": window.len(),
-                "chunk_index": chunk_index,
-                "source_paragraph_index": window[0].paragraph_index,
-                "source_paragraph_is_heading": window[0].paragraph_is_heading,
-                "source_paragraph_heading_level": window[0].paragraph_heading_level,
-                "source_paragraph_is_list": window[0].paragraph_is_list,
-                "source_paragraph_is_table": window[0].paragraph_is_table,
-                "document_metadata": {
-                    "source_type": "docx"
-                }
-            }),
-        });
+            .map(|s| (s.json_id, s.text.as_str()))
+            .collect();
+        for (content, ids) in super::runs::cap_parts(&parts, " ") {
+            let mut record = ChunkRecordInput {
+                content,
+                metadata: json!({
+                    "sentences_per_chunk": sentences_per_chunk,
+                    "actual_sentence_count": window.len(),
+                    "chunk_index": chunk_index,
+                    "source_paragraph_index": window[0].paragraph_index,
+                    "source_paragraph_is_heading": window[0].paragraph_is_heading,
+                    "source_paragraph_heading_level": window[0].paragraph_heading_level,
+                    "source_paragraph_is_list": window[0].paragraph_is_list,
+                    "source_paragraph_is_table": window[0].paragraph_is_table,
+                    "document_metadata": {
+                        "source_type": "docx"
+                    }
+                }),
+            };
+            crate::shared::put_blocks(&mut record.metadata, ids);
+            chunks.push(record);
+            chunk_index += 1;
+        }
 
         start = end;
-        chunk_index += 1;
     }
 
     chunks
@@ -97,6 +101,7 @@ fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentenc
                         paragraph_heading_level: paragraph.heading_level,
                         paragraph_is_list: paragraph.is_list,
                         paragraph_is_table: paragraph.is_table,
+                        json_id: paragraph.json_id,
                     });
                 }
 
@@ -123,10 +128,20 @@ fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentenc
                 paragraph_heading_level: paragraph.heading_level,
                 paragraph_is_list: paragraph.is_list,
                 paragraph_is_table: paragraph.is_table,
+                json_id: paragraph.json_id,
             });
         }
     }
 
+    // A bold span can run across a sentence end; keep each sentence valid.
+    let mut texts: Vec<String> = out
+        .iter_mut()
+        .map(|s| std::mem::take(&mut s.text))
+        .collect();
+    super::runs::rebalance_emphasis(&mut texts);
+    for (s, t) in out.iter_mut().zip(texts) {
+        s.text = t;
+    }
     out
 }
 
@@ -221,19 +236,16 @@ fn ends_with_initials_abbreviation(prefix: &str) -> bool {
     groups >= 2
 }
 
-pub(super) fn chunk(
-    bytes: &[u8],
-    sentences_per_chunk: usize,
-) -> Result<Vec<crate::chunk::Chunk>, String> {
-    let paragraphs = parse_docx_indexed_paragraphs(bytes)?;
+pub(super) fn chunk(src: Source, sentences_per_chunk: usize) -> Vec<crate::chunk::Chunk> {
+    let paragraphs = indexed_paragraphs(src.blocks);
     let sentences = paragraphs
         .iter()
         .flat_map(split_paragraph_sentences)
         .collect::<Vec<_>>();
-    Ok(build_sentence_chunks(sentences, sentences_per_chunk)
+    build_sentence_chunks(sentences, sentences_per_chunk)
         .into_iter()
         .map(|c| crate::chunk::Chunk::new(c.content, "sentence", c.metadata))
-        .collect())
+        .collect()
 }
 
 pub(super) fn chunk_with_images(
@@ -241,7 +253,8 @@ pub(super) fn chunk_with_images(
     sentences_per_chunk: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let items = super::common::parse_docx_indexed_items_with_images(bytes)?;
+    let items =
+        super::common::indexed_items_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut text_paragraphs: Vec<IndexedParagraph> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     let mut para_index = 0usize;
@@ -255,6 +268,7 @@ pub(super) fn chunk_with_images(
                     heading_level: ev.heading_level,
                     is_list: ev.is_list,
                     is_table: ev.is_table,
+                    json_id: ev.json_id,
                 });
                 para_index += 1;
             }

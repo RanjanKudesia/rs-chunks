@@ -6,19 +6,23 @@ mod chart;
 mod classify;
 pub mod common;
 mod diagram;
+mod json;
+mod lower;
 mod md_blocks;
 mod md_rels;
 mod md_render;
 mod md_slide_parse;
 mod page_aware;
 mod presentation;
+mod provenance;
 mod section;
 mod semantic;
 mod sentence;
-mod slide_images;
 mod slide_model;
+mod slide_walk;
 mod slide_xml;
 mod sliding_window;
+mod source;
 mod structural;
 mod text_split;
 mod to_markdown;
@@ -78,46 +82,124 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
+    check_mode(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    let src =
+        source::Source::from_bytes(bytes, source::Needs::Chunks).map_err(ChunkError::Parse)?;
+    chunk_source(
+        &src,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
+}
+
+/// Chunk a PowerPoint structured document as [`chunk_from_bytes`] chunks the
+/// file it came from.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    check_mode(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    chunk_source(
+        &lower::source(doc),
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
+}
+
+/// Markdown for a PowerPoint structured document, as [`to_markdown_from_bytes`]
+/// renders the file it came from.
+pub fn markdown_from_document(doc: &crate::document::Document) -> String {
+    to_markdown::markdown_from_source(lower::source(doc))
+}
+
+/// The mode and its parameters, checked before the file is read.
+fn check_mode(
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<()> {
+    let bad = |m: &str| Err(ChunkError::InvalidArg(m.into()));
+    match mode {
+        "default" | "structural" | "section" | "semantic" => Ok(()),
+        "sentence" if sentences_per_chunk == 0 => bad("sentences_per_chunk must be greater than 0"),
+        "page_aware" if paragraphs_per_page == 0 => {
+            bad("paragraphs_per_page must be greater than 0")
+        }
+        "sliding_window" if window_size == 0 => bad("window_size must be greater than 0"),
+        "sliding_window" if overlap >= window_size => bad("overlap must be less than window_size"),
+        "sentence" | "page_aware" | "sliding_window" => Ok(()),
+        other => Err(ChunkError::InvalidArg(format!(
+            "Unknown PPTX mode: {other}"
+        ))),
+    }
+}
+
+/// Chunk a [`source::Source`] — the one dispatch whether it was read from the
+/// file or built from a JSON document.
+fn chunk_source(
+    src: &source::Source,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
     let res = match mode {
-        "default" | "structural" => structural::build_structural_chunks(bytes),
-        "section" => section::build_section_chunks(bytes),
-        "semantic" => semantic::build_semantic_chunks(bytes),
-        "sentence" => {
-            if sentences_per_chunk == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "sentences_per_chunk must be greater than 0".into(),
-                ));
-            }
-            sentence::build_sentence_chunks(bytes, sentences_per_chunk)
-        }
-        "page_aware" => {
-            if paragraphs_per_page == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "paragraphs_per_page must be greater than 0".into(),
-                ));
-            }
-            page_aware::build_page_aware_chunks(bytes, paragraphs_per_page)
-        }
-        "sliding_window" => {
-            if window_size == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "window_size must be greater than 0".into(),
-                ));
-            }
-            if overlap >= window_size {
-                return Err(ChunkError::InvalidArg(
-                    "overlap must be less than window_size".into(),
-                ));
-            }
-            sliding_window::build_sliding_window_chunks(bytes, window_size, overlap)
-        }
-        other => {
-            return Err(ChunkError::InvalidArg(format!(
-                "Unknown PPTX mode: {other}"
-            )))
-        }
+        "section" => section::build_section_chunks(src),
+        "semantic" => semantic::build_semantic_chunks(src),
+        "sentence" => sentence::build_sentence_chunks(src, sentences_per_chunk),
+        "page_aware" => page_aware::build_page_aware_chunks(src, paragraphs_per_page),
+        "sliding_window" => sliding_window::build_sliding_window_chunks(src, window_size, overlap),
+        _ => structural::build_structural_chunks(src),
     };
-    res.map(to_chunks).map_err(ChunkError::Parse)
+    res.map(|records| {
+        let mut added = 0;
+        let mut records: Vec<ChunkRecordInput> = records
+            .into_iter()
+            .flat_map(|r| {
+                let content_type = r.content_type;
+                crate::shared::cap_record(r.content, r.metadata, 0, &mut added)
+                    .into_iter()
+                    .map(move |(content, metadata)| ChunkRecordInput {
+                        content_type,
+                        content,
+                        metadata,
+                    })
+            })
+            .collect();
+        provenance::stamp(src, mode, &mut records);
+        to_chunks(records)
+    })
+    .map_err(ChunkError::Parse)
+}
+
+/// The structured document for a PowerPoint file (`get_json`).
+pub fn to_document_from_bytes(bytes: &[u8]) -> Result<crate::document::Document> {
+    json::document_from_bytes(bytes).map_err(ChunkError::Parse)
 }
 
 /// No-filesystem Markdown (wasm/browser).
@@ -183,27 +265,41 @@ pub fn chunk_with_images_from_bytes(
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
     let mut archive = common::open_pptx(bytes).map_err(ChunkError::Parse)?;
-    let slide_names = common::collect_slide_names(&archive);
-    let total_slides = slide_names.len();
+    let src = source::Source::from_archive(&mut archive, source::Needs::MarkdownImages)
+        .map_err(ChunkError::Parse)?;
+    let total_slides = src.slides.len();
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
-    let image_infos =
-        common::collect_all_slide_images(&mut archive, &slide_names, total_slides, &mut image_out);
-
-    let mut chunks: Vec<Chunk> = image_infos
-        .into_iter()
-        .map(|info| {
-            Chunk::new(
-                info.hash_name.clone(),
+    let mut chunks: Vec<Chunk> = Vec::new();
+    // The walker's pictures, as markdown and the JSON see them, so every
+    // output names and describes the same images.
+    for s in &src.slides {
+        for item in &s.walked.items {
+            let (alt, rid) = match item {
+                slide_walk::Item::Picture {
+                    alt,
+                    rid: Some(rid),
+                } => (alt.clone(), rid),
+                slide_walk::Item::Background { rid } => (None, rid),
+                _ => continue,
+            };
+            let Some((name, data)) = source::Source::image_of(&mut archive, s, rid) else {
+                continue;
+            };
+            if !image_out.iter().any(|(n, _)| n == &name) {
+                image_out.push((name.clone(), data));
+            }
+            chunks.push(Chunk::new(
+                name.clone(),
                 "image",
                 serde_json::json!({
-                    "slide_number": info.slide_num,
-                    "image_name": info.hash_name,
-                    "alt_text": info.alt_text,
+                    "slide_number": s.number,
+                    "image_name": name,
+                    "alt_text": alt,
                     "document_metadata": { "source_type": "pptx", "total_slides": total_slides }
                 }),
-            )
-        })
-        .collect();
+            ));
+        }
+    }
     chunks.extend(chunk_from_bytes(
         bytes,
         mode,

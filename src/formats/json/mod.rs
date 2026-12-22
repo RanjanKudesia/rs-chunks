@@ -55,6 +55,7 @@ fn load_bytes(raw: &[u8], filename: &str) -> Result<Loaded> {
         images: Vec::new(),
         metadata,
         records: Some(doc.record_starts),
+        ids: Default::default(),
     })
 }
 
@@ -127,4 +128,32 @@ pub fn stream(
     )?
     .into_iter()
     .map(Ok))
+}
+
+/// The structured document (`get_json`): see `formats::pipeline_json`.
+pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::document::Document> {
+    Ok(crate::formats::pipeline_json::document(
+        "json",
+        &load_bytes(data, filename)?,
+        &[],
+    ))
+}
+
+/// Chunk a structured document as the file it came from is chunked.
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    pipeline::chunk(
+        &crate::formats::pipeline_json::loaded(doc).0,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
 }

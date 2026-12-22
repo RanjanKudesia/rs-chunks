@@ -3,26 +3,22 @@
 /// pages, so `paragraphs_per_page` is interpreted as `slides_per_chunk`.
 use serde_json::json;
 
-use super::common::{
-    collect_slide_names, open_pptx, read_all_slides, ChunkRecordInput, ContentType,
-};
+use super::common::{ChunkRecordInput, ContentType};
 
 pub fn build_page_aware_chunks(
-    bytes: &[u8],
+    src: &super::source::Source,
     slides_per_chunk: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
     if slides_per_chunk == 0 {
         return Err("slides_per_chunk must be > 0".to_string());
     }
-    let mut archive = open_pptx(bytes)?;
-    let slide_names = collect_slide_names(&archive);
-    if slide_names.is_empty() {
+    if src.slides.is_empty() {
         return Err("No slides found".to_string());
     }
-    let total_slides = slide_names.len();
+    let total_slides = src.slides.len();
 
     let mut units: Vec<(usize, String, Option<String>)> = Vec::new();
-    for (slide_num, slide) in read_all_slides(&mut archive, &slide_names)? {
+    for (slide_num, slide) in src.slide_contents() {
         let text = slide.all_text();
         if text.is_empty() {
             continue;

@@ -1,7 +1,9 @@
 //! Text splitting used by the DOCX structural/default chunk builders.
 
+use std::ops::Range;
+
 pub(super) fn semantic_chunks(text: &str, max_chars: usize) -> Vec<String> {
-    if text.len() <= max_chars {
+    if text.len() <= max_chars || text.trim().is_empty() {
         return vec![text.trim().to_string()];
     }
 
@@ -30,11 +32,14 @@ pub(super) fn semantic_chunks(text: &str, max_chars: usize) -> Vec<String> {
         out.push(current.trim().to_string());
     }
 
-    if out.is_empty() {
-        vec![text.trim().to_string()]
-    } else {
-        out
-    }
+    // A sentence with no end in sight is cut as a section would cut it.
+    out.iter()
+        .flat_map(|s| {
+            crate::shared::cut_ranges(s, super::structural_model::MAX_SECTION_CHARS)
+                .into_iter()
+                .map(|r| s[r].to_string())
+        })
+        .collect()
 }
 
 pub(super) fn split_sentences(text: &str) -> Vec<String> {
@@ -77,19 +82,37 @@ pub(super) fn split_sentences(text: &str) -> Vec<String> {
 /// produced — including the deliberate asymmetry that the final chunk is **not**
 /// trimmed while every earlier one is, which `identical_to_the_recursive_form`
 /// pins against a copy of the original.
+#[cfg(test)]
 pub(super) fn recursive_char_chunks(text: &str, max_chars: usize, overlap: usize) -> Vec<String> {
+    recursive_char_ranges(text, max_chars, overlap)
+        .into_iter()
+        .map(|r| text[r].to_string())
+        .collect()
+}
+
+/// [`recursive_char_chunks`]'s windows, as byte ranges of `text`.
+pub(super) fn recursive_char_ranges(
+    text: &str,
+    max_chars: usize,
+    overlap: usize,
+) -> Vec<Range<usize>> {
+    // Every window is a subslice of `text`.
+    let range = |s: &str| {
+        let at = s.as_ptr() as usize - text.as_ptr() as usize;
+        at..at + s.len()
+    };
     let mut out = Vec::new();
     let mut cur: &str = text;
 
     loop {
         if cur.len() <= max_chars {
             // Base case keeps `cur` untrimmed, matching the original.
-            out.push(cur.to_string());
+            out.push(range(cur));
             return out;
         }
 
         let split_at = crate::shared::floor_char_boundary(cur, max_chars.min(cur.len()));
-        out.push(cur[..split_at].trim().to_string());
+        out.push(range(cur[..split_at].trim()));
 
         let tail_start = crate::shared::floor_char_boundary(cur, split_at.saturating_sub(overlap));
         let tail = cur[tail_start..].trim();

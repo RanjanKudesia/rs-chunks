@@ -1,6 +1,6 @@
 use super::common::{
-    classify_prose, extract_heading_text, parse_txt_blocks, split_at_sentences, txt_metadata,
-    ChunkRecordInput, ContentType, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
+    classify_prose, extract_heading_text, split_at_sentences, txt_metadata, ChunkRecordInput,
+    ContentType, TxtBlock, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
 };
 
 // ── Prose helpers ─────────────────────────────────────────────────────────────
@@ -10,6 +10,7 @@ fn flush_prose(
     heading: &Option<String>,
     parts: &mut Vec<String>,
     len: &mut usize,
+    ids: &mut Vec<usize>,
 ) {
     if parts.is_empty() {
         return;
@@ -17,6 +18,7 @@ fn flush_prose(
     let content = parts.join("\n").trim().to_string();
     parts.clear();
     *len = 0;
+    let blocks = std::mem::take(ids);
     if content.is_empty() {
         return;
     }
@@ -24,6 +26,7 @@ fn flush_prose(
         content_type: classify_prose(&content),
         content,
         metadata: txt_metadata(heading.clone()),
+        blocks,
     });
 }
 
@@ -50,6 +53,7 @@ fn merge_short_prose(chunks: Vec<ChunkRecordInput>, min_chars: usize) -> Vec<Chu
                         .trim()
                         .to_string();
                     prev.content_type = classify_prose(&prev.content);
+                    prev.blocks.extend(chunk.blocks);
                     continue;
                 }
             }
@@ -61,25 +65,12 @@ fn merge_short_prose(chunks: Vec<ChunkRecordInput>, min_chars: usize) -> Vec<Chu
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_chunks_from_txt_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    // Detect the encoding instead of assuming UTF-8: a Notepad "Unicode" save is
-    // UTF-16, "ANSI" is cp1252, and both used to come out as replacement
-    // characters. Also strips a BOM, which otherwise leaks into the first chunk.
-    let (text, _encoding) = crate::text_encoding::decode_text(bytes);
-
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let blocks = parse_txt_blocks(&text);
+pub fn build_chunks_from_txt_bytes(blocks: Vec<TxtBlock>) -> Result<Vec<ChunkRecordInput>, String> {
     let mut chunks: Vec<ChunkRecordInput> = Vec::new();
     let mut current_heading: Option<String> = None;
     let mut prose_parts: Vec<String> = Vec::new();
     let mut prose_len: usize = 0;
+    let mut prose_ids: Vec<usize> = Vec::new();
 
     for block in &blocks {
         match block.content_type {
@@ -89,6 +80,7 @@ pub fn build_chunks_from_txt_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>
                     &current_heading,
                     &mut prose_parts,
                     &mut prose_len,
+                    &mut prose_ids,
                 );
                 let heading_text = extract_heading_text(&block.content);
                 current_heading = Some(heading_text.clone());
@@ -96,6 +88,7 @@ pub fn build_chunks_from_txt_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>
                     content_type: ContentType::HeadingSection,
                     content: heading_text,
                     metadata: txt_metadata(None),
+                    blocks: vec![block.index],
                 });
             }
             ContentType::Table | ContentType::CodeBlock | ContentType::BulletNumberedList => {
@@ -104,11 +97,13 @@ pub fn build_chunks_from_txt_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>
                     &current_heading,
                     &mut prose_parts,
                     &mut prose_len,
+                    &mut prose_ids,
                 );
                 chunks.push(ChunkRecordInput {
                     content_type: block.content_type,
                     content: block.content.clone(),
                     metadata: txt_metadata(current_heading.clone()),
+                    blocks: vec![block.index],
                 });
             }
             _ => {
@@ -125,10 +120,12 @@ pub fn build_chunks_from_txt_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>
                             &current_heading,
                             &mut prose_parts,
                             &mut prose_len,
+                            &mut prose_ids,
                         );
                     }
                     prose_len += add;
                     prose_parts.push(sub);
+                    prose_ids.push(block.index);
                 }
             }
         }
@@ -139,6 +136,7 @@ pub fn build_chunks_from_txt_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>
         &current_heading,
         &mut prose_parts,
         &mut prose_len,
+        &mut prose_ids,
     );
     let chunks = merge_short_prose(chunks, MIN_CHUNK_CHARS);
 

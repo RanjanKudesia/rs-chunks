@@ -1,6 +1,6 @@
 use super::common::{
-    classify_prose, html_metadata, parse_html_blocks, remove_comments, split_at_sentences,
-    ChunkRecordInput, ContentType, HtmlBlockType, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
+    classify_prose, html_metadata, split_at_sentences, ChunkRecordInput, ContentType,
+    HtmlBlockType, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
 };
 
 // ── Prose helpers ─────────────────────────────────────────────────────────────
@@ -10,6 +10,7 @@ fn flush_prose(
     heading: &Option<String>,
     parts: &mut Vec<String>,
     len: &mut usize,
+    ids: &mut Vec<usize>,
 ) {
     if parts.is_empty() {
         return;
@@ -17,6 +18,7 @@ fn flush_prose(
     let content = parts.join("\n").trim().to_string();
     parts.clear();
     *len = 0;
+    let blocks = std::mem::take(ids);
     if content.is_empty() {
         return;
     }
@@ -24,6 +26,7 @@ fn flush_prose(
         content_type: classify_prose(&content),
         content,
         metadata: html_metadata(heading.clone()),
+        blocks,
     });
 }
 
@@ -50,6 +53,7 @@ fn merge_short_prose(chunks: Vec<ChunkRecordInput>, min_chars: usize) -> Vec<Chu
                         .trim()
                         .to_string();
                     prev.content_type = classify_prose(&prev.content);
+                    prev.blocks.extend(chunk.blocks);
                     continue;
                 }
             }
@@ -61,23 +65,17 @@ fn merge_short_prose(chunks: Vec<ChunkRecordInput>, min_chars: usize) -> Vec<Chu
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_chunks_from_html_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-    let text = super::encoding::decode_html(bytes);
-    // Empty input is not a failure. A blank or whitespace-only document parsed
-    // perfectly well; it simply has nothing to chunk, so it returns `[]` like
-    // docx/ppt/xlsx always have (TECH_DEBT T6). Reserving errors for genuine
-    // parse failures is also what lets `epub::extract` stop swallowing them.
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let blocks = parse_html_blocks(&remove_comments(&text));
+pub fn build_chunks_from_html_bytes(
+    blocks: Vec<super::common::HtmlBlock>,
+) -> Result<Vec<ChunkRecordInput>, String> {
     let mut chunks = Vec::new();
     let mut current_heading: Option<String> = None;
     let mut prose_parts: Vec<String> = Vec::new();
     let mut prose_len = 0usize;
+    let mut prose_ids: Vec<usize> = Vec::new();
 
     for block in blocks {
+        let idx = block.id;
         match block.block_type {
             HtmlBlockType::Heading => {
                 flush_prose(
@@ -85,12 +83,14 @@ pub fn build_chunks_from_html_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput
                     &current_heading,
                     &mut prose_parts,
                     &mut prose_len,
+                    &mut prose_ids,
                 );
                 current_heading = Some(block.content.clone());
                 chunks.push(ChunkRecordInput {
                     content_type: ContentType::HeadingSection,
                     content: block.content,
                     metadata: html_metadata(None),
+                    blocks: vec![idx],
                 });
             }
             HtmlBlockType::Code => {
@@ -99,11 +99,13 @@ pub fn build_chunks_from_html_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput
                     &current_heading,
                     &mut prose_parts,
                     &mut prose_len,
+                    &mut prose_ids,
                 );
                 chunks.push(ChunkRecordInput {
                     content_type: ContentType::CodeBlock,
                     content: block.content,
                     metadata: html_metadata(current_heading.clone()),
+                    blocks: vec![idx],
                 });
             }
             HtmlBlockType::Table => {
@@ -112,11 +114,13 @@ pub fn build_chunks_from_html_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput
                     &current_heading,
                     &mut prose_parts,
                     &mut prose_len,
+                    &mut prose_ids,
                 );
                 chunks.push(ChunkRecordInput {
                     content_type: ContentType::Table,
                     content: block.content,
                     metadata: html_metadata(current_heading.clone()),
+                    blocks: vec![idx],
                 });
             }
             HtmlBlockType::List => {
@@ -125,12 +129,14 @@ pub fn build_chunks_from_html_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput
                     &current_heading,
                     &mut prose_parts,
                     &mut prose_len,
+                    &mut prose_ids,
                 );
                 if !block.content.is_empty() {
                     chunks.push(ChunkRecordInput {
                         content_type: ContentType::BulletNumberedList,
                         content: block.content,
                         metadata: html_metadata(current_heading.clone()),
+                        blocks: vec![idx],
                     });
                 }
             }
@@ -151,10 +157,12 @@ pub fn build_chunks_from_html_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput
                             &current_heading,
                             &mut prose_parts,
                             &mut prose_len,
+                            &mut prose_ids,
                         );
                     }
                     prose_len += add;
                     prose_parts.push(part);
+                    prose_ids.push(idx);
                 }
             }
         }
@@ -164,6 +172,7 @@ pub fn build_chunks_from_html_bytes(bytes: &[u8]) -> Result<Vec<ChunkRecordInput
         &current_heading,
         &mut prose_parts,
         &mut prose_len,
+        &mut prose_ids,
     );
     let chunks = merge_short_prose(chunks, MIN_CHUNK_CHARS);
     // A document that parsed cleanly but holds no extractable text is EMPTY,

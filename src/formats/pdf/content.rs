@@ -49,6 +49,7 @@ pub(crate) struct Glyph {
 }
 
 /// An image XObject at the point the content stream draws it.
+#[derive(Clone)]
 pub(crate) struct PlacedImage {
     pub id: ObjectId,
     /// Top edge, so an image sorts against the text line it interrupts.

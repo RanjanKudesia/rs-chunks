@@ -7,7 +7,7 @@
 
 use super::context::{context_of, position, ChunkContext, Positioned};
 use super::text_extractor::{DocParagraph, ParagraphType};
-use crate::shared::{floor_char_boundary, split_at_sentences, split_sentences, STOPWORDS};
+use crate::shared::{cap_parts, cut_ranges, split_at_sentences, split_sentences, STOPWORDS};
 
 const MAX_CHUNK_CHARS: usize = 1200;
 const MAX_SECTION_CHARS: usize = 2000;
@@ -22,6 +22,9 @@ pub(crate) struct ChunkRecord {
     /// Where in the document this chunk starts — page/slide, section
     /// breadcrumb, list depth and table shape (TECH_DEBT #11, #18, #12).
     pub(crate) context: ChunkContext,
+    /// Structured-document ids of the blocks whose text is in the chunk,
+    /// ascending.
+    pub(crate) blocks: Vec<usize>,
 }
 
 impl ChunkRecord {
@@ -39,7 +42,15 @@ impl ChunkRecord {
             heading_level,
             paragraph_type,
             context,
+            blocks: Vec::new(),
         }
+    }
+
+    fn with_blocks(mut self, mut blocks: Vec<usize>) -> Self {
+        blocks.sort_unstable();
+        blocks.dedup();
+        self.blocks = blocks;
+        self
     }
 
     /// The shape every aggregating builder flushes: text gathered from several
@@ -101,8 +112,7 @@ fn content_paragraphs(paragraphs: Vec<DocParagraph>) -> Vec<Positioned> {
 }
 
 /// Split an oversized paragraph so no chunk exceeds `max_chars`. Prefers
-/// sentence boundaries; any residual piece still over the limit (text with no
-/// detectable sentence boundaries) is hard-split at UTF-8 char boundaries so the
+/// sentence boundaries; a piece still over the limit is cut at a space, so the
 /// cap is always honoured.
 fn split_oversized(text: &str, max_chars: usize) -> Vec<String> {
     if text.len() <= max_chars {
@@ -116,23 +126,11 @@ fn split_oversized(text: &str, max_chars: usize) -> Vec<String> {
             }
             continue;
         }
-        let bytes = piece.as_bytes();
-        let mut start = 0usize;
-        while start < bytes.len() {
-            let mut end = (start + max_chars).min(piece.len());
-            end = floor_char_boundary(&piece, end);
-            if end <= start {
-                // max_chars smaller than a single char; advance to next boundary.
-                end = floor_char_boundary(&piece, start + 4)
-                    .max(start + 1)
-                    .min(piece.len());
-            }
-            let slice = piece[start..end].trim();
-            if !slice.is_empty() {
-                out.push(slice.to_string());
-            }
-            start = end;
-        }
+        out.extend(
+            cut_ranges(&piece, max_chars)
+                .into_iter()
+                .map(|r| piece[r].to_string()),
+        );
     }
     if out.is_empty() {
         vec![text.trim().to_string()]
@@ -147,27 +145,33 @@ pub(crate) fn build_structural_chunks(paragraphs: Vec<DocParagraph>) -> Vec<Chun
     // Short paragraphs aggregate across page breaks, so the resulting chunk
     // belongs to where the *buffer* started, not where it flushed.
     let mut short_ctx = ChunkContext::default();
+    let mut short_ids: Vec<usize> = Vec::new();
 
-    let flush_short = |out: &mut Vec<ChunkRecord>, buf: &mut String, ctx: &ChunkContext| {
-        let content = buf.trim().to_string();
-        buf.clear();
-        if content.is_empty() {
-            return;
-        }
-        out.push(ChunkRecord::aggregate(
-            content,
-            "short_disconnected_paragraph",
-            "normal",
-            None,
-            ctx.clone(),
-        ));
-    };
+    let flush_short =
+        |out: &mut Vec<ChunkRecord>, buf: &mut String, ctx: &ChunkContext, ids: &mut Vec<usize>| {
+            let content = buf.trim().to_string();
+            buf.clear();
+            let ids = std::mem::take(ids);
+            if content.is_empty() {
+                return;
+            }
+            out.push(
+                ChunkRecord::aggregate(
+                    content,
+                    "short_disconnected_paragraph",
+                    "normal",
+                    None,
+                    ctx.clone(),
+                )
+                .with_blocks(ids),
+            );
+        };
 
     for item in position(paragraphs) {
         let p = &item.paragraph;
         if matches!(p.paragraph_type, ParagraphType::PageBreak) {
             if !short_buf.is_empty() {
-                flush_short(&mut out, &mut short_buf, &short_ctx);
+                flush_short(&mut out, &mut short_buf, &short_ctx, &mut short_ids);
             }
             continue;
         }
@@ -187,7 +191,7 @@ pub(crate) fn build_structural_chunks(paragraphs: Vec<DocParagraph>) -> Vec<Chun
                 format!("{}\n{}", short_buf, trimmed)
             };
             if candidate.len() > MAX_CHUNK_CHARS && !short_buf.is_empty() {
-                flush_short(&mut out, &mut short_buf, &short_ctx);
+                flush_short(&mut out, &mut short_buf, &short_ctx, &mut short_ids);
                 short_buf = trimmed.to_string();
                 short_ctx = item.context.clone();
             } else {
@@ -196,11 +200,12 @@ pub(crate) fn build_structural_chunks(paragraphs: Vec<DocParagraph>) -> Vec<Chun
                 }
                 short_buf = candidate;
             }
+            short_ids.push(item.json_id);
             continue;
         }
 
         if !short_buf.is_empty() {
-            flush_short(&mut out, &mut short_buf, &short_ctx);
+            flush_short(&mut out, &mut short_buf, &short_ctx, &mut short_ids);
         }
 
         let content_type = content_type_for_paragraph(&p.paragraph_type, false);
@@ -209,18 +214,21 @@ pub(crate) fn build_structural_chunks(paragraphs: Vec<DocParagraph>) -> Vec<Chun
         // paragraph breaks). Split it so we never emit an unsplittable mega-chunk,
         // mirroring how the docx chunker recursively splits oversized paragraphs.
         for piece in split_oversized(trimmed, MAX_CHUNK_CHARS) {
-            out.push(ChunkRecord::new(
-                piece,
-                content_type,
-                paragraph_type,
-                p.heading_level,
-                item.context.clone(),
-            ));
+            out.push(
+                ChunkRecord::new(
+                    piece,
+                    content_type,
+                    paragraph_type,
+                    p.heading_level,
+                    item.context.clone(),
+                )
+                .with_blocks(vec![item.json_id]),
+            );
         }
     }
 
     if !short_buf.is_empty() {
-        flush_short(&mut out, &mut short_buf, &short_ctx);
+        flush_short(&mut out, &mut short_buf, &short_ctx, &mut short_ids);
     }
 
     number(&mut out);
@@ -236,15 +244,26 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
     // The position a section *starts* at. `lines` is a flat Vec<String> with no
     // provenance of its own, so the caller records it when the section opens.
     let mut section_ctx = ChunkContext::default();
+    let mut line_ids: Vec<usize> = Vec::new();
 
     let flush = |out: &mut Vec<ChunkRecord>,
                  heading: &str,
                  level: Option<u8>,
                  lines: &mut Vec<String>,
-                 ctx: &ChunkContext| {
+                 ctx: &ChunkContext,
+                 ids: &mut Vec<usize>| {
         if lines.is_empty() {
             return;
         }
+        // Byte range of each line in `joined` (lines are trimmed, so the
+        // join is not trimmed further), to say which lines a slice holds.
+        let mut spans = Vec::with_capacity(lines.len());
+        let mut at = 0;
+        for l in lines.iter() {
+            spans.push((at, at + l.len()));
+            at += l.len() + 1;
+        }
+        let ids = std::mem::take(ids);
         let joined = lines.join("\n").trim().to_string();
         lines.clear();
         if joined.is_empty() {
@@ -257,36 +276,30 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
         };
 
         if joined.len() <= MAX_SECTION_CHARS {
-            out.push(ChunkRecord::aggregate(
-                joined,
-                "section",
-                paragraph_type,
-                level,
-                ctx.clone(),
-            ));
+            out.push(
+                ChunkRecord::aggregate(joined, "section", paragraph_type, level, ctx.clone())
+                    .with_blocks(ids),
+            );
             return;
         }
 
-        let mut start = 0usize;
-        while start < joined.len() {
-            // Snap to a UTF-8 char boundary so multi-byte content (e.g. '÷', CJK)
-            // never triggers a mid-character slice panic on very large sections.
-            let raw_end = (start + MAX_SECTION_CHARS).min(joined.len());
-            let mut end = floor_char_boundary(&joined, raw_end);
-            if end <= start {
-                end = joined.len();
+        let mut first = 0usize;
+        for r in cut_ranges(&joined, MAX_SECTION_CHARS) {
+            // Parts only move on, and so do the lines they hold.
+            while spans.get(first).is_some_and(|(_, e)| *e <= r.start) {
+                first += 1;
             }
-            let part = joined[start..end].trim().to_string();
-            if !part.is_empty() {
-                out.push(ChunkRecord::aggregate(
-                    part,
-                    "section",
-                    paragraph_type,
-                    level,
-                    ctx.clone(),
-                ));
-            }
-            start = end;
+            let held = spans[first..]
+                .iter()
+                .zip(&ids[first..])
+                .take_while(|((s, _), _)| *s < r.end)
+                .map(|(_, id)| *id)
+                .collect();
+            let part = joined[r].to_string();
+            out.push(
+                ChunkRecord::aggregate(part, "section", paragraph_type, level, ctx.clone())
+                    .with_blocks(held),
+            );
         }
     };
 
@@ -299,6 +312,7 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
                 current_level,
                 &mut lines,
                 &section_ctx,
+                &mut line_ids,
             );
             section_ctx = ChunkContext::default();
             continue;
@@ -316,16 +330,19 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
                 current_level,
                 &mut lines,
                 &section_ctx,
+                &mut line_ids,
             );
             current_heading = content.to_string();
             current_level = Some(level);
             section_ctx = item.context.clone();
             lines.push(content.to_string());
+            line_ids.push(item.json_id);
         } else {
             if lines.is_empty() {
                 section_ctx = item.context.clone();
             }
             lines.push(content.to_string());
+            line_ids.push(item.json_id);
         }
     }
 
@@ -335,6 +352,7 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
         current_level,
         &mut lines,
         &section_ctx,
+        &mut line_ids,
     );
 
     number(&mut out);
@@ -356,29 +374,28 @@ pub(crate) fn build_semantic_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkR
     }
 
     let mut out = Vec::new();
-    let mut current = String::new();
+    let mut current: Vec<(usize, String)> = Vec::new();
+    let mut current_len = 0;
     let mut current_keywords = std::collections::HashSet::new();
     let mut current_heading_level = None;
     let mut current_para_type = "normal";
-    // Position the accumulating chunk started at; `current` is a flat String.
+    // Position the accumulating chunk started at.
     let mut current_ctx = ChunkContext::default();
-
     let flush = |out: &mut Vec<ChunkRecord>,
-                 content: &mut String,
+                 content: &mut Vec<(usize, String)>,
                  heading_level: Option<u8>,
                  para_type: &'static str,
                  ctx: &ChunkContext| {
-        let val = content.trim().to_string();
-        if val.is_empty() {
+        if content.is_empty() {
             return;
         }
-        out.push(ChunkRecord::aggregate(
-            val,
-            "semantic",
-            para_type,
-            heading_level,
-            ctx.clone(),
-        ));
+        let parts: Vec<_> = content.iter().map(|(id, t)| (*id, t.as_str())).collect();
+        for (val, ids) in cap_parts(&parts, "\n\n") {
+            out.push(
+                ChunkRecord::aggregate(val, "semantic", para_type, heading_level, ctx.clone())
+                    .with_blocks(ids),
+            );
+        }
         content.clear();
     };
 
@@ -401,7 +418,7 @@ pub(crate) fn build_semantic_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkR
             || (!current.is_empty()
                 && !overlaps
                 && !starts_reference
-                && current.len() + 2 + text.len() > MAX_CHUNK_CHARS);
+                && current_len + 2 + text.len() > MAX_CHUNK_CHARS);
 
         if should_split {
             flush(
@@ -411,15 +428,17 @@ pub(crate) fn build_semantic_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkR
                 current_para_type,
                 &current_ctx,
             );
+            current_len = 0;
             current_keywords.clear();
         }
 
         if current.is_empty() {
             current_ctx = item.context.clone();
         } else {
-            current.push_str("\n\n");
+            current_len += 2;
         }
-        current.push_str(text);
+        current_len += text.len();
+        current.push((item.json_id, text.to_string()));
         current_keywords.extend(keys);
         current_heading_level = p.heading_level;
         current_para_type = paragraph_type_str(&p.paragraph_type);
@@ -458,18 +477,22 @@ pub(crate) fn build_sliding_window_chunks(
     while start < items.len() {
         let end = (start + window_size).min(items.len());
         let window = &items[start..end];
-        let content = window
+        let parts: Vec<_> = window
             .iter()
-            .map(|p| p.paragraph.content.trim().to_string())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        out.push(ChunkRecord::new(
-            content,
-            "sliding_window",
-            paragraph_type_str(&window[0].paragraph.paragraph_type),
-            window.iter().find_map(|p| p.paragraph.heading_level),
-            context_of(window),
-        ));
+            .map(|p| (p.json_id, p.paragraph.content.trim()))
+            .collect();
+        for (content, ids) in cap_parts(&parts, "\n\n") {
+            out.push(
+                ChunkRecord::new(
+                    content,
+                    "sliding_window",
+                    paragraph_type_str(&window[0].paragraph.paragraph_type),
+                    window.iter().find_map(|p| p.paragraph.heading_level),
+                    context_of(window),
+                )
+                .with_blocks(ids),
+            );
+        }
 
         if end == items.len() {
             break;
@@ -489,7 +512,7 @@ pub(crate) fn build_sentence_chunks(
         return Vec::new();
     }
 
-    let mut sentences: Vec<(String, Option<u8>, &'static str, ChunkContext)> = Vec::new();
+    let mut sentences: Vec<(String, Option<u8>, &'static str, ChunkContext, usize)> = Vec::new();
     for item in position(paragraphs) {
         let p = &item.paragraph;
         if matches!(p.paragraph_type, ParagraphType::PageBreak) {
@@ -509,6 +532,7 @@ pub(crate) fn build_sentence_chunks(
                 p.heading_level,
                 paragraph_type_str(&p.paragraph_type),
                 item.context.clone(),
+                item.json_id,
             ));
         }
     }
@@ -518,20 +542,21 @@ pub(crate) fn build_sentence_chunks(
     while idx < sentences.len() {
         let end = (idx + sentences_per_chunk).min(sentences.len());
         let window = &sentences[idx..end];
-        let content = window
-            .iter()
-            .map(|(s, _, _, _)| s.clone())
-            .collect::<Vec<_>>()
-            .join(" ");
-        out.push(ChunkRecord::new(
-            content,
-            "sentence",
-            window[0].2,
-            window[0].1,
-            // The sentence a chunk starts with fixes its position, the same
-            // rule the paragraph-shaped builders apply.
-            window[0].3.clone(),
-        ));
+        let parts: Vec<_> = window.iter().map(|s| (s.4, s.0.as_str())).collect();
+        for (content, ids) in cap_parts(&parts, " ") {
+            out.push(
+                ChunkRecord::new(
+                    content,
+                    "sentence",
+                    window[0].2,
+                    window[0].1,
+                    // The sentence a chunk starts with fixes its position, the same
+                    // rule the paragraph-shaped builders apply.
+                    window[0].3.clone(),
+                )
+                .with_blocks(ids),
+            );
+        }
         idx = end;
     }
 
@@ -554,20 +579,22 @@ pub(crate) fn build_page_aware_chunks(
         if acc.is_empty() {
             return;
         }
-        let content = acc
+        // Paragraphs with no text never get here.
+        let parts: Vec<_> = acc
             .iter()
-            .map(|p| p.paragraph.content.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        if !content.is_empty() {
-            out.push(ChunkRecord::new(
-                content,
-                "page_aware",
-                paragraph_type_str(&acc[0].paragraph.paragraph_type),
-                acc.iter().find_map(|p| p.paragraph.heading_level),
-                context_of(acc),
-            ));
+            .map(|p| (p.json_id, p.paragraph.content.trim()))
+            .collect();
+        for (content, ids) in cap_parts(&parts, "\n\n") {
+            out.push(
+                ChunkRecord::new(
+                    content,
+                    "page_aware",
+                    paragraph_type_str(&acc[0].paragraph.paragraph_type),
+                    acc.iter().find_map(|p| p.paragraph.heading_level),
+                    context_of(acc),
+                )
+                .with_blocks(ids),
+            );
         }
         acc.clear();
     };

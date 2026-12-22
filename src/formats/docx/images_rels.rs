@@ -14,7 +14,10 @@ use zip::ZipArchive;
 /// consumers (embedders, search) get a real semantic signal instead of an
 /// opaque marker.
 pub(super) fn image_placeholder(alt: Option<&str>) -> String {
-    match alt.map(str::trim).filter(|s| !s.is_empty()) {
+    // One line: alt text may carry real line breaks (`&#xA;` in all_round.docx),
+    // which would split the marker across lines. The JSON keeps them verbatim.
+    let alt = alt.map(|a| a.split_whitespace().collect::<Vec<_>>().join(" "));
+    match alt.filter(|s| !s.is_empty()) {
         Some(a) => format!("[Image: {a}]"),
         None => "[Image]".to_string(),
     }
@@ -276,7 +279,7 @@ pub(super) fn collect_image_chunks_from_items(
                     if !image_out.iter().any(|(n, _)| n == &hash_name) {
                         image_out.push((hash_name.clone(), img_bytes));
                     }
-                    let alt_str = alt.as_deref().unwrap_or("");
+                    let alt_str = alt.as_deref().map_or("", str::trim);
                     entries.push((
                         hash_name.clone(),
                         serde_json::json!({ "image_name": hash_name, "alt_text": alt_str }),
