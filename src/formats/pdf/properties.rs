@@ -20,17 +20,37 @@ use crate::document::Metadata;
 use crate::entities::read_event_folding_entities;
 
 /// The keys `/Info` defines; anything else goes to `custom`.
-const STANDARD: &[&str] =
-    &["Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate", "ModDate", "Trapped"];
+const STANDARD: &[&str] = &[
+    "Title",
+    "Author",
+    "Subject",
+    "Keywords",
+    "Creator",
+    "Producer",
+    "CreationDate",
+    "ModDate",
+    "Trapped",
+];
 
 pub(crate) fn read(doc: &Document) -> Metadata {
     let mut info = Metadata::default();
-    if let Some(dict) = doc.trailer.get(b"Info").ok().and_then(|o| deref_dict(doc, o)) {
+    if let Some(dict) = doc
+        .trailer
+        .get(b"Info")
+        .ok()
+        .and_then(|o| deref_dict(doc, o))
+    {
         from_info(doc, dict, &mut info);
     }
-    let Ok(catalog) = doc.catalog() else { return info };
+    let Ok(catalog) = doc.catalog() else {
+        return info;
+    };
     let lang = catalog.get(b"Lang").ok().and_then(|o| text(doc, o));
-    let xmp = catalog.get(b"Metadata").ok().and_then(|o| xmp_bytes(doc, o)).map(|x| from_xmp(&String::from_utf8_lossy(&x)));
+    let xmp = catalog
+        .get(b"Metadata")
+        .ok()
+        .and_then(|o| xmp_bytes(doc, o))
+        .map(|x| from_xmp(&String::from_utf8_lossy(&x)));
     let mut m = match xmp {
         Some((xmp, stamp)) => {
             let xmp_wins = match (&info.modified, stamp.as_deref().and_then(utc_key)) {
@@ -38,7 +58,11 @@ pub(crate) fn read(doc: &Document) -> Metadata {
                 (Some(info_mod), Some(stamp)) => utc_key(info_mod).is_none_or(|i| stamp >= i),
                 (Some(_), None) => false,
             };
-            if xmp_wins { merge(xmp, info) } else { merge(info, xmp) }
+            if xmp_wins {
+                merge(xmp, info)
+            } else {
+                merge(info, xmp)
+            }
         }
         None => info,
     };
@@ -68,23 +92,39 @@ fn merge(mut primary: Metadata, other: Metadata) -> Metadata {
 /// default as the PDF date does (month and day 1, the rest 0).
 fn utc_key(s: &str) -> Option<i64> {
     // The zone starts at the first Z / + / - after the date part.
-    let cut = s.get(10..).and_then(|t| t.find(['Z', '+', '-'])).map_or(s.len(), |i| i + 10);
+    let cut = s
+        .get(10..)
+        .and_then(|t| t.find(['Z', '+', '-']))
+        .map_or(s.len(), |i| i + 10);
     let (s, zone) = s.split_at(cut);
     let num = |a: usize, b: usize| s.get(a..b).and_then(|x| x.parse::<i64>().ok());
     let y = num(0, 4)?;
     let mo = num(5, 7).unwrap_or(1);
     let d = num(8, 10).unwrap_or(1);
-    let (h, mi, sec) = (num(11, 13).unwrap_or(0), num(14, 16).unwrap_or(0), num(17, 19).unwrap_or(0));
+    let (h, mi, sec) = (
+        num(11, 13).unwrap_or(0),
+        num(14, 16).unwrap_or(0),
+        num(17, 19).unwrap_or(0),
+    );
     let off = match zone.chars().next() {
         Some(sign @ ('+' | '-')) => {
             let z: String = zone[1..].chars().filter(char::is_ascii_digit).collect();
-            let m = z.get(0..2)?.parse::<i64>().ok()? * 60 + z.get(2..4).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
-            if sign == '+' { m } else { -m }
+            let m = z.get(0..2)?.parse::<i64>().ok()? * 60
+                + z.get(2..4).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+            if sign == '+' {
+                m
+            } else {
+                -m
+            }
         }
         _ => 0,
     };
     // Days from civil (Howard Hinnant), year starting in March.
-    let (y2, m2) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
+    let (y2, m2) = if mo <= 2 {
+        (y - 1, mo + 9)
+    } else {
+        (y, mo - 3)
+    };
     let days = 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 + (153 * m2 + 2) / 5 + d - 1;
     Some(((days * 24 + h) * 60 + mi - off) * 60 + sec)
 }
@@ -107,7 +147,9 @@ fn text(doc: &Document, o: &Object) -> Option<String> {
         Object::Name(n) => String::from_utf8_lossy(n).into_owned(),
         _ => return None,
     };
-    let s = s.trim_matches(|c: char| c.is_whitespace() || c == '\0').to_string();
+    let s = s
+        .trim_matches(|c: char| c.is_whitespace() || c == '\0')
+        .to_string();
     (!s.is_empty()).then_some(s)
 }
 
@@ -116,7 +158,9 @@ fn from_info(doc: &Document, info: &Dictionary, m: &mut Metadata) {
     m.title = get("Title");
     m.author = get("Author");
     m.subject = get("Subject");
-    m.keywords = get("Keywords").map(|k| crate::formats::opc_props::split_keywords(&k)).unwrap_or_default();
+    m.keywords = get("Keywords")
+        .map(|k| crate::formats::opc_props::split_keywords(&k))
+        .unwrap_or_default();
     m.application = get("Creator");
     m.created = get("CreationDate").map(|d| pdf_date(&d));
     m.modified = get("ModDate").map(|d| pdf_date(&d));
@@ -172,7 +216,10 @@ pub(crate) fn pdf_date(raw: &str) -> String {
 /// PDFDocEncoding.
 pub(crate) fn decode_text_string(b: &[u8]) -> String {
     if let Some(rest) = b.strip_prefix(&[0xFE, 0xFF]) {
-        let units: Vec<u16> = rest.chunks_exact(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = rest
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
         return strip_language_escapes(&String::from_utf16_lossy(&units));
     }
     if let Some(rest) = b.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
@@ -257,7 +304,10 @@ fn from_xmp(xml: &str) -> (Metadata, Option<String>) {
     let mut buf = Vec::new();
     let attrs = |e: &quick_xml::events::BytesStart, props: &mut Vec<(String, String)>| {
         for a in e.attributes().flatten() {
-            props.push((String::from_utf8_lossy(a.key.as_ref()).into_owned(), crate::entities::decode_attr(&a)));
+            props.push((
+                String::from_utf8_lossy(a.key.as_ref()).into_owned(),
+                crate::entities::decode_attr(&a),
+            ));
         }
     };
     loop {
@@ -291,11 +341,19 @@ fn from_xmp(xml: &str) -> (Metadata, Option<String>) {
         buf.clear();
     }
     let first = |k: &str| props.iter().find(|(p, _)| p == k).map(|(_, v)| v.clone());
-    let all = |k: &str| props.iter().filter(|(p, _)| p == k).map(|(_, v)| v.clone()).collect::<Vec<_>>();
+    let all = |k: &str| {
+        props
+            .iter()
+            .filter(|(p, _)| p == k)
+            .map(|(_, v)| v.clone())
+            .collect::<Vec<_>>()
+    };
     m.title = first("dc:title");
     m.author = Some(all("dc:creator").join("; ")).filter(|s| !s.is_empty());
     m.subject = first("dc:description");
-    m.keywords = first("pdf:Keywords").map(|k| crate::formats::opc_props::split_keywords(&k)).unwrap_or_else(|| all("dc:subject"));
+    m.keywords = first("pdf:Keywords")
+        .map(|k| crate::formats::opc_props::split_keywords(&k))
+        .unwrap_or_else(|| all("dc:subject"));
     m.application = first("xmp:CreatorTool");
     m.created = first("xmp:CreateDate");
     m.modified = first("xmp:ModifyDate");
@@ -312,7 +370,10 @@ mod tests {
 
     #[test]
     fn dates_keep_their_precision_and_zone() {
-        assert_eq!(pdf_date("D:20130117173016-08'00'"), "2013-01-17T17:30:16-08:00");
+        assert_eq!(
+            pdf_date("D:20130117173016-08'00'"),
+            "2013-01-17T17:30:16-08:00"
+        );
         assert_eq!(pdf_date("D:20130117173016Z"), "2013-01-17T17:30:16Z");
         assert_eq!(pdf_date("D:2013"), "2013");
         assert_eq!(pdf_date("D:201301"), "2013-01");
@@ -323,7 +384,10 @@ mod tests {
 
     #[test]
     fn text_strings_by_their_mark() {
-        assert_eq!(decode_text_string(&[0xFE, 0xFF, 0x04, 0x1F, 0x04, 0x40]), "Пр");
+        assert_eq!(
+            decode_text_string(&[0xFE, 0xFF, 0x04, 0x1F, 0x04, 0x40]),
+            "Пр"
+        );
         assert_eq!(decode_text_string(&[0xEF, 0xBB, 0xBF, 0xC3, 0xA9]), "é");
         assert_eq!(decode_text_string(b"caf\xE9 \x84 \x93x"), "café — ﬁx");
     }
@@ -341,17 +405,31 @@ mod tests {
         assert_eq!(xmp.custom["producer"], "P");
         assert_eq!(stamp.as_deref(), Some("2020-01-01T00:00:00Z"));
         // Info saved one minute later, in another zone: Info is authoritative.
-        let info = |m: &str| Metadata { title: Some("Info title".into()), modified: Some(m.into()), ..Metadata::default() };
+        let info = |m: &str| Metadata {
+            title: Some("Info title".into()),
+            modified: Some(m.into()),
+            ..Metadata::default()
+        };
         let later = utc_key("2019-12-31T19:01:00-05:00") > utc_key("2020-01-01T00:00:00Z");
         assert!(later);
         let m = merge(info("2019-12-31T19:01:00-05:00"), xmp.clone());
         assert_eq!(m.title.as_deref(), Some("Info title"));
-        assert_eq!(m.application.as_deref(), Some("T"), "the loser still fills gaps");
+        assert_eq!(
+            m.application.as_deref(),
+            Some("T"),
+            "the loser still fills gaps"
+        );
         // Info saved earlier: XMP is authoritative.
         assert!(utc_key("2019-12-31T18:59:00-05:00") < utc_key("2020-01-01T00:00:00Z"));
         // Minute precision with a zone, fractional seconds.
-        assert_eq!(utc_key("2020-02-27T10:01-06:00"), utc_key("2020-02-27T16:01:00Z"));
-        assert_eq!(utc_key("2020-02-27T16:01:00.250Z"), utc_key("2020-02-27T16:01:00Z"));
+        assert_eq!(
+            utc_key("2020-02-27T10:01-06:00"),
+            utc_key("2020-02-27T16:01:00Z")
+        );
+        assert_eq!(
+            utc_key("2020-02-27T16:01:00.250Z"),
+            utc_key("2020-02-27T16:01:00Z")
+        );
         assert_eq!(utc_key("2020-02-27"), utc_key("2020-02-27T00:00:00Z"));
         assert_eq!(merge(xmp, info("x")).title.as_deref(), Some("XMP title"));
     }
@@ -363,6 +441,10 @@ mod tests {
             b.extend(c.to_be_bytes());
         }
         assert_eq!(decode_text_string(&b), "Hello");
-        assert_eq!(decode_text_string(b"\x1Ba"), "\u{2D9}a", "0x1B is a character in PDFDocEncoding");
+        assert_eq!(
+            decode_text_string(b"\x1Ba"),
+            "\u{2D9}a",
+            "0x1B is a character in PDFDocEncoding"
+        );
     }
 }

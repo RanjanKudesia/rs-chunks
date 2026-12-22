@@ -172,4 +172,3 @@ pub(super) fn read_zip_entry<R: Read + std::io::Seek>(
         Err(e) => Err(format!("Failed to open {name}: {e}")),
     }
 }
-

@@ -21,11 +21,20 @@ use super::images_rels::image_hash_name;
 /// it keeps its placeholder.
 pub(super) fn image_slots(b: &DocxBlock) -> Vec<(Option<String>, Option<String>)> {
     if b.images.is_empty() {
-        return if b.has_drawing { vec![(b.image_rid.clone(), b.image_alt.clone())] } else { Vec::new() };
+        return if b.has_drawing {
+            vec![(b.image_rid.clone(), b.image_alt.clone())]
+        } else {
+            Vec::new()
+        };
     }
     b.images
         .iter()
-        .map(|(rid, alt)| (Some(rid.clone()), alt.clone().or_else(|| b.image_alt.clone())))
+        .map(|(rid, alt)| {
+            (
+                Some(rid.clone()),
+                alt.clone().or_else(|| b.image_alt.clone()),
+            )
+        })
         .collect()
 }
 
@@ -40,7 +49,11 @@ pub(super) fn extract_named<R: Read + Seek>(
 ) -> Option<String> {
     let zip_path = image_rids_map.get(rid)?;
     let mut bytes = Vec::new();
-    archive.by_name(zip_path).ok()?.read_to_end(&mut bytes).ok()?;
+    archive
+        .by_name(zip_path)
+        .ok()?
+        .read_to_end(&mut bytes)
+        .ok()?;
     let name = image_hash_name(&bytes, zip_path)?;
     if !out.iter().any(|(n, _)| n == &name) {
         out.push((name.clone(), bytes));

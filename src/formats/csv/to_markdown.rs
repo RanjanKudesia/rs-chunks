@@ -23,7 +23,8 @@ pub fn csv_to_markdown_from_bytes(
     delimiter: Option<u8>,
     encoding: &str,
 ) -> Result<String> {
-    let table = super::table::Table::from_bytes(data, delimiter, encoding).map_err(ChunkError::Parse)?;
+    let table =
+        super::table::Table::from_bytes(data, delimiter, encoding).map_err(ChunkError::Parse)?;
     Ok(markdown_from_table(table))
 }
 

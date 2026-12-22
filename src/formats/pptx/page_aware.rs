@@ -3,9 +3,7 @@
 /// pages, so `paragraphs_per_page` is interpreted as `slides_per_chunk`.
 use serde_json::json;
 
-use super::common::{
-    ChunkRecordInput, ContentType,
-};
+use super::common::{ChunkRecordInput, ContentType};
 
 pub fn build_page_aware_chunks(
     src: &super::source::Source,

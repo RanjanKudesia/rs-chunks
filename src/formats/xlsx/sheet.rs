@@ -2,8 +2,8 @@ use calamine::Data;
 use serde_json::json;
 
 use super::common::{
-    cell_to_string, detect_header_row, row_is_empty_public,
-    serialize_row_kv, serialize_row_values_public, split_content_lines, XlsxChunkRecord, CT_SHEET,
+    cell_to_string, detect_header_row, row_is_empty_public, serialize_row_kv,
+    serialize_row_values_public, split_content_lines, XlsxChunkRecord, CT_SHEET,
 };
 
 fn row_slice_with_fill(row: &[Data], col_count: usize) -> Vec<Data> {

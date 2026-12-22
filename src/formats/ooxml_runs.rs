@@ -224,9 +224,11 @@ fn open_at_end(s: &str, mut open: Option<usize>) -> Option<usize> {
         let before = s[..start].chars().next_back();
         let after = s[i..].chars().next();
         let opens = after.is_some_and(|a| !a.is_whitespace())
-            && (after.is_some_and(|a| !punct(a)) || before.is_none_or(|b| b.is_whitespace() || punct(b)));
+            && (after.is_some_and(|a| !punct(a))
+                || before.is_none_or(|b| b.is_whitespace() || punct(b)));
         let closes = before.is_some_and(|b| !b.is_whitespace())
-            && (before.is_some_and(|b| !punct(b)) || after.is_none_or(|a| a.is_whitespace() || punct(a)));
+            && (before.is_some_and(|b| !punct(b))
+                || after.is_none_or(|a| a.is_whitespace() || punct(a)));
         match open {
             Some(m) if m == n && closes => open = None,
             None if (1..=3).contains(&n) && opens => open = Some(n),
@@ -252,7 +254,11 @@ mod tests {
     #[test]
     fn a_word_split_across_runs_stays_one_word() {
         // poi_WordWithAttachments.docx: three bold runs of one word.
-        let r = runs(&[("юбо", true, false), ("қ", true, false), ("риш", true, false)]);
+        let r = runs(&[
+            ("юбо", true, false),
+            ("қ", true, false),
+            ("риш", true, false),
+        ]);
         assert_eq!(r.segments(), ["**юбоқриш**"]);
         // ole_05_dde-test.docm: the full stop is its own run.
         let r = runs(&[("Hope this works", false, false), (".", false, false)]);
@@ -263,7 +269,11 @@ mod tests {
     fn markers_wrap_the_words_not_the_spaces() {
         let r = runs(&[("Bold ", true, false), ("text", false, false)]);
         assert_eq!(r.segments(), ["**Bold** text"]);
-        let r = runs(&[("see ", false, false), (" this", false, true), (" now", false, false)]);
+        let r = runs(&[
+            ("see ", false, false),
+            (" this", false, true),
+            (" now", false, false),
+        ]);
         assert_eq!(r.segments(), ["see *this* now"]);
         let r = runs(&[("both", true, true)]);
         assert_eq!(r.segments(), ["***both***"]);
@@ -271,7 +281,11 @@ mod tests {
 
     #[test]
     fn whitespace_only_runs_are_never_wrapped() {
-        let r = runs(&[("a", false, false), ("\t", true, false), ("b", false, false)]);
+        let r = runs(&[
+            ("a", false, false),
+            ("\t", true, false),
+            ("b", false, false),
+        ]);
         assert_eq!(r.segments(), ["a\tb"]);
     }
 
@@ -287,7 +301,10 @@ mod tests {
 
     #[test]
     fn spaces_collapse_edges_trim_and_empty_segments_drop() {
-        let r = runs(&[("  нами –  придут \t", false, false), ("\n\n", false, false)]);
+        let r = runs(&[
+            ("  нами –  придут \t", false, false),
+            ("\n\n", false, false),
+        ]);
         assert_eq!(r.segments(), ["нами – придут"]);
         assert!(Runs::default().segments().is_empty());
     }
@@ -295,7 +312,10 @@ mod tests {
     #[test]
     fn a_cut_inside_emphasis_is_closed_and_reopened() {
         // poi_bug65649.docx, sentence mode after a split at "1.".
-        let mut p = vec!["**1.".to_string(), "ПРЕДМЕТ КОНТРАКТА** 1.1. По Контракту".to_string()];
+        let mut p = vec![
+            "**1.".to_string(),
+            "ПРЕДМЕТ КОНТРАКТА** 1.1. По Контракту".to_string(),
+        ];
         super::rebalance_emphasis(&mut p);
         assert_eq!(p, ["**1.**", "**ПРЕДМЕТ КОНТРАКТА** 1.1. По Контракту"]);
         let mut p = vec!["*a. b.".to_string(), "c.".to_string(), "d* e".to_string()];
@@ -313,7 +333,10 @@ mod tests {
     #[test]
     fn open_state_never_crosses_a_line() {
         // A stray literal `*` on one line of a multi-paragraph section piece.
-        let mut p = vec!["Sagittarius A *) is\n**next** line".to_string(), "more".to_string()];
+        let mut p = vec![
+            "Sagittarius A *) is\n**next** line".to_string(),
+            "more".to_string(),
+        ];
         super::rebalance_emphasis(&mut p);
         assert_eq!(p, ["Sagittarius A *) is\n**next** line", "more"]);
     }

@@ -19,7 +19,11 @@ pub(crate) fn document(pkg: &EpubPackage) -> Document {
     for (i, c) in chapters_of(pkg).into_iter().enumerate() {
         let number = i as u32 + 1;
         b.push(&c.blocks, Some(number));
-        chapters.push(Chapter { number, href: c.href, navigation: c.navigation });
+        chapters.push(Chapter {
+            number,
+            href: c.href,
+            navigation: c.navigation,
+        });
     }
     let mut metadata = Metadata {
         title: pkg.title.clone(),
@@ -43,7 +47,14 @@ pub(crate) fn document(pkg: &EpubPackage) -> Document {
     if let serde_json::Value::Object(map) = custom {
         metadata.custom = map;
     }
-    let mut doc = Document { schema: SCHEMA.into(), format: "epub".into(), metadata, pagination: None, blocks: b.out, annotations: Default::default() };
+    let mut doc = Document {
+        schema: SCHEMA.into(),
+        format: "epub".into(),
+        metadata,
+        pagination: None,
+        blocks: b.out,
+        annotations: Default::default(),
+    };
     doc.annotations.chapters = chapters;
     doc
 }

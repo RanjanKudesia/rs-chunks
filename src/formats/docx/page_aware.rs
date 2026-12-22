@@ -37,7 +37,9 @@ fn build_page_aware_chunks(
             PageBreakSignal::Explicit => Some(PageBreakSignal::Explicit),
             PageBreakSignal::Section => Some(PageBreakSignal::Section),
             PageBreakSignal::Rendered => Some(PageBreakSignal::Rendered),
-            PageBreakSignal::None if page.len() + 1 >= paragraphs_per_page => Some(PageBreakSignal::None),
+            PageBreakSignal::None if page.len() + 1 >= paragraphs_per_page => {
+                Some(PageBreakSignal::None)
+            }
             PageBreakSignal::None => None,
         };
         page.push(event);
@@ -77,20 +79,32 @@ fn build_layout_pages(events: Vec<ParagraphEvent>) -> Vec<ChunkRecordInput> {
         page.push(event);
     }
     if !page.is_empty() {
-        chunks.extend(page_chunks(&page, page_number as usize, PageBreakSignal::None));
+        chunks.extend(page_chunks(
+            &page,
+            page_number as usize,
+            PageBreakSignal::None,
+        ));
     }
     chunks
 }
 
 /// One page's chunks, its statistics computed from its events.
-fn page_chunks(page: &[ParagraphEvent], page_number: usize, signal: PageBreakSignal) -> Vec<ChunkRecordInput> {
+fn page_chunks(
+    page: &[ParagraphEvent],
+    page_number: usize,
+    signal: PageBreakSignal,
+) -> Vec<ChunkRecordInput> {
     let headings: Vec<Value> = page
         .iter()
         .filter(|e| e.is_heading)
         .map(|e| json!({ "level": e.heading_level, "text": e.text }))
         .collect();
-    let section_heading_level = page.iter().find(|e| e.is_heading).and_then(|e| e.heading_level);
-    let paragraphs: Vec<(usize, &str)> = page.iter().map(|e| (e.json_id, e.text.as_str())).collect();
+    let section_heading_level = page
+        .iter()
+        .find(|e| e.is_heading)
+        .and_then(|e| e.heading_level);
+    let paragraphs: Vec<(usize, &str)> =
+        page.iter().map(|e| (e.json_id, e.text.as_str())).collect();
     build_page_chunk(
         &paragraphs,
         page_number,
@@ -115,7 +129,11 @@ fn build_page_chunk(
     list_item_count: usize,
     table_count: usize,
 ) -> Vec<ChunkRecordInput> {
-    let content = paragraphs.iter().map(|p| p.1).collect::<Vec<_>>().join("\n\n");
+    let content = paragraphs
+        .iter()
+        .map(|p| p.1)
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let pieces = split_page_content(&content, MAX_PAGE_AWARE_CHUNK_CHARS);
     let total = pieces.len();
     let ids = split_ids(paragraphs, &pieces);

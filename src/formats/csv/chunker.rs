@@ -3,10 +3,7 @@
 
 use serde_json::json;
 
-use super::common::{
-    serialize_row_kv, serialize_row_values,
-    CsvChunkRecord, CT_ROW_GROUP,
-};
+use super::common::{serialize_row_kv, serialize_row_values, CsvChunkRecord, CT_ROW_GROUP};
 
 pub(crate) fn normalize_headers(mut headers: Vec<String>, width: usize) -> Vec<String> {
     if headers.len() < width {

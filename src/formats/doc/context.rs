@@ -103,7 +103,11 @@ pub(crate) fn position(paragraphs: Vec<DocParagraph>) -> Vec<Positioned> {
                 next += 1;
                 next - 1
             };
-            Positioned { json_id: paragraph.block.unwrap_or(json_id), paragraph, context }
+            Positioned {
+                json_id: paragraph.block.unwrap_or(json_id),
+                paragraph,
+                context,
+            }
         })
         .collect()
 }

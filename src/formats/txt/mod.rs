@@ -53,10 +53,23 @@ fn build_records(
         sentences_per_chunk,
         paragraphs_per_page,
     )?;
-    if !matches!(normalized, "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window") {
-        return Err(ChunkError::InvalidArg(format!("Unknown TXT mode: {normalized}")));
+    if !matches!(
+        normalized,
+        "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window"
+    ) {
+        return Err(ChunkError::InvalidArg(format!(
+            "Unknown TXT mode: {normalized}"
+        )));
     }
-    records_from_text(&crate::text_encoding::decode_text(bytes).0, normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page, None)
+    records_from_text(
+        &crate::text_encoding::decode_text(bytes).0,
+        normalized,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+        None,
+    )
 }
 
 /// One dispatch over the decoded text — from the bytes, or rebuilt from a
@@ -80,7 +93,12 @@ fn records_from_text(
         Some(at) => {
             let (blocks, _) = common::bounded_blocks(split.clone());
             let contents: Vec<&str> = split.iter().map(String::as_str).collect();
-            let ids = crate::formats::md::origins::ids_at(text, &contents, blocks.iter().map(|b| (b.source, b.content.as_str())), at);
+            let ids = crate::formats::md::origins::ids_at(
+                text,
+                &contents,
+                blocks.iter().map(|b| (b.source, b.content.as_str())),
+                at,
+            );
             (blocks, ids)
         }
         None => {
@@ -94,13 +112,21 @@ fn records_from_text(
         "semantic" => semantic::build_semantic_chunks(blocks),
         "sentence" => sentence::build_sentence_chunks(blocks, sentences_per_chunk),
         "page_aware" => page_aware::build_page_aware_chunks(blocks, paragraphs_per_page),
-        "sliding_window" => sliding_window::build_sliding_window_chunks(blocks, window_size, overlap),
+        "sliding_window" => {
+            sliding_window::build_sliding_window_chunks(blocks, window_size, overlap)
+        }
         _ => structural::build_chunks_from_txt_bytes(blocks),
     }
     .map_err(ChunkError::Parse)
     .map(|mut records| {
         for r in &mut records {
-            crate::shared::put_blocks(&mut r.metadata, r.blocks.iter().flat_map(|&s| ids[s].iter().copied()).collect());
+            crate::shared::put_blocks(
+                &mut r.metadata,
+                r.blocks
+                    .iter()
+                    .flat_map(|&s| ids[s].iter().copied())
+                    .collect(),
+            );
         }
         records
     })
@@ -161,13 +187,36 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    let normalized = if mode == "default" { "structural" } else { mode };
-    crate::options::validate_mode_args(normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
-    if !matches!(normalized, "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window") {
-        return Err(ChunkError::InvalidArg(format!("Unknown TXT mode: {normalized}")));
+    let normalized = if mode == "default" {
+        "structural"
+    } else {
+        mode
+    };
+    crate::options::validate_mode_args(
+        normalized,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    if !matches!(
+        normalized,
+        "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window"
+    ) {
+        return Err(ChunkError::InvalidArg(format!(
+            "Unknown TXT mode: {normalized}"
+        )));
     }
     let (text, at) = crate::formats::md::lower::body_with_origins(&doc.blocks);
-    Ok(records_to_chunks(records_from_text(&text, normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page, Some(&at))?))
+    Ok(records_to_chunks(records_from_text(
+        &text,
+        normalized,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+        Some(&at),
+    )?))
 }
 
 /// Markdown for a plain-text structured document: its text.

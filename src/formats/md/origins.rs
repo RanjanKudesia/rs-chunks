@@ -50,7 +50,9 @@ pub(crate) fn starts(body: &str, blocks: &[&str]) -> Vec<usize> {
         .iter()
         .map(|b| {
             let first = b.lines().next().unwrap_or("").trim();
-            let start = (cursor..lines.len()).find(|&j| lines[j].trim() == first).unwrap_or(cursor);
+            let start = (cursor..lines.len())
+                .find(|&j| lines[j].trim() == first)
+                .unwrap_or(cursor);
             cursor = start + b.lines().count().max(1);
             offsets.get(start).copied().unwrap_or(body.len())
         })
@@ -74,7 +76,12 @@ fn places(text: &str, contents: &[&str]) -> Vec<(usize, usize)> {
 
 /// The ids of `text` behind each piece: `pieces` are the parsed blocks
 /// (`contents`) after size bounding, each with the block it is a piece of.
-pub(crate) fn ids_at<'a>(text: &str, contents: &[&str], pieces: impl Iterator<Item = (usize, &'a str)>, origins: &[Origin]) -> Vec<Vec<usize>> {
+pub(crate) fn ids_at<'a>(
+    text: &str,
+    contents: &[&str],
+    pieces: impl Iterator<Item = (usize, &'a str)>,
+    origins: &[Origin],
+) -> Vec<Vec<usize>> {
     let places = places(text, contents);
     let pieces: Vec<(usize, usize)> = pieces.map(|(source, piece)| (source, ink(piece))).collect();
     // Pieces cut a block up in order; one that repeats something (a table's
@@ -89,12 +96,21 @@ pub(crate) fn ids_at<'a>(text: &str, contents: &[&str], pieces: impl Iterator<It
             if source != current {
                 (current, at) = (source, start);
             }
-            let (from, to) = if sizes[source] == end - start { (at, at + n) } else { (start, end) };
+            let (from, to) = if sizes[source] == end - start {
+                (at, at + n)
+            } else {
+                (start, end)
+            };
             at += n;
             while origins.get(first).is_some_and(|o| o.end <= start) {
                 first += 1;
             }
-            origins[first..].iter().take_while(|o| o.start < to).filter(|o| o.end > from && o.start < o.end).map(|o| o.id).collect()
+            origins[first..]
+                .iter()
+                .take_while(|o| o.start < to)
+                .filter(|o| o.end > from && o.start < o.end)
+                .map(|o| o.id)
+                .collect()
         })
         .collect()
 }
@@ -104,7 +120,11 @@ pub(crate) fn ids_at<'a>(text: &str, contents: &[&str], pieces: impl Iterator<It
 fn own_origins(raw: &str) -> Vec<Origin> {
     let blocks = super::common::parse_markdown_blocks_unbounded(raw);
     let contents: Vec<&str> = blocks.iter().map(|b| b.content.as_str()).collect();
-    places(raw, &contents).into_iter().zip(own_ids(&blocks)).map(|((start, end), id)| Origin { start, end, id }).collect()
+    places(raw, &contents)
+        .into_iter()
+        .zip(own_ids(&blocks))
+        .map(|((start, end), id)| Origin { start, end, id })
+        .collect()
 }
 
 /// Ids as `json::Builder` gives them: one per block, and a list's items take
@@ -112,7 +132,11 @@ fn own_origins(raw: &str) -> Vec<Origin> {
 fn own_ids(blocks: &[MdBlock]) -> impl Iterator<Item = usize> + '_ {
     blocks.iter().scan(0, |next, b| {
         let id = *next;
-        *next += 1 + if b.block_type == MdBlockType::List { b.content.lines().count() } else { 0 };
+        *next += 1 + if b.block_type == MdBlockType::List {
+            b.content.lines().count()
+        } else {
+            0
+        };
         Some(id)
     })
 }
@@ -130,7 +154,16 @@ impl BlockIds {
             BlockIds::At(o) => o.clone(),
         };
         let lost = ink(raw).saturating_sub(ink(text));
-        BlockIds::At(origins.into_iter().map(|o| Origin { start: o.start.saturating_sub(lost), end: o.end.saturating_sub(lost), id: o.id }).collect())
+        BlockIds::At(
+            origins
+                .into_iter()
+                .map(|o| Origin {
+                    start: o.start.saturating_sub(lost),
+                    end: o.end.saturating_sub(lost),
+                    id: o.id,
+                })
+                .collect(),
+        )
     }
 
     /// Parse `text` and size-bound its blocks, with the ids behind each.
@@ -147,7 +180,12 @@ impl BlockIds {
             BlockIds::At(origins) => {
                 let blocks = bounded(unbounded.clone(), 0);
                 let contents: Vec<&str> = unbounded.iter().map(|b| b.content.as_str()).collect();
-                let ids = ids_at(text, &contents, blocks.iter().map(|b| (b.source, b.content.as_str())), origins);
+                let ids = ids_at(
+                    text,
+                    &contents,
+                    blocks.iter().map(|b| (b.source, b.content.as_str())),
+                    origins,
+                );
                 (blocks, Some(ids))
             }
         }
@@ -173,7 +211,11 @@ impl Assembled {
     pub(crate) fn place(&mut self, piece: &str, ids: impl IntoIterator<Item = usize>) {
         let start = self.inked;
         self.inked += ink(piece);
-        self.origins.extend(ids.into_iter().map(|id| Origin { start, end: self.inked, id }));
+        self.origins.extend(ids.into_iter().map(|id| Origin {
+            start,
+            end: self.inked,
+            id,
+        }));
     }
 }
 
@@ -188,10 +230,23 @@ mod tests {
         a.push("Intro\n", [7]);
         a.push("Body text\n\n", [9]);
         a.push("- item\n", [12]);
-        let ids = |pieces: &[(usize, &'static str)]| ids_at(&a.text, &["Intro\nBody text", "- item"], pieces.iter().copied(), &a.origins);
-        assert_eq!(ids(&[(0, "Intro\nBody text"), (1, "- item")]), [vec![7, 9], vec![12]]);
+        let ids = |pieces: &[(usize, &'static str)]| {
+            ids_at(
+                &a.text,
+                &["Intro\nBody text", "- item"],
+                pieces.iter().copied(),
+                &a.origins,
+            )
+        };
+        assert_eq!(
+            ids(&[(0, "Intro\nBody text"), (1, "- item")]),
+            [vec![7, 9], vec![12]]
+        );
         // Cut by size: each piece names only what it holds.
-        assert_eq!(ids(&[(0, "Intro"), (0, "Body text"), (1, "- item")]), [vec![7], vec![9], vec![12]]);
+        assert_eq!(
+            ids(&[(0, "Intro"), (0, "Body text"), (1, "- item")]),
+            [vec![7], vec![9], vec![12]]
+        );
     }
 
     #[test]
@@ -199,7 +254,16 @@ mod tests {
         let raw = "---\ntitle: X\n---\n\nOne.\n\nTwo.\n";
         let body = "\nOne.\n\nTwo.\n";
         let ids = BlockIds::Own.for_body(raw, body);
-        let own: Vec<usize> = super::super::json::blocks(raw).iter().rev().take(2).rev().map(|b| b.common().id).collect();
-        assert_eq!(ids.parse(body).1.unwrap(), own.iter().map(|id| vec![*id]).collect::<Vec<_>>());
+        let own: Vec<usize> = super::super::json::blocks(raw)
+            .iter()
+            .rev()
+            .take(2)
+            .rev()
+            .map(|b| b.common().id)
+            .collect();
+        assert_eq!(
+            ids.parse(body).1.unwrap(),
+            own.iter().map(|id| vec![*id]).collect::<Vec<_>>()
+        );
     }
 }

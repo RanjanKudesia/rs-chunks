@@ -29,7 +29,12 @@ pub(crate) enum Item {
 
 /// Render one page. `items` must already be in reading order.
 pub(crate) fn page(items: &[Item]) -> String {
-    items.iter().map(part).filter(|t| !t.trim().is_empty()).collect::<Vec<_>>().join("\n\n")
+    items
+        .iter()
+        .map(part)
+        .filter(|t| !t.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// One item as the page shows it; blank for one that shows nothing.

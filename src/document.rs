@@ -23,7 +23,9 @@ fn schema_of<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     if s == SCHEMA {
         Ok(s)
     } else {
-        Err(serde::de::Error::custom(format!("unsupported schema '{s}' (expected '{SCHEMA}')")))
+        Err(serde::de::Error::custom(format!(
+            "unsupported schema '{s}' (expected '{SCHEMA}')"
+        )))
     }
 }
 
@@ -32,7 +34,9 @@ fn basis_of<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     if ["layout", "breaks", "physical"].contains(&s.as_str()) {
         Ok(s)
     } else {
-        Err(serde::de::Error::custom(format!("unknown pagination basis '{s}'")))
+        Err(serde::de::Error::custom(format!(
+            "unknown pagination basis '{s}'"
+        )))
     }
 }
 
@@ -184,7 +188,11 @@ pub struct Span {
 impl Span {
     /// True when the span carries nothing beyond its text.
     pub fn is_plain(&self) -> bool {
-        *self == Span { text: self.text.clone(), ..Span::default() }
+        *self
+            == Span {
+                text: self.text.clone(),
+                ..Span::default()
+            }
     }
 }
 

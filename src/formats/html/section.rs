@@ -7,8 +7,8 @@
 use serde_json::json;
 
 use super::common::{
-    current_section_level, heading_path_strings,
-    split_at_sentences, update_heading_stack, ChunkRecordInput, ContentType, HtmlBlockType,
+    current_section_level, heading_path_strings, split_at_sentences, update_heading_stack,
+    ChunkRecordInput, ContentType, HtmlBlockType,
 };
 
 const MAX_SECTION_CHARS: usize = 2000;
@@ -139,7 +139,9 @@ fn block_type_str(bt: HtmlBlockType) -> &'static str {
     }
 }
 
-pub fn build_section_chunks(blocks: Vec<super::common::HtmlBlock>) -> Result<Vec<ChunkRecordInput>, String> {
+pub fn build_section_chunks(
+    blocks: Vec<super::common::HtmlBlock>,
+) -> Result<Vec<ChunkRecordInput>, String> {
     let total = blocks.len();
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();

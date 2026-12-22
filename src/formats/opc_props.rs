@@ -144,7 +144,8 @@ fn apply_app(meta: &mut Metadata, xml: &str) {
             "Company" => meta.company = Some(text),
             "Template" => meta.template = Some(text),
             "AppVersion" => {
-                meta.custom.insert("app_version".into(), Value::String(text));
+                meta.custom
+                    .insert("app_version".into(), Value::String(text));
             }
             "Manager" => {
                 meta.custom.insert("manager".into(), Value::String(text));
@@ -225,8 +226,10 @@ mod tests {
 
     #[test]
     fn keywords_split_on_separators_but_not_spaces() {
-        assert_eq!(split_keywords("machine learning; RAG, chunking"),
-                   vec!["machine learning", "RAG", "chunking"]);
+        assert_eq!(
+            split_keywords("machine learning; RAG, chunking"),
+            vec!["machine learning", "RAG", "chunking"]
+        );
         assert!(split_keywords("  ").is_empty());
     }
 

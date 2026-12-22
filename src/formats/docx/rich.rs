@@ -190,7 +190,12 @@ impl Pager {
     /// all (then no block has a page and nothing is guessed).
     pub fn pagination(&self) -> Option<crate::document::Pagination> {
         (self.saw_rendered || self.saw_explicit).then(|| crate::document::Pagination {
-            basis: if self.saw_rendered { "layout" } else { "breaks" }.into(),
+            basis: if self.saw_rendered {
+                "layout"
+            } else {
+                "breaks"
+            }
+            .into(),
             pages: self.pages(),
             estimated: true,
         })
@@ -225,20 +230,33 @@ mod tests {
     use super::*;
 
     fn span(t: &str, bold: bool) -> RichSpan {
-        RichSpan { text: t.into(), bold, ..RichSpan::default() }
+        RichSpan {
+            text: t.into(),
+            bold,
+            ..RichSpan::default()
+        }
     }
 
     #[test]
     fn split_word_rejoins_without_a_phantom_space() {
         // poi_drawing.docx: "П" + "ОЛИТ" + ".Р" + "У" all bold.
-        let out = coalesce(vec![span("П", true), span("ОЛИТ", true), span(".Р", true), span("У", true)]);
+        let out = coalesce(vec![
+            span("П", true),
+            span("ОЛИТ", true),
+            span(".Р", true),
+            span("У", true),
+        ]);
         assert_eq!(out, vec![span("ПОЛИТ.РУ", true)]);
     }
 
     #[test]
     fn superscript_stays_its_own_span() {
         // poi_02_45690.docm: "1×10" + superscript "7" is 10⁷, not 107.
-        let sup = RichSpan { text: "7".into(), superscript: true, ..RichSpan::default() };
+        let sup = RichSpan {
+            text: "7".into(),
+            superscript: true,
+            ..RichSpan::default()
+        };
         let out = coalesce(vec![span("1×10", false), sup.clone()]);
         assert_eq!(out.len(), 2);
         assert_eq!(out[1], sup);

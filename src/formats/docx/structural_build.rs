@@ -83,7 +83,11 @@ pub(super) fn build_chunks_from_elements(
                     for b in &bullets {
                         collect_element_refs(b, footnote_map, endnote_map, &mut fns, &mut ens);
                     }
-                    let list_text = bullets.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
+                    let list_text = bullets
+                        .iter()
+                        .map(|b| b.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
                     chunks.push(ChunkRecordInput {
                         content_type: ContentType::BulletNumberedList,
                         content: list_text,
@@ -278,7 +282,11 @@ pub(super) fn flush_outside_shorts(
         return;
     }
 
-    let joined = outside_short_parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join(" ");
+    let joined = outside_short_parts
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
     let merged = joined.trim().to_string();
     // Where each block's text sits in `merged`.
     let mut spans: Vec<(Range<usize>, usize)> = Vec::new();
@@ -304,9 +312,20 @@ pub(super) fn flush_outside_shorts(
     }
 
     // Windows overlap, so ids come from where each one sits.
-    for (idx, range) in recursive_char_ranges(&merged, SHORT_AGGREGATE_CHUNK_SIZE, SHORT_AGGREGATE_CHUNK_OVERLAP).into_iter().enumerate() {
+    for (idx, range) in recursive_char_ranges(
+        &merged,
+        SHORT_AGGREGATE_CHUNK_SIZE,
+        SHORT_AGGREGATE_CHUNK_OVERLAP,
+    )
+    .into_iter()
+    .enumerate()
+    {
         let (from, to) = (range.start + lead, range.end + lead);
-        let ids = spans.iter().filter(|(s, _)| s.start < to && from < s.end).map(|(_, id)| *id).collect();
+        let ids = spans
+            .iter()
+            .filter(|(s, _)| s.start < to && from < s.end)
+            .map(|(_, id)| *id)
+            .collect();
         let (chunk_fns, chunk_ens): NoteSlices = if idx == 0 {
             (fns.as_slice(), ens.as_slice())
         } else {
@@ -315,7 +334,15 @@ pub(super) fn flush_outside_shorts(
         chunks.push(ChunkRecordInput {
             content_type: ContentType::ShortDisconnectedParagraph,
             content: merged[range].to_string(),
-            metadata: base_chunk_metadata(None, None, chunk_fns, chunk_ens, doc_metadata, page, ids),
+            metadata: base_chunk_metadata(
+                None,
+                None,
+                chunk_fns,
+                chunk_ens,
+                doc_metadata,
+                page,
+                ids,
+            ),
         });
     }
 }
@@ -368,7 +395,12 @@ pub(super) fn flush_section(
         }
     }
 
-    let text_of = |e: &[&DocumentElement], sep| e.iter().map(|e| e.text.as_str()).collect::<Vec<_>>().join(sep);
+    let text_of = |e: &[&DocumentElement], sep| {
+        e.iter()
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>()
+            .join(sep)
+    };
     let mut combined = text_of(&lines, "\n");
     if !shorts.is_empty() {
         if !lines.is_empty() {
@@ -395,9 +427,14 @@ pub(super) fn flush_section(
         // Tables are not affected — they never enter `section_parts`; the table
         // arm flushes the pending section and pushes its own chunk. `table` is
         // documented as "kept whole", the same rule that protects CSV rows.
-        let mut parts = crate::shared::split_block_on_lines_and_sentences(&combined, MAX_SECTION_CHARS);
+        let mut parts =
+            crate::shared::split_block_on_lines_and_sentences(&combined, MAX_SECTION_CHARS);
         super::runs::rebalance_emphasis(&mut parts);
-        let sources: Vec<(usize, &str)> = lines.iter().chain(&shorts).flat_map(|e| e.prov.parts(&e.text)).collect();
+        let sources: Vec<(usize, &str)> = lines
+            .iter()
+            .chain(&shorts)
+            .flat_map(|e| e.prov.parts(&e.text))
+            .collect();
         let ids = split_ids(&sources, &parts);
         for (part, ids) in parts.into_iter().zip(ids) {
             chunks.push(ChunkRecordInput {

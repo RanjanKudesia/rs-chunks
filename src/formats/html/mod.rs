@@ -61,11 +61,23 @@ fn build_records(
         sentences_per_chunk,
         paragraphs_per_page,
     )?;
-    if !matches!(normalized, "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window") {
-        return Err(ChunkError::InvalidArg(format!("Unknown HTML mode: {normalized}")));
+    if !matches!(
+        normalized,
+        "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window"
+    ) {
+        return Err(ChunkError::InvalidArg(format!(
+            "Unknown HTML mode: {normalized}"
+        )));
     }
-    records_from_blocks(blocks_of(bytes), normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
-        .map_err(ChunkError::Parse)
+    records_from_blocks(
+        blocks_of(bytes),
+        normalized,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
+    .map_err(ChunkError::Parse)
 }
 
 /// What every HTML mode and the markdown read: the text decoded, comments
@@ -85,7 +97,11 @@ pub(crate) fn blocks_of(bytes: &[u8]) -> Vec<common::HtmlBlock> {
 pub(crate) fn number(blocks: &mut [common::HtmlBlock], mut next: usize) -> usize {
     for b in blocks {
         b.id = next;
-        next += 1 + if b.block_type == common::HtmlBlockType::List { b.content.split('\n').count() } else { 0 };
+        next += 1 + if b.block_type == common::HtmlBlockType::List {
+            b.content.split('\n').count()
+        } else {
+            0
+        };
     }
     next
 }
@@ -106,7 +122,9 @@ pub(crate) fn records_from_blocks(
         "semantic" => semantic::build_semantic_chunks(blocks),
         "sentence" => sentence::build_sentence_chunks(blocks, sentences_per_chunk),
         "page_aware" => page_aware::build_page_aware_chunks(blocks, paragraphs_per_page),
-        "sliding_window" => sliding_window::build_sliding_window_chunks(blocks, window_size, overlap),
+        "sliding_window" => {
+            sliding_window::build_sliding_window_chunks(blocks, window_size, overlap)
+        }
         _ => structural::build_chunks_from_html_bytes(blocks),
     }?;
     for r in &mut records {
@@ -168,14 +186,36 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    let normalized = if mode == "default" { "structural" } else { mode };
-    crate::options::validate_mode_args(normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
-    if !matches!(normalized, "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window") {
-        return Err(ChunkError::InvalidArg(format!("Unknown HTML mode: {normalized}")));
+    let normalized = if mode == "default" {
+        "structural"
+    } else {
+        mode
+    };
+    crate::options::validate_mode_args(
+        normalized,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    if !matches!(
+        normalized,
+        "structural" | "section" | "semantic" | "sentence" | "page_aware" | "sliding_window"
+    ) {
+        return Err(ChunkError::InvalidArg(format!(
+            "Unknown HTML mode: {normalized}"
+        )));
     }
-    records_from_blocks(lower::html_blocks(&doc.blocks), normalized, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
-        .map(records_to_chunks)
-        .map_err(ChunkError::Parse)
+    records_from_blocks(
+        lower::html_blocks(&doc.blocks),
+        normalized,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
+    .map(records_to_chunks)
+    .map_err(ChunkError::Parse)
 }
 
 /// Markdown for an HTML structured document.

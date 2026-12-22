@@ -59,10 +59,11 @@ pub(super) enum Needs {
 
 impl Source {
     pub fn from_bytes(bytes: &[u8], needs: Needs) -> Result<Source, String> {
-        let mut archive =
-            ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
+        let mut archive = ZipArchive::new(Cursor::new(bytes))
+            .map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
         let numbered = matches!(needs, Needs::BlocksNumbered | Needs::Markdown);
-        let (mut blocks, pager, section_refs) = super::block_api::blocks_from_archive(&mut archive, false, numbered)?;
+        let (mut blocks, pager, section_refs) =
+            super::block_api::blocks_from_archive(&mut archive, false, numbered)?;
         if needs != Needs::Markdown {
             let mut numbering = None;
             super::provenance::assign_ids(&mut blocks, |b| match &b.number {
@@ -77,8 +78,11 @@ impl Source {
         let mut aux = Aux::default();
         if matches!(needs, Needs::Structural | Needs::Markdown) {
             let notes = |archive: &mut ZipArchive<Cursor<&[u8]>>, part: &str, tag: &str| {
-                read_zip_entry(archive, part, MAX_AUX_XML_BYTES)
-                    .map(|x| x.as_deref().map(|x| extract_notes_map(x, tag)).unwrap_or_default())
+                read_zip_entry(archive, part, MAX_AUX_XML_BYTES).map(|x| {
+                    x.as_deref()
+                        .map(|x| extract_notes_map(x, tag))
+                        .unwrap_or_default()
+                })
             };
             aux.footnotes = notes(&mut archive, "word/footnotes.xml", "footnote")?;
             aux.endnotes = notes(&mut archive, "word/endnotes.xml", "endnote")?;
@@ -91,13 +95,24 @@ impl Source {
                 aux.footer_text = running(&footers);
             }
             Needs::Markdown => {
-                let rels = read_zip_entry(&mut archive, "word/_rels/document.xml.rels", MAX_AUX_XML_BYTES)?;
-                aux.hyperlinks = rels.as_deref().map(super::to_markdown::parse_rels_xml).unwrap_or_default();
+                let rels = read_zip_entry(
+                    &mut archive,
+                    "word/_rels/document.xml.rels",
+                    MAX_AUX_XML_BYTES,
+                )?;
+                aux.hyperlinks = rels
+                    .as_deref()
+                    .map(super::to_markdown::parse_rels_xml)
+                    .unwrap_or_default();
                 let (headers, _) = read_sections(&mut archive, &section_refs);
                 aux.md_header = header_line(&headers);
             }
         }
-        Ok(Source { blocks, pagination: pager.pagination(), aux })
+        Ok(Source {
+            blocks,
+            pagination: pager.pagination(),
+            aux,
+        })
     }
 }
 
@@ -105,7 +120,8 @@ fn read_sections(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     refs: &[super::sections::SectionRefs],
 ) -> (Vec<HeaderFooter>, Vec<HeaderFooter>) {
-    let main = super::images_rels::resolve_main_part(archive).unwrap_or_else(|| "word/document.xml".into());
+    let main = super::images_rels::resolve_main_part(archive)
+        .unwrap_or_else(|| "word/document.xml".into());
     super::sections::resolve(archive, &main, refs)
 }
 

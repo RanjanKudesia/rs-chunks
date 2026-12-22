@@ -159,7 +159,9 @@ pub fn to_markdown_from_bytes(data: &[u8]) -> Result<String> {
 
 /// The structured document for an EPUB (`get_json`).
 pub fn to_document_from_bytes(data: &[u8]) -> Result<crate::document::Document> {
-    Ok(json::document(&parse(data.to_vec()).map_err(ChunkError::Parse)?))
+    Ok(json::document(
+        &parse(data.to_vec()).map_err(ChunkError::Parse)?,
+    ))
 }
 
 /// Chunk an EPUB structured document as [`chunk_from_bytes`] chunks the book.
@@ -171,17 +173,40 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    validate_args(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    validate_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     let (pkg, chapters) = lower::book(doc);
     let meta = extract::doc_metadata(&pkg, chapters.len());
-    let records = extract::chunk_chapters(&meta, chapters, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page).map_err(ChunkError::Parse)?;
-    Ok(records.into_iter().map(|r| Chunk::new(r.content, r.content_type.as_str(), r.metadata)).collect())
+    let records = extract::chunk_chapters(
+        &meta,
+        chapters,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
+    .map_err(ChunkError::Parse)?;
+    Ok(records
+        .into_iter()
+        .map(|r| Chunk::new(r.content, r.content_type.as_str(), r.metadata))
+        .collect())
 }
 
 /// Markdown for an EPUB structured document.
 pub fn markdown_from_document(doc: &crate::document::Document) -> String {
     let (pkg, chapters) = lower::book(doc);
-    extract::book_markdown(pkg.title.as_deref(), chapters.iter().map(|c| crate::formats::html::to_markdown::blocks_to_markdown(&c.blocks)))
+    extract::book_markdown(
+        pkg.title.as_deref(),
+        chapters
+            .iter()
+            .map(|c| crate::formats::html::to_markdown::blocks_to_markdown(&c.blocks)),
+    )
 }
 
 pub fn chunk_with_options(file_path: &str, opts: &ChunkOptions) -> Result<Vec<Chunk>> {

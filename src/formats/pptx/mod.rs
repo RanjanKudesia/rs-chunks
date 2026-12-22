@@ -20,9 +20,9 @@ mod semantic;
 mod sentence;
 mod slide_model;
 mod slide_walk;
-mod source;
 mod slide_xml;
 mod sliding_window;
+mod source;
 mod structural;
 mod text_split;
 mod to_markdown;
@@ -82,9 +82,23 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    check_mode(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
-    let src = source::Source::from_bytes(bytes, source::Needs::Chunks).map_err(ChunkError::Parse)?;
-    chunk_source(&src, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+    check_mode(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    let src =
+        source::Source::from_bytes(bytes, source::Needs::Chunks).map_err(ChunkError::Parse)?;
+    chunk_source(
+        &src,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
 }
 
 /// Chunk a PowerPoint structured document as [`chunk_from_bytes`] chunks the
@@ -97,8 +111,21 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    check_mode(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
-    chunk_source(&lower::source(doc), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+    check_mode(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    chunk_source(
+        &lower::source(doc),
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
 }
 
 /// Markdown for a PowerPoint structured document, as [`to_markdown_from_bytes`]
@@ -108,16 +135,26 @@ pub fn markdown_from_document(doc: &crate::document::Document) -> String {
 }
 
 /// The mode and its parameters, checked before the file is read.
-fn check_mode(mode: &str, window_size: usize, overlap: usize, sentences_per_chunk: usize, paragraphs_per_page: usize) -> Result<()> {
+fn check_mode(
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<()> {
     let bad = |m: &str| Err(ChunkError::InvalidArg(m.into()));
     match mode {
         "default" | "structural" | "section" | "semantic" => Ok(()),
         "sentence" if sentences_per_chunk == 0 => bad("sentences_per_chunk must be greater than 0"),
-        "page_aware" if paragraphs_per_page == 0 => bad("paragraphs_per_page must be greater than 0"),
+        "page_aware" if paragraphs_per_page == 0 => {
+            bad("paragraphs_per_page must be greater than 0")
+        }
         "sliding_window" if window_size == 0 => bad("window_size must be greater than 0"),
         "sliding_window" if overlap >= window_size => bad("overlap must be less than window_size"),
         "sentence" | "page_aware" | "sliding_window" => Ok(()),
-        other => Err(ChunkError::InvalidArg(format!("Unknown PPTX mode: {other}"))),
+        other => Err(ChunkError::InvalidArg(format!(
+            "Unknown PPTX mode: {other}"
+        ))),
     }
 }
 
@@ -214,7 +251,8 @@ pub fn chunk_with_images_from_bytes(
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
     let mut archive = common::open_pptx(bytes).map_err(ChunkError::Parse)?;
-    let src = source::Source::from_archive(&mut archive, source::Needs::MarkdownImages).map_err(ChunkError::Parse)?;
+    let src = source::Source::from_archive(&mut archive, source::Needs::MarkdownImages)
+        .map_err(ChunkError::Parse)?;
     let total_slides = src.slides.len();
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
     let mut chunks: Vec<Chunk> = Vec::new();
@@ -223,11 +261,16 @@ pub fn chunk_with_images_from_bytes(
     for s in &src.slides {
         for item in &s.walked.items {
             let (alt, rid) = match item {
-                slide_walk::Item::Picture { alt, rid: Some(rid) } => (alt.clone(), rid),
+                slide_walk::Item::Picture {
+                    alt,
+                    rid: Some(rid),
+                } => (alt.clone(), rid),
                 slide_walk::Item::Background { rid } => (None, rid),
                 _ => continue,
             };
-            let Some((name, data)) = source::Source::image_of(&mut archive, s, rid) else { continue };
+            let Some((name, data)) = source::Source::image_of(&mut archive, s, rid) else {
+                continue;
+            };
             if !image_out.iter().any(|(n, _)| n == &name) {
                 image_out.push((name.clone(), data));
             }

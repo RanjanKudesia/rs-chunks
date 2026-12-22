@@ -9,7 +9,9 @@
 
 use std::collections::HashMap;
 
-use super::archive::{collect_slide_names, find_notes_for_slide, open_pptx, read_zip_entry, PptxArchive};
+use super::archive::{
+    collect_slide_names, find_notes_for_slide, open_pptx, read_zip_entry, PptxArchive,
+};
 use super::md_blocks::{SlideBlock, SlideMarkdownContent};
 use super::slide_model::SlideContent;
 use super::slide_walk::{walk, Walked};
@@ -87,23 +89,48 @@ impl Source {
                 .and_then(|x| walk(&x).ok());
             let (links, images) = match needs {
                 Needs::Chunks => (HashMap::new(), HashMap::new()),
-                Needs::Markdown => (super::md_rels::parse_slide_rels(archive, name), HashMap::new()),
-                Needs::MarkdownImages => super::md_rels::parse_slide_rels_with_images(archive, name),
+                Needs::Markdown => (
+                    super::md_rels::parse_slide_rels(archive, name),
+                    HashMap::new(),
+                ),
+                Needs::MarkdownImages => {
+                    super::md_rels::parse_slide_rels_with_images(archive, name)
+                }
             };
-            slides.push(Slide { owners: None, number: *number, walked, diagrams, charts, notes, links, images });
+            slides.push(Slide {
+                owners: None,
+                number: *number,
+                walked,
+                diagrams,
+                charts,
+                notes,
+                links,
+                images,
+            });
         }
-        let sections = super::presentation::parse_presentation_sections(archive).unwrap_or_default();
+        let sections =
+            super::presentation::parse_presentation_sections(archive).unwrap_or_default();
         let title = match needs {
             Needs::Chunks => None,
-            Needs::Markdown | Needs::MarkdownImages => super::md_rels::extract_presentation_title(archive),
+            Needs::Markdown | Needs::MarkdownImages => {
+                super::md_rels::extract_presentation_title(archive)
+            }
         };
-        Ok(Source { slides, sections, title })
+        Ok(Source {
+            slides,
+            sections,
+            title,
+        })
     }
 
     /// A picture's image as `list_images` names it, with its bytes: `None`
     /// when the relationship or part is missing, or the type is not one we
     /// extract. Needs `Needs::MarkdownImages`.
-    pub fn image_of(archive: &mut PptxArchive, slide: &Slide, rid: &str) -> Option<(String, Vec<u8>)> {
+    pub fn image_of(
+        archive: &mut PptxArchive,
+        slide: &Slide,
+        rid: &str,
+    ) -> Option<(String, Vec<u8>)> {
         let path = slide.images.get(rid)?;
         let bytes = read_zip_entry(archive, path).ok()?;
         let name = super::md_rels::image_hash_name(&bytes, path)?;
@@ -117,7 +144,8 @@ impl Source {
             .iter()
             .map(|s| {
                 let mut c = super::slide_xml::content_of(&s.walked);
-                c.body_paragraphs.extend(s.diagrams.iter().flatten().cloned());
+                c.body_paragraphs
+                    .extend(s.diagrams.iter().flatten().cloned());
                 for rows in &s.charts {
                     c.body_paragraphs.push("Chart".to_string());
                     c.body_paragraphs.extend(rows.iter().map(|r| r.join(" | ")));
@@ -145,7 +173,12 @@ impl Source {
             .iter()
             .map(|s| {
                 let mut m = super::md_slide_parse::markdown_of(&s.walked, &s.links);
-                m.blocks.extend(s.diagrams.iter().flatten().map(|t| SlideBlock::paragraph(t.clone())));
+                m.blocks.extend(
+                    s.diagrams
+                        .iter()
+                        .flatten()
+                        .map(|t| SlideBlock::paragraph(t.clone())),
+                );
                 for rows in &s.charts {
                     m.blocks.push(SlideBlock::paragraph("Chart".to_string()));
                     m.blocks.push(SlideBlock::table(rows.clone(), true));
@@ -154,7 +187,13 @@ impl Source {
                     let text = super::md_slide_parse::markdown_of(n, &HashMap::new())
                         .blocks
                         .iter()
-                        .filter(|b| matches!(b.kind, super::md_blocks::BlockKind::Paragraph | super::md_blocks::BlockKind::ListItem))
+                        .filter(|b| {
+                            matches!(
+                                b.kind,
+                                super::md_blocks::BlockKind::Paragraph
+                                    | super::md_blocks::BlockKind::ListItem
+                            )
+                        })
                         .map(|b| b.text.as_str())
                         .filter(|t| !t.trim().is_empty())
                         .collect::<Vec<_>>()

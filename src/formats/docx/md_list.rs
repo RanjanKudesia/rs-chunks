@@ -25,7 +25,14 @@ impl MdList {
 
     /// `number`: Word's counter value for the item when its numbering is
     /// known; otherwise a local count is used (and restarts with the list).
-    pub(super) fn line(&mut self, num_id: u32, level: u8, ordered: bool, number: Option<u32>, text: &str) -> String {
+    pub(super) fn line(
+        &mut self,
+        num_id: u32,
+        level: u8,
+        ordered: bool,
+        number: Option<u32>,
+        text: &str,
+    ) -> String {
         // The parent is the nearest open item at a SHALLOWER level. A level
         // with none above it (a list that opens at "List Bullet 2") is a
         // top-level item: markdown has no way to nest under nothing.

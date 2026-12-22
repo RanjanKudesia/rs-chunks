@@ -10,24 +10,33 @@ use std::collections::HashMap;
 use crate::document::{Block, Common, Document, Span};
 
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
+use super::lower_table::{grid, table_images};
 use super::runs::Runs;
 use super::source::{header_line, running, Aux, Source};
-use super::lower_table::{grid, table_images};
 use super::table_render::render_table_markdown;
 
 /// Lower a document. Only the DOCX family is lowered: other formats will each
 /// bring their own `lower()` (phase 6).
 pub(super) fn source(doc: &Document) -> Result<Source, String> {
     if !super::common::is_word_ooxml(&format!("x.{}", doc.format)) {
-        return Err(format!("chunking a '{}' document is not supported yet (Word documents only)", doc.format));
+        return Err(format!(
+            "chunking a '{}' document is not supported yet (Word documents only)",
+            doc.format
+        ));
     }
-    let mut l = Lower { out: Vec::new(), links: HashMap::new(), ids: HashMap::new(), top: 0 };
+    let mut l = Lower {
+        out: Vec::new(),
+        links: HashMap::new(),
+        ids: HashMap::new(),
+        top: 0,
+    };
     for b in &doc.blocks {
         l.top = b.common().id;
         l.block(b);
     }
     let a = &doc.annotations;
-    let notes = |n: &[crate::document::Note]| n.iter().map(|n| (n.id.clone(), n.text.clone())).collect();
+    let notes =
+        |n: &[crate::document::Note]| n.iter().map(|n| (n.id.clone(), n.text.clone())).collect();
     let aux = Aux {
         footnotes: notes(&a.footnotes),
         endnotes: notes(&a.endnotes),
@@ -36,7 +45,11 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         hyperlinks: l.links,
         md_header: header_line(&a.headers),
     };
-    Ok(Source { blocks: l.out, pagination: doc.pagination.clone(), aux })
+    Ok(Source {
+        blocks: l.out,
+        pagination: doc.pagination.clone(),
+        aux,
+    })
 }
 
 struct Lower {
@@ -109,7 +122,10 @@ fn hyperlinks(spans: &[Span], links: &mut HashMap<String, String>) -> Vec<(Strin
     let mut out: Vec<(String, String)> = Vec::new();
     let mut prev: Option<&Span> = None;
     for s in spans {
-        let url = s.link.as_deref().filter(|u| !u.starts_with('#') && s.field.as_deref() != Some("HYPERLINK"));
+        let url = s
+            .link
+            .as_deref()
+            .filter(|u| !u.starts_with('#') && s.field.as_deref() != Some("HYPERLINK"));
         let continues = prev.is_some_and(|p| p.link.as_deref() == url && !same_format(p, s));
         match (url, out.last_mut()) {
             (Some(_), Some((anchor, _))) if continues => anchor.push_str(&s.text),
@@ -127,7 +143,13 @@ fn hyperlinks(spans: &[Span], links: &mut HashMap<String, String>) -> Vec<(Strin
 }
 
 fn same_format(a: &Span, b: &Span) -> bool {
-    Span { text: String::new(), ..a.clone() } == Span { text: String::new(), ..b.clone() }
+    Span {
+        text: String::new(),
+        ..a.clone()
+    } == Span {
+        text: String::new(),
+        ..b.clone()
+    }
 }
 
 /// Word's counter value, read back from the marker it displays (`9.`, `1.2.`,
@@ -192,7 +214,10 @@ impl Lower {
         let i = match c.paragraph.and_then(|p| self.ids.get(&p).copied()) {
             Some(i) if Some(i) == latest => i,
             _ => {
-                self.out.push(DocxBlock { json_id: self.top, ..empty(DocxBlockKind::Paragraph, c.location.page) });
+                self.out.push(DocxBlock {
+                    json_id: self.top,
+                    ..empty(DocxBlockKind::Paragraph, c.location.page)
+                });
                 self.out.len() - 1
             }
         };
@@ -202,8 +227,18 @@ impl Lower {
 
     fn block(&mut self, b: &Block) {
         match b {
-            Block::Heading { common, level, text, spans, numbering } => {
-                let number = numbering.as_ref().map(|m| ListNumber { marker: Some(m.clone()), value: counter_of(m), ordered: true });
+            Block::Heading {
+                common,
+                level,
+                text,
+                spans,
+                numbering,
+            } => {
+                let number = numbering.as_ref().map(|m| ListNumber {
+                    marker: Some(m.clone()),
+                    value: counter_of(m),
+                    ordered: true,
+                });
                 let (style, outline) = heading_style(common, *level);
                 self.paragraph(common, text, spans, |d| {
                     d.heading_style = style.clone();
@@ -211,7 +246,11 @@ impl Lower {
                     d.number = number.clone();
                 });
             }
-            Block::Paragraph { common, text, spans } => {
+            Block::Paragraph {
+                common,
+                text,
+                spans,
+            } => {
                 let style = non_heading_style(common);
                 self.paragraph(common, text, spans, |d| d.heading_style = style.clone());
             }
@@ -253,7 +292,8 @@ impl Lower {
                 if p.image_rid.is_none() {
                     p.image_rid = name.clone();
                 }
-                p.images.push((name.clone().unwrap_or_default(), alt.clone()));
+                p.images
+                    .push((name.clone().unwrap_or_default(), alt.clone()));
                 p.pictures += 1;
             }
             Block::Drawing { common, alt, .. } => {

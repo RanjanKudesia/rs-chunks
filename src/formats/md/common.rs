@@ -729,7 +729,11 @@ pub(super) fn is_blank(b: &MdBlock) -> bool {
     // words), is a quick no.
     let list = b.block_type == MdBlockType::List;
     'lines: for line in b.content.lines() {
-        let line = if list { strip_list_prefix(line.trim_start()) } else { line };
+        let line = if list {
+            strip_list_prefix(line.trim_start())
+        } else {
+            line
+        };
         let mut in_tag = false;
         for c in line.chars() {
             match c {

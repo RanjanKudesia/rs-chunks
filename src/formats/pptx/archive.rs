@@ -3,7 +3,6 @@
 use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
-
 // ── Archive helpers ───────────────────────────────────────────────────────────
 
 pub type PptxArchive = ZipArchive<Cursor<Vec<u8>>>;
@@ -92,4 +91,3 @@ pub(super) fn find_notes_for_slide(archive: &mut PptxArchive, slide_name: &str) 
     }
     None
 }
-

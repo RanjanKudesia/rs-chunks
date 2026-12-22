@@ -121,7 +121,11 @@ impl Reader {
                     images: page.content.images,
                 });
             }
-            style = Some(Style::of(sampled.iter().flat_map(|p: &PageLayout| p.regions.iter().flatten())));
+            style = Some(Style::of(
+                sampled
+                    .iter()
+                    .flat_map(|p: &PageLayout| p.regions.iter().flatten()),
+            ));
             parsed = page_ids.len();
         }
 
@@ -163,7 +167,8 @@ impl Reader {
     /// page yields an empty string rather than being skipped, so the caller
     /// decides what an empty page means.
     pub fn next_page(&mut self) -> Option<String> {
-        self.next_page_items().map(|(_, items)| markdown::page(&items))
+        self.next_page_items()
+            .map(|(_, items)| markdown::page(&items))
     }
 
     /// The next page's content in reading order — blocks and placed images —
@@ -176,7 +181,13 @@ impl Reader {
         // is what makes `default` cheap: no pass over the document, and each
         // page is dropped as soon as it is rendered.
         let style = self.style.clone().unwrap_or_else(|| layout.style());
-        Some((number, self.lay_out(&layout, number, &style).into_iter().map(|(_, item)| item).collect()))
+        Some((
+            number,
+            self.lay_out(&layout, number, &style)
+                .into_iter()
+                .map(|(_, item)| item)
+                .collect(),
+        ))
     }
 
     /// The next page as `get_chunks` shows it, each part with the ids of
@@ -186,12 +197,26 @@ impl Reader {
     /// page by its own ranking, which can type a line differently and so cut
     /// blocks differently. The page is then laid out under both, and a part
     /// names the document's blocks that hold any of its lines.
-    fn next_page_parts(&mut self, headings: Headings, ids: &mut super::json::Numbering) -> Option<Vec<(String, Vec<usize>)>> {
+    fn next_page_parts(
+        &mut self,
+        headings: Headings,
+        ids: &mut super::json::Numbering,
+    ) -> Option<Vec<(String, Vec<usize>)>> {
         let (number, layout) = self.next_layout()?;
-        let style = self.style.clone().expect("opened with a document-wide ranking");
+        let style = self
+            .style
+            .clone()
+            .expect("opened with a document-wide ranking");
         let doc = self.lay_out(&layout, number, &style);
-        let show = |items: &[(Range<usize>, Item)]| items.iter().map(|(r, item)| (r.clone(), markdown::part(item))).collect::<Vec<_>>();
-        let own = (headings == Headings::PerPage).then(|| layout.style()).filter(|own| !own.agrees(&style, layout.regions.iter().flatten()));
+        let show = |items: &[(Range<usize>, Item)]| {
+            items
+                .iter()
+                .map(|(r, item)| (r.clone(), markdown::part(item)))
+                .collect::<Vec<_>>()
+        };
+        let own = (headings == Headings::PerPage)
+            .then(|| layout.style())
+            .filter(|own| !own.agrees(&style, layout.regions.iter().flatten()));
         let shown = match own {
             None => show(&doc),
             Some(own) => {
@@ -202,11 +227,23 @@ impl Reader {
                 show(&own)
             }
         };
-        let named: Vec<(Range<usize>, usize)> = doc.iter().filter_map(|(r, item)| Some((r.clone(), ids.place(item, number as u32)?.id))).collect();
+        let named: Vec<(Range<usize>, usize)> = doc
+            .iter()
+            .filter_map(|(r, item)| Some((r.clone(), ids.place(item, number as u32)?.id)))
+            .collect();
         Some(
             shown
                 .into_iter()
-                .map(|(r, text)| (text, named.iter().filter(|(d, _)| d.start < r.end && r.start < d.end).map(|(_, id)| *id).collect()))
+                .map(|(r, text)| {
+                    (
+                        text,
+                        named
+                            .iter()
+                            .filter(|(d, _)| d.start < r.end && r.start < d.end)
+                            .map(|(_, id)| *id)
+                            .collect(),
+                    )
+                })
                 .collect(),
         )
     }
@@ -236,7 +273,12 @@ impl Reader {
 
     /// A page's blocks and images in reading order, each with the page's
     /// lines it holds (an image, a place of its own past the lines).
-    fn lay_out(&mut self, layout: &PageLayout, page_number: usize, style: &Style) -> Vec<(Range<usize>, Item)> {
+    fn lay_out(
+        &mut self,
+        layout: &PageLayout,
+        page_number: usize,
+        style: &Style,
+    ) -> Vec<(Range<usize>, Item)> {
         let mut items: Vec<(f32, Range<usize>, Item)> = Vec::new();
         let mut line = 0;
         for region in &layout.regions {
@@ -256,7 +298,10 @@ impl Reader {
             &mut self.names,
             &mut self.skipped,
         );
-        items.into_iter().map(|(_, lines, item)| (lines, item)).collect()
+        items
+            .into_iter()
+            .map(|(_, lines, item)| (lines, item))
+            .collect()
     }
 
     /// Decode every image the markdown referenced. Only meaningful once the
@@ -289,7 +334,12 @@ impl Reader {
 /// `want_ids` also names the structured document's blocks each part came
 /// from. That document ranks headings across all its pages, so every page is
 /// then read before the first is rendered, whatever `headings` says.
-pub(crate) fn parse(bytes: &[u8], want_images: bool, headings: Headings, want_ids: bool) -> Result<Parsed, String> {
+pub(crate) fn parse(
+    bytes: &[u8],
+    want_images: bool,
+    headings: Headings,
+    want_ids: bool,
+) -> Result<Parsed, String> {
     let mut reader = Reader::open(bytes, if want_ids { Headings::Ranked } else { headings })?;
     let total_pages = reader.total_pages();
 
@@ -301,7 +351,10 @@ pub(crate) fn parse(bytes: &[u8], want_images: bool, headings: Headings, want_id
         }
     } else {
         while let Some((_, items)) = reader.next_page_items() {
-            markdown::add_page(&mut doc, items.iter().map(|item| (markdown::part(item), Vec::new())));
+            markdown::add_page(
+                &mut doc,
+                items.iter().map(|item| (markdown::part(item), Vec::new())),
+            );
         }
     }
 
@@ -312,7 +365,11 @@ pub(crate) fn parse(bytes: &[u8], want_images: bool, headings: Headings, want_id
     };
     Ok(Parsed {
         markdown: doc.text,
-        ids: if want_ids { BlockIds::At(doc.origins) } else { BlockIds::Unknown },
+        ids: if want_ids {
+            BlockIds::At(doc.origins)
+        } else {
+            BlockIds::Unknown
+        },
         images,
         total_pages,
         has_text: reader.has_text(),
@@ -358,6 +415,13 @@ fn place_images(
             .iter()
             .position(|(top, _, _)| *top < image.top)
             .unwrap_or(items.len());
-        items.insert(position, (image.top, lines + ordinal..lines + ordinal + 1, Item::Image(name.clone())));
+        items.insert(
+            position,
+            (
+                image.top,
+                lines + ordinal..lines + ordinal + 1,
+                Item::Image(name.clone()),
+            ),
+        );
     }
 }

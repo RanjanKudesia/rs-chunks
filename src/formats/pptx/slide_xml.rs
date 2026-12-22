@@ -23,7 +23,13 @@ pub(super) fn content_of(w: &Walked) -> SlideContent {
     for item in &w.items {
         match item {
             Item::Shape { is_title, paras } => {
-                let combined = paras.iter().map(|p| p.plain()).collect::<Vec<_>>().join("\n").trim().to_string();
+                let combined = paras
+                    .iter()
+                    .map(|p| p.plain())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .trim()
+                    .to_string();
                 if combined.is_empty() {
                     continue;
                 }
@@ -39,7 +45,12 @@ pub(super) fn content_of(w: &Walked) -> SlideContent {
             Item::Table { rows, .. } => {
                 let text = rows
                     .iter()
-                    .map(|r| r.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" | "))
+                    .map(|r| {
+                        r.iter()
+                            .map(|c| c.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    })
                     .filter(|r| !r.trim().is_empty())
                     .collect::<Vec<_>>()
                     .join("\n");

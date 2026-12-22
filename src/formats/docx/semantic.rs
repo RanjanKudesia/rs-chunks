@@ -1,9 +1,6 @@
 use serde_json::{json, Value};
 
-use super::common::{
-    collapse_whitespace, docx_heading_level, DocxBlock,
-    DocxBlockKind,
-};
+use super::common::{collapse_whitespace, docx_heading_level, DocxBlock, DocxBlockKind};
 use super::provenance::Prov;
 use super::source::{Needs, Source};
 use std::collections::HashMap;
@@ -81,7 +78,9 @@ fn build_semantic_chunks_with_images(
     for para in &paragraphs {
         for (rid, alt) in &para.images {
             let Some(rid) = rid else { continue };
-            let Some(hash_name) = super::image_list::extract_named(rid, image_rids_map, archive, image_out) else {
+            let Some(hash_name) =
+                super::image_list::extract_named(rid, image_rids_map, archive, image_out)
+            else {
                 continue;
             };
             let alt = alt.as_deref().map_or("", str::trim);
@@ -129,7 +128,14 @@ fn lower_blocks_to_paragraphs(raw: Vec<DocxBlock>) -> Vec<SemanticParagraph> {
                     // Word's own marker for a numbered item ("9.", "a)"); "-"
                     // for bullets. A soft-line continuation is the same item.
                     let listed = match (&block.number, block.is_list && !block.continuation) {
-                        (Some(n @ super::block_model::ListNumber { marker: Some(m), .. }), true) if n.numbered() => {
+                        (
+                            Some(
+                                n @ super::block_model::ListNumber {
+                                    marker: Some(m), ..
+                                },
+                            ),
+                            true,
+                        ) if n.numbered() => {
                             format!("{m} {text}")
                         }
                         (_, true) => format!("- {text}"),
@@ -538,7 +544,8 @@ pub(super) fn chunk(src: Source) -> Vec<crate::chunk::Chunk> {
 
 pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let paragraphs = lower_blocks_to_paragraphs(Source::from_bytes(bytes, Needs::BlocksNumbered)?.blocks);
+    let paragraphs =
+        lower_blocks_to_paragraphs(Source::from_bytes(bytes, Needs::BlocksNumbered)?.blocks);
     let mut image_out = Vec::new();
     let combined = build_semantic_chunks_with_images(
         paragraphs,

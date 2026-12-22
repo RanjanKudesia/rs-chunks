@@ -13,9 +13,9 @@ use std::collections::{HashMap, HashSet};
 
 use super::common::{
     current_section_heading, current_section_level, extend_span, extract_heading_text,
-    has_keyword_overlap, heading_level, heading_path_strings,
-    strip_block_content, tokenize_keywords, update_heading_stack, BlockSpan, ChunkRecordInput,
-    ContentType, MdBlockType, SpannedRecord,
+    has_keyword_overlap, heading_level, heading_path_strings, strip_block_content,
+    tokenize_keywords, update_heading_stack, BlockSpan, ChunkRecordInput, ContentType, MdBlockType,
+    SpannedRecord,
 };
 use crate::shared::{
     ci_starts_with, CAUSE_EFFECT_STARTS, CONTRAST_CONTINUATION, ELABORATION_STARTS, EXAMPLE_STARTS,
@@ -302,9 +302,9 @@ fn finalize(accum: SemanticAccum, chunk_index: usize, total_input_blocks: usize)
 
 // ── Core algorithm ────────────────────────────────────────────────────────────
 
-pub fn build_semantic_chunks(blocks: Vec<super::common::MdBlock>) -> Result<Vec<SpannedRecord>, String> {
-
-
+pub fn build_semantic_chunks(
+    blocks: Vec<super::common::MdBlock>,
+) -> Result<Vec<SpannedRecord>, String> {
     let total_input_blocks = blocks.len();
 
     let mut result: Vec<SpannedRecord> = Vec::new();

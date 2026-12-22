@@ -7,30 +7,30 @@ mod block_model;
 pub mod common;
 mod docx_aux;
 mod harvest;
+mod image_list;
 mod images_rels;
 mod json;
 mod lower;
 mod lower_table;
+mod md_list;
+mod numbering;
+mod page_aware;
 mod para_state;
 mod provenance;
 mod rich;
-mod page_aware;
 mod section;
 mod semantic;
 mod sentence;
 mod sliding_window;
 mod stream_walker;
 mod structural;
-mod styles;
 mod structural_build;
 mod structural_build_images;
 mod structural_model;
 mod structural_text;
+mod styles;
 mod sym_table;
 mod table_render;
-mod image_list;
-mod md_list;
-mod numbering;
 use crate::formats::ooxml_runs as runs;
 mod sections;
 mod source;
@@ -83,9 +83,22 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    let needs = needs_of(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    let needs = needs_of(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     let src = source::Source::from_bytes(bytes, needs).map_err(ChunkError::Parse)?;
-    Ok(chunk_source(src, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page))
+    Ok(chunk_source(
+        src,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    ))
 }
 
 /// Validate a mode and its parameters before any parsing (as each mode always
@@ -102,19 +115,31 @@ fn needs_of(
         "section" => source::Needs::Blocks,
         "semantic" => source::Needs::BlocksNumbered,
         "sentence" if sentences_per_chunk == 0 => {
-            return Err(ChunkError::InvalidArg("sentences_per_chunk must be greater than 0".into()))
+            return Err(ChunkError::InvalidArg(
+                "sentences_per_chunk must be greater than 0".into(),
+            ))
         }
         "page_aware" if paragraphs_per_page == 0 => {
-            return Err(ChunkError::InvalidArg("paragraphs_per_page must be greater than 0".into()))
+            return Err(ChunkError::InvalidArg(
+                "paragraphs_per_page must be greater than 0".into(),
+            ))
         }
         "sliding_window" if window_size == 0 => {
-            return Err(ChunkError::InvalidArg("window_size must be greater than 0".into()))
+            return Err(ChunkError::InvalidArg(
+                "window_size must be greater than 0".into(),
+            ))
         }
         "sliding_window" if overlap >= window_size => {
-            return Err(ChunkError::InvalidArg("overlap must be less than window_size".into()))
+            return Err(ChunkError::InvalidArg(
+                "overlap must be less than window_size".into(),
+            ))
         }
         "sentence" | "page_aware" | "sliding_window" => source::Needs::Blocks,
-        other => return Err(ChunkError::InvalidArg(format!("Unknown DOCX mode: {other}"))),
+        other => {
+            return Err(ChunkError::InvalidArg(format!(
+                "Unknown DOCX mode: {other}"
+            )))
+        }
     };
     Ok(needs)
 }
@@ -130,9 +155,22 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    needs_of(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    needs_of(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     let src = lower::source(doc).map_err(ChunkError::Unsupported)?;
-    Ok(chunk_source(src, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page))
+    Ok(chunk_source(
+        src,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    ))
 }
 
 /// Markdown for a structured document, as [`to_markdown_from_bytes`] renders

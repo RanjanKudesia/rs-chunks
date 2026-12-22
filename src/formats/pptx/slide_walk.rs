@@ -47,7 +47,13 @@ impl Para {
     /// The paragraph's plain text: runs joined verbatim, repeated spaces
     /// collapsed, edges trimmed.
     pub fn plain(&self) -> String {
-        crate::formats::ooxml_runs::plain(&self.runs.iter().map(|r| r.text.as_str()).collect::<String>())
+        crate::formats::ooxml_runs::plain(
+            &self
+                .runs
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>(),
+        )
     }
 }
 
@@ -69,9 +75,15 @@ pub(super) enum Item {
     /// `subTitle`, or untyped `idx="0"`).
     Shape { is_title: bool, paras: Vec<Para> },
     /// A `<a:tbl>`; `first_row` = `<a:tblPr firstRow="1">`.
-    Table { rows: Vec<Vec<Cell>>, first_row: bool },
+    Table {
+        rows: Vec<Vec<Cell>>,
+        first_row: bool,
+    },
     /// A `<p:pic>`. A self-closing `<p:pic/>` has neither.
-    Picture { alt: Option<String>, rid: Option<String> },
+    Picture {
+        alt: Option<String>,
+        rid: Option<String>,
+    },
     /// The slide background's picture (`<p:bg>…<a:blip r:embed>`).
     Background { rid: String },
 }
@@ -122,7 +134,15 @@ fn picture_alt(e: &BytesStart) -> Option<String> {
     descr.or_else(|| {
         name.filter(|n| {
             let l = n.to_ascii_lowercase();
-            !["picture ", "image ", "graphic ", "chart ", "content placeholder"].iter().any(|g| l.starts_with(g))
+            ![
+                "picture ",
+                "image ",
+                "graphic ",
+                "chart ",
+                "content placeholder",
+            ]
+            .iter()
+            .any(|g| l.starts_with(g))
         })
     })
 }
@@ -162,13 +182,23 @@ impl State {
     /// attributes.
     fn attributes(&mut self, name: &[u8], e: &BytesStart, w: &mut Walked) {
         match name {
-            b"sld" => w.hidden = attr(e, b"show").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false")),
-            b"chart" => w.chart_rids.extend(attr(e, b"id").filter(|v| !v.is_empty())),
-            b"relIds" => w.diagram_rids.extend(attr(e, b"dm").filter(|v| !v.is_empty())),
+            b"sld" => {
+                w.hidden =
+                    attr(e, b"show").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
+            }
+            b"chart" => w
+                .chart_rids
+                .extend(attr(e, b"id").filter(|v| !v.is_empty())),
+            b"relIds" => w
+                .diagram_rids
+                .extend(attr(e, b"dm").filter(|v| !v.is_empty())),
             b"ph" if self.sp_depth > 0 && !self.sp_ph_checked => {
                 self.sp_ph_checked = true;
                 if let Some(t) = attr(e, b"type") {
-                    self.sp_is_title = matches!(t.to_ascii_lowercase().as_str(), "title" | "ctrtitle" | "subtitle");
+                    self.sp_is_title = matches!(
+                        t.to_ascii_lowercase().as_str(),
+                        "title" | "ctrtitle" | "subtitle"
+                    );
                 } else if attr(e, b"idx").as_deref() == Some("0") {
                     self.sp_is_title = true;
                 }
@@ -207,7 +237,9 @@ impl State {
                     self.bg_rid = Some(rid);
                 }
             }
-            b"tblPr" if self.in_tbl => self.first_row = attr(e, b"firstRow").is_some_and(|v| v == "1"),
+            b"tblPr" if self.in_tbl => {
+                self.first_row = attr(e, b"firstRow").is_some_and(|v| v == "1")
+            }
             b"fld" => {
                 if let Some(t) = attr(e, b"type").map(|t| t.to_ascii_lowercase()) {
                     if t == "slidenum" || t == "ftr" || t.starts_with("datetime") {
@@ -282,14 +314,20 @@ impl State {
             // A self-closing picture is still a picture slot.
             b"pic" => {
                 self.in_pic = false;
-                w.items.push(Item::Picture { alt: None, rid: None });
+                w.items.push(Item::Picture {
+                    alt: None,
+                    rid: None,
+                });
             }
             // A line break reads as one space, as it always has.
             b"br" => {
                 if let Some(p) = self.tc_para.as_mut() {
                     p.push(' ');
                 } else if let Some(p) = self.para.as_mut() {
-                    p.runs.push(Run { text: " ".into(), ..Run::default() });
+                    p.runs.push(Run {
+                        text: " ".into(),
+                        ..Run::default()
+                    });
                 }
             }
             // A self-closing field has no `</a:fld>` to switch chrome off again.
@@ -318,7 +356,10 @@ impl State {
                 match (self.run.as_mut(), self.para.as_mut()) {
                     (Some(r), _) => r.text.push_str(&piece),
                     // Outside any run (a field's value): a run of its own.
-                    (None, Some(p)) if !piece.is_empty() => p.runs.push(Run { text: piece, ..Run::default() }),
+                    (None, Some(p)) if !piece.is_empty() => p.runs.push(Run {
+                        text: piece,
+                        ..Run::default()
+                    }),
                     _ => {}
                 }
             }
@@ -353,14 +394,20 @@ impl State {
             b"sp" if self.sp_depth > 0 => {
                 self.sp_depth -= 1;
                 if self.sp_depth == 0 {
-                    w.items.push(Item::Shape { is_title: self.sp_is_title, paras: std::mem::take(&mut self.shape_paras) });
+                    w.items.push(Item::Shape {
+                        is_title: self.sp_is_title,
+                        paras: std::mem::take(&mut self.shape_paras),
+                    });
                     self.sp_is_title = false;
                     self.sp_ph_checked = false;
                 }
             }
             b"pic" if self.in_pic => {
                 self.in_pic = false;
-                w.items.push(Item::Picture { alt: self.pic_alt.take(), rid: self.pic_rid.take() });
+                w.items.push(Item::Picture {
+                    alt: self.pic_alt.take(),
+                    rid: self.pic_rid.take(),
+                });
             }
             b"bg" if self.in_bg => {
                 self.in_bg = false;
@@ -381,7 +428,10 @@ impl State {
             }
             b"tbl" if self.in_tbl => {
                 self.in_tbl = false;
-                w.items.push(Item::Table { rows: std::mem::take(&mut self.rows), first_row: self.first_row });
+                w.items.push(Item::Table {
+                    rows: std::mem::take(&mut self.rows),
+                    first_row: self.first_row,
+                });
             }
             _ => {}
         }
@@ -433,7 +483,10 @@ mod tests {
     /// Markdown merges adjacent runs with the same emphasis before marking.
     #[test]
     fn emphasis_wraps_merged_runs() {
-        let md = super::super::md_slide_parse::markdown_of(&super::walk(SLIDE).unwrap(), &HashMap::new());
+        let md = super::super::md_slide_parse::markdown_of(
+            &super::walk(SLIDE).unwrap(),
+            &HashMap::new(),
+        );
         let texts: Vec<&str> = md.blocks.iter().map(|b| b.text.as_str()).collect();
         assert_eq!(texts, ["**Ki-Yung** Ahn, Barry", "line one line two"]);
     }

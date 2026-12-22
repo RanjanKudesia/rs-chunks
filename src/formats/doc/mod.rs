@@ -336,9 +336,22 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    validate_mode_args(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    validate_mode_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     let (paragraphs, _, source) = json::paragraphs(doc);
-    let records = build_by_mode(paragraphs, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    let records = build_by_mode(
+        paragraphs,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     Ok(records_to_chunks(&source, records))
 }
 

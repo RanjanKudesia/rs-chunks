@@ -1,9 +1,7 @@
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 
-use super::common::{
-    has_keyword_overlap, tokenize_keywords, ChunkRecordInput, ContentType,
-};
+use super::common::{has_keyword_overlap, tokenize_keywords, ChunkRecordInput, ContentType};
 use crate::shared::{
     ci_starts_with, CAUSE_EFFECT_STARTS, CONTRAST_CONTINUATION, ELABORATION_STARTS, EXAMPLE_STARTS,
     REFERENCE_STARTS, SHORT_PARA_CHARS, TRANSITION_BREAKS,
@@ -183,7 +181,10 @@ fn decide_merge(text: &str, accum: &SemAccum, bkws: &HashSet<String>) -> Option<
 
 /// Build a slide_num → section_name map from PPTX presentation.xml sections.
 /// Falls back to an empty map when no XML sections are defined.
-fn build_section_map(sections: &[(String, Vec<usize>)], total_slides: usize) -> HashMap<usize, String> {
+fn build_section_map(
+    sections: &[(String, Vec<usize>)],
+    total_slides: usize,
+) -> HashMap<usize, String> {
     let mut map = HashMap::new();
     if sections.is_empty() {
         return map;
@@ -297,7 +298,10 @@ mod tests {
     use super::*;
 
     fn build_semantic_chunks(bytes: &[u8]) -> Result<Vec<ChunkRecordInput>, String> {
-        super::build_semantic_chunks(&super::super::source::Source::from_bytes(bytes, super::super::source::Needs::Chunks)?)
+        super::build_semantic_chunks(&super::super::source::Source::from_bytes(
+            bytes,
+            super::super::source::Needs::Chunks,
+        )?)
     }
     use std::io::{Cursor, Write};
 

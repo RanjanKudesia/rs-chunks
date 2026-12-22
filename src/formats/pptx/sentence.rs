@@ -1,8 +1,6 @@
 use serde_json::json;
 
-use super::common::{
-    split_sentences, ChunkRecordInput, ContentType,
-};
+use super::common::{split_sentences, ChunkRecordInput, ContentType};
 
 pub fn build_sentence_chunks(
     src: &super::source::Source,

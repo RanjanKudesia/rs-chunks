@@ -15,8 +15,8 @@ use serde_json::json;
 
 use super::common::{
     current_section_heading, extract_heading_text, heading_level, heading_path_strings,
-    strip_block_content, update_heading_stack, ChunkRecordInput,
-    ContentType, MdBlockType, SpannedRecord,
+    strip_block_content, update_heading_stack, ChunkRecordInput, ContentType, MdBlockType,
+    SpannedRecord,
 };
 
 // ── Unit record ───────────────────────────────────────────────────────────────
@@ -44,7 +44,6 @@ pub fn build_sliding_window_chunks(
     if overlap >= window_size {
         return Err("overlap must be less than window_size".to_string());
     }
-
 
     let total_input_blocks = blocks.len();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();

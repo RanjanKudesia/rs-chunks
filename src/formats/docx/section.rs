@@ -64,7 +64,9 @@ fn build_section_chunks_with_images(
     for block in &blocks {
         for (rid, alt) in &block.images {
             let Some(rid) = rid else { continue };
-            let Some(hash_name) = super::image_list::extract_named(rid, image_rids_map, archive, image_out) else {
+            let Some(hash_name) =
+                super::image_list::extract_named(rid, image_rids_map, archive, image_out)
+            else {
                 continue;
             };
             let alt = alt.as_deref().map_or("", str::trim);
@@ -268,7 +270,13 @@ fn emit_section_chunks(
     path: &[String],
     lines: &[(Prov, String)],
 ) {
-    let full_content = lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n").trim().to_string();
+    let full_content = lines
+        .iter()
+        .map(|(_, l)| l.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string();
     if full_content.is_empty() {
         return;
     }

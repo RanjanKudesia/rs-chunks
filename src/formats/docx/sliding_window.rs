@@ -66,8 +66,14 @@ fn build_sliding_window_chunks(
         // unchanged by both stages, and only three corpus fixtures exceed it.
         // This is NOT the excluded semantic sentence-splitter swap, which would
         // move prose boundaries on every docx.
-        let pieces = crate::shared::split_block_on_lines_and_sentences(&raw_content, MAX_WINDOW_CONTENT_CHARS);
-        let parts: Vec<(usize, &str)> = window.iter().map(|p| (p.json_id, p.text.as_str())).collect();
+        let pieces = crate::shared::split_block_on_lines_and_sentences(
+            &raw_content,
+            MAX_WINDOW_CONTENT_CHARS,
+        );
+        let parts: Vec<(usize, &str)> = window
+            .iter()
+            .map(|p| (p.json_id, p.text.as_str()))
+            .collect();
         let ids = split_ids(&parts, &pieces);
         for (content, ids) in pieces.into_iter().zip(ids) {
             // The splitter can yield an empty part (an all-whitespace window,
@@ -130,7 +136,8 @@ pub(super) fn chunk_with_images(
     overlap: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let items = super::common::indexed_items_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
+    let items =
+        super::common::indexed_items_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut text_paragraphs: Vec<IndexedParagraph> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     let mut para_index = 0usize;

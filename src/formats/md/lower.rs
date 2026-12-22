@@ -38,13 +38,28 @@ pub(crate) fn body_with_origins(blocks: &[Block]) -> (String, Vec<Origin>) {
 /// A block as Markdown, from its fields.
 pub(crate) fn render(b: &Block) -> String {
     match b {
-        Block::Heading { level, text, .. } => format!("{} {text}", "#".repeat((*level).clamp(1, 6) as usize)),
+        Block::Heading { level, text, .. } => {
+            format!("{} {text}", "#".repeat((*level).clamp(1, 6) as usize))
+        }
         Block::Paragraph { text, .. } => text.clone(),
-        Block::Code { language, text, .. } => format!("```{}\n{text}\n```", language.as_deref().unwrap_or("")),
+        Block::Code { language, text, .. } => {
+            format!("```{}\n{text}\n```", language.as_deref().unwrap_or(""))
+        }
         Block::List { ordered, items, .. } => items
             .iter()
             .enumerate()
-            .map(|(i, it)| format!("{}{} {}", "  ".repeat(it.level as usize), if *ordered { format!("{}.", i + 1) } else { "-".into() }, it.text))
+            .map(|(i, it)| {
+                format!(
+                    "{}{} {}",
+                    "  ".repeat(it.level as usize),
+                    if *ordered {
+                        format!("{}.", i + 1)
+                    } else {
+                        "-".into()
+                    },
+                    it.text
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n"),
         Block::Table { rows, .. } => {
@@ -58,8 +73,17 @@ pub(crate) fn render(b: &Block) -> String {
             }
             out.join("\n")
         }
-        Block::Image { alt, name, .. } => format!("![{}]({})", alt.as_deref().unwrap_or(""), name.as_deref().unwrap_or("")),
-        Block::TextBox { blocks, .. } | Block::Drawing { blocks, .. } => blocks.iter().map(render).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n"),
+        Block::Image { alt, name, .. } => format!(
+            "![{}]({})",
+            alt.as_deref().unwrap_or(""),
+            name.as_deref().unwrap_or("")
+        ),
+        Block::TextBox { blocks, .. } | Block::Drawing { blocks, .. } => blocks
+            .iter()
+            .map(render)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n"),
         Block::PageBreak { .. } | Block::SectionBreak { .. } => String::new(),
     }
 }

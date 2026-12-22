@@ -25,7 +25,12 @@ impl Table {
         let text = decode_to_utf8(data, encoding)?;
         let first = first_data_line(&text);
         let no_data_line = delimiter.is_none() && first.is_none();
-        let mut table = Table { records: Vec::new(), delimiter: delimiter.unwrap_or(b','), encoding: encoding.to_string(), no_data_line };
+        let mut table = Table {
+            records: Vec::new(),
+            delimiter: delimiter.unwrap_or(b','),
+            encoding: encoding.to_string(),
+            no_data_line,
+        };
         // Blank input parses fine and holds nothing (TECH_DEBT T6); it must
         // not reach delimiter detection or become a header row.
         if text.trim().is_empty() {
@@ -50,7 +55,9 @@ impl Table {
                     format!("Failed to read CSV row: {err}")
                 }
             })?;
-            table.records.push(record.iter().map(str::to_string).collect());
+            table
+                .records
+                .push(record.iter().map(str::to_string).collect());
         }
         Ok(table)
     }

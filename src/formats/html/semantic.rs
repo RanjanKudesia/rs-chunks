@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::common::{
     current_section_heading, current_section_level, has_keyword_overlap, heading_path_strings,
-    html_metadata_with_path, tokenize_keywords,
-    update_heading_stack, ChunkRecordInput, ContentType, HtmlBlockType,
+    html_metadata_with_path, tokenize_keywords, update_heading_stack, ChunkRecordInput,
+    ContentType, HtmlBlockType,
 };
 use crate::shared::{
     ci_starts_with, CAUSE_EFFECT_STARTS, CONTRAST_CONTINUATION, ELABORATION_STARTS, EXAMPLE_STARTS,
@@ -61,7 +61,13 @@ impl SemAccum {
             starts_with_heading: false,
         }
     }
-    fn new_heading(id: usize, content: String, sh: Option<String>, hp: Vec<String>, sl: u8) -> Self {
+    fn new_heading(
+        id: usize,
+        content: String,
+        sh: Option<String>,
+        hp: Vec<String>,
+        sl: u8,
+    ) -> Self {
         let cc = content.len();
         SemAccum {
             parts: vec![SemPart {
@@ -203,7 +209,9 @@ fn emit_chunk(chunk: ChunkRecordInput, result: &mut Vec<ChunkRecordInput>, ci: &
     }
 }
 
-pub fn build_semantic_chunks(blocks: Vec<super::common::HtmlBlock>) -> Result<Vec<ChunkRecordInput>, String> {
+pub fn build_semantic_chunks(
+    blocks: Vec<super::common::HtmlBlock>,
+) -> Result<Vec<ChunkRecordInput>, String> {
     let total = blocks.len();
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();

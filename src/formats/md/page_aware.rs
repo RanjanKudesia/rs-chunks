@@ -19,9 +19,8 @@ use serde_json::json;
 
 use super::common::{
     current_section_heading, current_section_level, extract_heading_text, heading_level,
-    heading_path_strings, split_at_paragraph_boundary_spanned,
-    strip_block_content, update_heading_stack, ChunkRecordInput, ContentType, MdBlockType,
-    SpannedRecord,
+    heading_path_strings, split_at_paragraph_boundary_spanned, strip_block_content,
+    update_heading_stack, ChunkRecordInput, ContentType, MdBlockType, SpannedRecord,
 };
 const MAX_PAGE_AWARE_CHUNK_CHARS: usize = 2000;
 
@@ -77,7 +76,6 @@ pub fn build_page_aware_chunks(
     if paragraphs_per_page == 0 {
         return Err("paragraphs_per_page must be greater than 0".to_string());
     }
-
 
     let total_input_blocks = blocks.len();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();

@@ -67,7 +67,9 @@ pub fn normalize(markdown: &str) -> String {
 /// contact block — what [`normalize`] would put in its place.
 pub(crate) fn byline(table_markdown: &str) -> Option<Vec<String>> {
     let lines: Vec<&str> = table_markdown.lines().collect();
-    (table_at(&lines, 0) == Some(lines.len())).then(|| transpose_contact_block(&lines)).flatten()
+    (table_at(&lines, 0) == Some(lines.len()))
+        .then(|| transpose_contact_block(&lines))
+        .flatten()
 }
 
 /// End index of the markdown table starting at `start`, if one does.

@@ -27,7 +27,10 @@ pub(super) fn chunk(src: super::source::Source) -> Vec<crate::chunk::Chunk> {
 
 pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let parsed = document_from_source(super::source::Source::from_bytes(bytes, super::source::Needs::Structural)?);
+    let parsed = document_from_source(super::source::Source::from_bytes(
+        bytes,
+        super::source::Needs::Structural,
+    )?);
     let mut image_out = Vec::new();
     let combined = build_chunks_from_elements_with_images(
         parsed.elements,

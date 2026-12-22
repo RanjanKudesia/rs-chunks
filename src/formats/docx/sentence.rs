@@ -66,7 +66,10 @@ fn build_sentence_chunks(
                 }
             }),
         };
-        crate::shared::put_blocks(&mut record.metadata, window.iter().map(|s| s.json_id).collect());
+        crate::shared::put_blocks(
+            &mut record.metadata,
+            window.iter().map(|s| s.json_id).collect(),
+        );
         chunks.push(record);
 
         start = end;
@@ -134,7 +137,10 @@ fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentenc
     }
 
     // A bold span can run across a sentence end; keep each sentence valid.
-    let mut texts: Vec<String> = out.iter_mut().map(|s| std::mem::take(&mut s.text)).collect();
+    let mut texts: Vec<String> = out
+        .iter_mut()
+        .map(|s| std::mem::take(&mut s.text))
+        .collect();
     super::runs::rebalance_emphasis(&mut texts);
     for (s, t) in out.iter_mut().zip(texts) {
         s.text = t;
@@ -250,7 +256,8 @@ pub(super) fn chunk_with_images(
     sentences_per_chunk: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let items = super::common::indexed_items_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
+    let items =
+        super::common::indexed_items_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
     let mut text_paragraphs: Vec<IndexedParagraph> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     let mut para_index = 0usize;

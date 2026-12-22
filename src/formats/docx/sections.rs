@@ -35,8 +35,7 @@ pub(crate) struct SectionRefs {
 fn attr(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {
     e.attributes().flatten().find_map(|a| {
         let k = a.key.as_ref();
-        (k.rsplit(|b| *b == b':').next() == Some(local))
-            .then(|| crate::entities::decode_attr(&a))
+        (k.rsplit(|b| *b == b':').next() == Some(local)).then(|| crate::entities::decode_attr(&a))
     })
 }
 
@@ -116,7 +115,10 @@ fn scan_sections(xml: &str) -> Vec<SectionRefs> {
 }
 
 fn even_and_odd<R: Read + Seek>(archive: &mut ZipArchive<R>) -> bool {
-    let Some(xml) = read_zip_entry(archive, "word/settings.xml", MAX_PART).ok().flatten() else {
+    let Some(xml) = read_zip_entry(archive, "word/settings.xml", MAX_PART)
+        .ok()
+        .flatten()
+    else {
         return false;
     };
     let mut reader = Reader::from_str(&xml);
@@ -140,7 +142,10 @@ pub(crate) fn resolve<R: Read + Seek>(
     main_part: &str,
     sections: &[SectionRefs],
 ) -> (Vec<HeaderFooter>, Vec<HeaderFooter>) {
-    if sections.iter().all(|s| s.headers.is_empty() && s.footers.is_empty()) {
+    if sections
+        .iter()
+        .all(|s| s.headers.is_empty() && s.footers.is_empty())
+    {
         return (Vec::new(), Vec::new());
     }
     let (dir, file) = main_part.rsplit_once('/').unwrap_or(("", main_part));
@@ -152,30 +157,31 @@ pub(crate) fn resolve<R: Read + Seek>(
     let rels = parse_rels_targets(archive, &rels_path);
     let odd_even = even_and_odd(archive);
 
-    let mut resolve = |refs: &[(String, String)], idx: usize, title_pg: bool| -> Vec<HeaderFooter> {
-        refs.iter()
-            .filter_map(|(kind, rid)| {
-                let target = rels.get(rid)?;
-                let path = if dir.is_empty() || target.starts_with('/') {
-                    target.trim_start_matches('/').to_string()
-                } else {
-                    format!("{dir}/{target}")
-                };
-                let xml = read_zip_entry(archive, &path, MAX_PART).ok().flatten()?;
-                let text = extract_text_from_xml(&xml).ok()?.trim().to_string();
-                if text.is_empty() {
-                    return None;
-                }
-                let unused = (kind == "even" && !odd_even) || (kind == "first" && !title_pg);
-                Some(HeaderFooter {
-                    kind: kind.clone(),
-                    section: Some(idx as u32 + 1),
-                    text,
-                    unused,
+    let mut resolve =
+        |refs: &[(String, String)], idx: usize, title_pg: bool| -> Vec<HeaderFooter> {
+            refs.iter()
+                .filter_map(|(kind, rid)| {
+                    let target = rels.get(rid)?;
+                    let path = if dir.is_empty() || target.starts_with('/') {
+                        target.trim_start_matches('/').to_string()
+                    } else {
+                        format!("{dir}/{target}")
+                    };
+                    let xml = read_zip_entry(archive, &path, MAX_PART).ok().flatten()?;
+                    let text = extract_text_from_xml(&xml).ok()?.trim().to_string();
+                    if text.is_empty() {
+                        return None;
+                    }
+                    let unused = (kind == "even" && !odd_even) || (kind == "first" && !title_pg);
+                    Some(HeaderFooter {
+                        kind: kind.clone(),
+                        section: Some(idx as u32 + 1),
+                        text,
+                        unused,
+                    })
                 })
-            })
-            .collect()
-    };
+                .collect()
+        };
 
     let mut headers = Vec::new();
     let mut footers = Vec::new();
@@ -198,7 +204,10 @@ mod tests {
         </w:body>"#;
         let s = scan_sections(xml);
         assert_eq!(s.len(), 2);
-        assert_eq!(s[0].headers, vec![("default".to_string(), "rId1".to_string())]);
+        assert_eq!(
+            s[0].headers,
+            vec![("default".to_string(), "rId1".to_string())]
+        );
         assert!(!s[0].title_pg);
         assert!(s[1].title_pg);
         assert_eq!(s[1].footers.len(), 1);
@@ -206,7 +215,9 @@ mod tests {
 
     #[test]
     fn empty_section_is_counted_not_overwritten() {
-        let s = scan_sections(r#"<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:sectPr><w:titlePg/></w:sectPr>"#);
+        let s = scan_sections(
+            r#"<w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:sectPr><w:titlePg/></w:sectPr>"#,
+        );
         assert_eq!(s.len(), 2);
         assert!(s[1].title_pg);
     }

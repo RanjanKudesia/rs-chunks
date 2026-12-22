@@ -1,8 +1,6 @@
 use serde_json::json;
 
-use super::common::{
-    ChunkRecordInput, ContentType, MAX_CHUNK_CHARS,
-};
+use super::common::{ChunkRecordInput, ContentType, MAX_CHUNK_CHARS};
 
 /// Safety cap: no window chunk may exceed this many chars regardless of window_size.
 const MAX_WINDOW_CONTENT_CHARS: usize = MAX_CHUNK_CHARS * 5; // 6000

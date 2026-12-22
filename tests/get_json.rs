@@ -32,9 +32,16 @@ fn vertical_merges_are_rowspans() {
         .filter(|b| b["type"] == "table")
         .flat_map(|b| b["rows"].as_array().unwrap().iter())
         .flat_map(|r| r["cells"].as_array().unwrap().iter())
-        .filter_map(|c| c["rowspan"].as_u64().map(|n| (c["text"].as_str().unwrap().to_string(), n)))
+        .filter_map(|c| {
+            c["rowspan"]
+                .as_u64()
+                .map(|n| (c["text"].as_str().unwrap().to_string(), n))
+        })
         .collect();
-    assert_eq!(spans, [("Engineering".to_string(), 3), ("Marketing".to_string(), 2)]);
+    assert_eq!(
+        spans,
+        [("Engineering".to_string(), 3), ("Marketing".to_string(), 2)]
+    );
 }
 
 #[test]
@@ -62,7 +69,10 @@ fn list_numbering_continues_across_interruptions_like_word() {
         .filter(|i| i["level"] == 0)
         .map(|i| i["marker"].as_str().unwrap())
         .collect();
-    assert_eq!(&markers[..10], ["1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9.", "10."]);
+    assert_eq!(
+        &markers[..10],
+        ["1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9.", "10."]
+    );
 }
 
 #[test]
@@ -84,7 +94,9 @@ fn bytes_and_path_agree_and_output_is_deterministic() {
 
 #[test]
 fn unsupported_formats_say_so_instead_of_guessing() {
-    let e = chunks_rs::get_json_from_bytes(b"a,b\n1,2\n", "t.xyz").unwrap_err().to_string();
+    let e = chunks_rs::get_json_from_bytes(b"a,b\n1,2\n", "t.xyz")
+        .unwrap_err()
+        .to_string();
     assert!(e.contains("get_json does not support '.xyz'"), "{e}");
     assert!(chunks_rs::get_json_from_bytes(b"not a zip", "t.docx").is_err());
 }
@@ -110,13 +122,21 @@ fn ids_increase_in_reading_order() {
     }
     let mut checked = 0;
     for dir in ["docx", "docm", "dotx", "dotm", "docx_synthetic"] {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../test_files").join(dir);
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../test_files")
+            .join(dir);
         for e in std::fs::read_dir(root).unwrap().flatten() {
-            let Ok(json) = chunks_rs::get_json(e.path().to_str().unwrap()) else { continue };
+            let Ok(json) = chunks_rs::get_json(e.path().to_str().unwrap()) else {
+                continue;
+            };
             let d: Value = serde_json::from_str(&json).unwrap();
             let mut ids = Vec::new();
             walk(d["blocks"].as_array().unwrap(), &mut ids);
-            assert!(ids.windows(2).all(|w| w[0] < w[1]), "{}: {ids:?}", e.path().display());
+            assert!(
+                ids.windows(2).all(|w| w[0] < w[1]),
+                "{}: {ids:?}",
+                e.path().display()
+            );
             checked += 1;
         }
     }
@@ -128,7 +148,10 @@ fn pages_follow_word_layout_when_word_saved_it() {
     // poi_02_45690.docm: Word's own count (docProps/app.xml) is 2; the old
     // per-paragraph rule said 1.
     let d = doc("docm", "poi_02_45690.docm");
-    assert_eq!(d["pagination"], serde_json::json!({ "basis": "layout", "pages": 2, "estimated": true }));
+    assert_eq!(
+        d["pagination"],
+        serde_json::json!({ "basis": "layout", "pages": 2, "estimated": true })
+    );
 }
 
 #[test]
@@ -146,7 +169,15 @@ fn pages_fall_back_to_forced_breaks_and_are_absent_without_any_signal() {
 #[test]
 fn every_block_knows_its_heading_path() {
     let d = doc("docx", "all_round.docx");
-    let block = |id: u64| d["blocks"].as_array().unwrap().iter().find(|b| b["id"] == id).unwrap().clone();
+    let block = |id: u64| {
+        d["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["id"] == id)
+            .unwrap()
+            .clone()
+    };
     // #29 "Simple tables have…" sits under Sample Document > Tables > Simple Tables.
     assert_eq!(block(29)["heading_path"], serde_json::json!([0, 27, 28]));
     // A heading's path is its ancestors, not itself.

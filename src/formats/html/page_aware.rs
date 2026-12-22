@@ -1,8 +1,8 @@
 use serde_json::json;
 
 use super::common::{
-    current_section_heading, heading_path_strings,
-    update_heading_stack, ChunkRecordInput, ContentType, HtmlBlockType,
+    current_section_heading, heading_path_strings, update_heading_stack, ChunkRecordInput,
+    ContentType, HtmlBlockType,
 };
 
 struct PageAccum {

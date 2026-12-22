@@ -4,8 +4,8 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use super::provenance::Prov;
 use super::common::{docx_heading_level, image_placeholder, DocxBlock, DocxBlockKind};
+use super::provenance::Prov;
 
 pub(super) const MAX_DOCX_AUX_XML_BYTES: u64 = 10 * 1024 * 1024;
 
@@ -155,7 +155,11 @@ impl ContentType {
 }
 
 pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult {
-    let super::source::Source { blocks, pagination, aux } = src;
+    let super::source::Source {
+        blocks,
+        pagination,
+        aux,
+    } = src;
     let layout = pagination.as_ref().is_some_and(|p| p.basis == "layout");
     // Pictures placed in the body, as the JSON counts its image blocks.
     // (Was: every file under word/media/, unused ones included.)
@@ -164,8 +168,7 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
     let footnote_map = aux.footnotes;
     let endnote_map = aux.endnotes;
 
-    if let Some(header_text) = aux.header_text.clone().filter(|x| !x.trim().is_empty())
-    {
+    if let Some(header_text) = aux.header_text.clone().filter(|x| !x.trim().is_empty()) {
         elements.push(DocumentElement {
             content_type: ContentType::HeaderFooter,
             text: header_text,
@@ -179,8 +182,7 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
         });
     }
 
-    if let Some(footer_text) = aux.footer_text.clone().filter(|x| !x.trim().is_empty())
-    {
+    if let Some(footer_text) = aux.footer_text.clone().filter(|x| !x.trim().is_empty()) {
         elements.push(DocumentElement {
             content_type: ContentType::HeaderFooter,
             text: footer_text,
@@ -252,7 +254,10 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentEl
                         endnote_refs: Vec::new(),
                         image_rid: Some(rid.clone()),
                         image_alt: alt.clone(),
-                        prov: Prov { id: block.json_id, image: None },
+                        prov: Prov {
+                            id: block.json_id,
+                            image: None,
+                        },
                     });
                 }
             }
@@ -310,7 +315,10 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>, layout: bool) -> Vec<DocumentEl
                             endnote_refs: Vec::new(),
                             image_rid: Some(rid.clone()),
                             image_alt: alt.clone().or_else(|| block.image_alt.clone()),
-                            prov: Prov { id: block.image_id(k), image: None },
+                            prov: Prov {
+                                id: block.image_id(k),
+                                image: None,
+                            },
                         });
                     }
                 }

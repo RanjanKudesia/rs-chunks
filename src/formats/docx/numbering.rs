@@ -29,8 +29,7 @@ pub(crate) struct Numbering {
 fn attr(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {
     e.attributes().flatten().find_map(|a| {
         let k = a.key.as_ref();
-        (k.rsplit(|b| *b == b':').next() == Some(local))
-            .then(|| crate::entities::decode_attr(&a))
+        (k.rsplit(|b| *b == b':').next() == Some(local)).then(|| crate::entities::decode_attr(&a))
     })
 }
 
@@ -47,10 +46,18 @@ impl Numbering {
                 Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                     let v = || attr(&e, b"val");
                     match e.local_name().as_ref() {
-                        b"abstractNum" => abs = attr(&e, b"abstractNumId").and_then(|s| s.parse().ok()),
+                        b"abstractNum" => {
+                            abs = attr(&e, b"abstractNumId").and_then(|s| s.parse().ok())
+                        }
                         b"lvl" if abs.is_some() => {
                             let il = attr(&e, b"ilvl").and_then(|s| s.parse().ok()).unwrap_or(0);
-                            lvl = Some((il, Level { start: 1, ..Level::default() }));
+                            lvl = Some((
+                                il,
+                                Level {
+                                    start: 1,
+                                    ..Level::default()
+                                },
+                            ));
                         }
                         b"numFmt" => {
                             if let Some((_, l)) = lvl.as_mut() {
@@ -73,7 +80,9 @@ impl Numbering {
                                 n.nums.entry(id).or_default().0 = a;
                             }
                         }
-                        b"lvlOverride" => override_lvl = attr(&e, b"ilvl").and_then(|s| s.parse().ok()),
+                        b"lvlOverride" => {
+                            override_lvl = attr(&e, b"ilvl").and_then(|s| s.parse().ok())
+                        }
                         b"startOverride" => {
                             if let (Some(id), Some(il), Some(s)) =
                                 (num, override_lvl, v().and_then(|s| s.parse().ok()))
@@ -109,14 +118,26 @@ impl Numbering {
 
     /// Whether the list's top level is numbered rather than bulleted.
     pub(crate) fn ordered(&self, num_id: u32) -> Option<bool> {
-        self.level(num_id, 0).map(|l| !matches!(l.fmt.as_str(), "bullet" | "none" | ""))
+        self.level(num_id, 0)
+            .map(|l| !matches!(l.fmt.as_str(), "bullet" | "none" | ""))
     }
 }
 
 fn roman(mut n: u32) -> String {
     const T: &[(u32, &str)] = &[
-        (1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"),
-        (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"),
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
     ];
     let mut s = String::new();
     for (v, r) in T {
@@ -173,12 +194,19 @@ impl Counters {
     /// value at that level (0 for bullets). Markdown can only write decimal
     /// ordered markers, so it uses the value; the JSON uses the marker. Both
     /// advance the SAME counters in the same order, so they always agree.
-    pub(crate) fn advance(&mut self, n: &Numbering, num_id: u32, ilvl: u8) -> Option<(String, u32)> {
+    pub(crate) fn advance(
+        &mut self,
+        n: &Numbering,
+        num_id: u32,
+        ilvl: u8,
+    ) -> Option<(String, u32)> {
         // Style-nested lists ("List Bullet 2") sit deeper than the levels their
         // own numbering defines (often only level 0). Use the deepest defined
         // level at or above the request — and advance THAT level's counter,
         // or a "List Number 2" would print "1." for every item.
-        let ilvl = (0..=ilvl.min(8)).rev().find(|l| n.level(num_id, *l).is_some())?;
+        let ilvl = (0..=ilvl.min(8))
+            .rev()
+            .find(|l| n.level(num_id, *l).is_some())?;
         let lvl = n.level(num_id, ilvl)?;
         if lvl.fmt == "none" {
             return None;
@@ -188,7 +216,11 @@ impl Counters {
         }
         let overrides = &n.nums.get(&num_id)?.1;
         let start_of = |il: u8| {
-            overrides.get(&il).copied().or_else(|| n.level(num_id, il).map(|l| l.start)).unwrap_or(1)
+            overrides
+                .get(&il)
+                .copied()
+                .or_else(|| n.level(num_id, il).map(|l| l.start))
+                .unwrap_or(1)
         };
         let c = self.counts.entry(num_id).or_insert([0; 9]);
         let i = ilvl as usize;
@@ -200,8 +232,15 @@ impl Counters {
         let snapshot = *c;
         let mut out = lvl.text.clone();
         for k in (0..=i).rev() {
-            let v = if snapshot[k] == 0 { start_of(k as u8) } else { snapshot[k] };
-            let f = n.level(num_id, k as u8).map(|l| l.fmt.as_str()).unwrap_or("decimal");
+            let v = if snapshot[k] == 0 {
+                start_of(k as u8)
+            } else {
+                snapshot[k]
+            };
+            let f = n
+                .level(num_id, k as u8)
+                .map(|l| l.fmt.as_str())
+                .unwrap_or("decimal");
             out = out.replace(&format!("%{}", k + 1), &format(f, v));
         }
         Some((out, snapshot[i]))
@@ -256,7 +295,9 @@ mod tests {
                <w:num w:numId="6"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
         );
         let mut c = Counters::default();
-        let got: Vec<_> = (0..3).map(|_| c.advance(&n, 6, 1).map(|a| a.0).unwrap()).collect();
+        let got: Vec<_> = (0..3)
+            .map(|_| c.advance(&n, 6, 1).map(|a| a.0).unwrap())
+            .collect();
         assert_eq!(got, ["1.", "2.", "3."]);
     }
 

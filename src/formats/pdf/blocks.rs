@@ -98,7 +98,10 @@ impl Style {
         lines.into_iter().all(|l| {
             let bold = l.mostly(|s| s.bold);
             self.level(l.size) == other.level(l.size)
-                && (!bold || self.levels() == other.levels() && (l.size < self.body - SIZE_EPSILON) == (l.size < other.body - SIZE_EPSILON))
+                && (!bold
+                    || self.levels() == other.levels()
+                        && (l.size < self.body - SIZE_EPSILON)
+                            == (l.size < other.body - SIZE_EPSILON))
         })
     }
 
@@ -130,7 +133,12 @@ pub(crate) fn build(lines: &[Line], style: &Style) -> Vec<(Range<usize>, Block)>
     let mut i = 0;
     while i < lines.len() {
         if let Some(end) = table_end(lines, i) {
-            out.push((i..end, Block::Table { rows: rows_of(&lines[i..end]) }));
+            out.push((
+                i..end,
+                Block::Table {
+                    rows: rows_of(&lines[i..end]),
+                },
+            ));
             i = end;
             continue;
         }
@@ -501,7 +509,10 @@ mod tests {
             test_line("and the second continues it", 688.0, 40.0, 550.0, 10.0),
             test_line("short end.", 676.0, 40.0, 200.0, 10.0),
         ];
-        let blocks: Vec<Block> = build(&lines, &Style::of(&lines)).into_iter().map(|(_, b)| b).collect();
+        let blocks: Vec<Block> = build(&lines, &Style::of(&lines))
+            .into_iter()
+            .map(|(_, b)| b)
+            .collect();
         assert_eq!(blocks.len(), 1);
         let Block::Paragraph { spans } = &blocks[0] else {
             panic!("expected a paragraph")
@@ -585,7 +596,10 @@ mod tests {
             test_line("Recurrent  O(n)  O(1)", 688.0, 40.0, 550.0, 10.0),
             test_line("Convolutional  O(k)  O(1)", 676.0, 40.0, 550.0, 10.0),
         ];
-        let blocks: Vec<Block> = build(&lines, &Style::of(&lines)).into_iter().map(|(_, b)| b).collect();
+        let blocks: Vec<Block> = build(&lines, &Style::of(&lines))
+            .into_iter()
+            .map(|(_, b)| b)
+            .collect();
         let Block::Table { rows } = &blocks[0] else {
             panic!("expected a table, got {blocks:?}")
         };

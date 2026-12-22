@@ -14,11 +14,21 @@ use super::markdown::{self, Item};
 
 fn spans(text: &str, spans: &[Span]) -> Vec<PdfSpan> {
     if spans.is_empty() {
-        return vec![PdfSpan { text: text.to_string(), bold: false, italic: false, link: None }];
+        return vec![PdfSpan {
+            text: text.to_string(),
+            bold: false,
+            italic: false,
+            link: None,
+        }];
     }
     spans
         .iter()
-        .map(|s| PdfSpan { text: s.text.clone(), bold: s.bold, italic: s.italic, link: s.link.as_deref().map(Rc::from) })
+        .map(|s| PdfSpan {
+            text: s.text.clone(),
+            bold: s.bold,
+            italic: s.italic,
+            link: s.link.as_deref().map(Rc::from),
+        })
         .collect()
 }
 
@@ -27,20 +37,43 @@ fn item(b: &Block, top: usize, items: &mut Vec<(Option<u32>, usize, Item)>) {
     let mut out = Items { top, items };
     let page = |c: &crate::document::Common| c.location.page;
     match b {
-        Block::Heading { common, level, text, spans: s, .. } => out.push((
+        Block::Heading {
+            common,
+            level,
+            text,
+            spans: s,
+            ..
+        } => out.push((
             page(common),
-            Item::Block(PdfBlock::Heading { level: (*level).min(u8::MAX as u32) as u8, spans: spans(text, s) }),
+            Item::Block(PdfBlock::Heading {
+                level: (*level).min(u8::MAX as u32) as u8,
+                spans: spans(text, s),
+            }),
         )),
         // A byline is held one line per author; written back as-is.
-        Block::Paragraph { common, text, spans: s } if s.is_empty() && text.contains('\n') => {
+        Block::Paragraph {
+            common,
+            text,
+            spans: s,
+        } if s.is_empty() && text.contains('\n') => {
             out.push((page(common), Item::Text(text.clone())))
         }
-        Block::Paragraph { common, text, spans: s } => {
-            out.push((page(common), Item::Block(PdfBlock::Paragraph { spans: spans(text, s) })))
-        }
-        Block::Code { common, text, .. } => {
-            out.push((page(common), Item::Block(PdfBlock::Paragraph { spans: spans(text, &[]) })))
-        }
+        Block::Paragraph {
+            common,
+            text,
+            spans: s,
+        } => out.push((
+            page(common),
+            Item::Block(PdfBlock::Paragraph {
+                spans: spans(text, s),
+            }),
+        )),
+        Block::Code { common, text, .. } => out.push((
+            page(common),
+            Item::Block(PdfBlock::Paragraph {
+                spans: spans(text, &[]),
+            }),
+        )),
         Block::List { items, .. } => {
             for it in items {
                 out.push((
@@ -54,9 +87,18 @@ fn item(b: &Block, top: usize, items: &mut Vec<(Option<u32>, usize, Item)>) {
         }
         Block::Table { common, rows } => out.push((
             page(common),
-            Item::Block(PdfBlock::Table { rows: rows.iter().map(|r| r.cells.iter().map(|c| c.text.clone()).collect()).collect() }),
+            Item::Block(PdfBlock::Table {
+                rows: rows
+                    .iter()
+                    .map(|r| r.cells.iter().map(|c| c.text.clone()).collect())
+                    .collect(),
+            }),
         )),
-        Block::Image { common, name: Some(name), .. } => out.push((page(common), Item::Image(name.clone()))),
+        Block::Image {
+            common,
+            name: Some(name),
+            ..
+        } => out.push((page(common), Item::Image(name.clone()))),
         Block::TextBox { blocks, .. } => blocks.iter().for_each(|b| item(b, top, out.items)),
         // Nothing a PDF page renders: an image with no name, breaks, drawings.
         _ => {}
@@ -76,7 +118,9 @@ impl Items<'_> {
 
 pub(crate) fn loaded(doc: &Document) -> Loaded {
     let mut items = Vec::new();
-    doc.blocks.iter().for_each(|b| item(b, b.common().id, &mut items));
+    doc.blocks
+        .iter()
+        .for_each(|b| item(b, b.common().id, &mut items));
     // Pages in document order; a block without a page joins the page before.
     let mut pages: Vec<Vec<(String, Vec<usize>)>> = Vec::new();
     let mut current: Option<u32> = None;
@@ -85,7 +129,10 @@ pub(crate) fn loaded(doc: &Document) -> Loaded {
             pages.push(Vec::new());
             current = page.or(current);
         }
-        pages.last_mut().expect("pushed above").push((markdown::part(&it), vec![id]));
+        pages
+            .last_mut()
+            .expect("pushed above")
+            .push((markdown::part(&it), vec![id]));
     }
     let read = pages.len();
     let mut text = Assembled::default();

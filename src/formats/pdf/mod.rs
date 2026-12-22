@@ -30,9 +30,9 @@ pub(crate) mod lower;
 pub(crate) mod markdown;
 pub(crate) mod page_render;
 pub(crate) mod parse;
-pub(crate) mod properties;
 #[cfg(feature = "pdf-native")]
 pub(crate) mod pdfium_render;
+pub(crate) mod properties;
 pub(crate) mod regions;
 pub mod stream;
 pub(crate) mod type1;
@@ -71,7 +71,12 @@ pub fn chunk_pdf_markdown(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    let loaded = pdf_loaded(markdown.to_string(), Vec::new(), total_pages, BlockIds::Unknown);
+    let loaded = pdf_loaded(
+        markdown.to_string(),
+        Vec::new(),
+        total_pages,
+        BlockIds::Unknown,
+    );
     pipeline::chunk(
         &loaded,
         mode,
@@ -125,7 +130,12 @@ fn load_for_chunks(bytes: &[u8], want_images: bool, mode: &str) -> Result<Loaded
     load(bytes, want_images, headings_for(mode), true)
 }
 
-fn load(bytes: &[u8], want_images: bool, headings: parse::Headings, want_ids: bool) -> Result<Loaded> {
+fn load(
+    bytes: &[u8],
+    want_images: bool,
+    headings: parse::Headings,
+    want_ids: bool,
+) -> Result<Loaded> {
     let parsed = parse::parse(bytes, want_images, headings, want_ids).map_err(ChunkError::Parse)?;
     let mut images = parsed.images;
     // A document with pictures and no prose renders as nothing but `![](…)`
@@ -366,7 +376,14 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    pipeline::chunk(&lower::loaded(doc), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+    pipeline::chunk(
+        &lower::loaded(doc),
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
 }
 
 /// Markdown for a PDF structured document; equals `get_markdown` on the file.

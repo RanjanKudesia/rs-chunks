@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::package::EpubPackage;
 use crate::formats::html::common::ChunkRecordInput;
-use crate::formats::html::{blocks_of, number, records_from_blocks};
 use crate::formats::html::to_markdown::html_to_markdown_str;
+use crate::formats::html::{blocks_of, number, records_from_blocks};
 
 /// One content document of the book, parsed: what each mode chunks.
 pub(crate) struct Chapter {
@@ -23,7 +23,11 @@ pub(crate) fn chapters_of(pkg: &EpubPackage) -> Vec<Chapter> {
         .map(|d| {
             let mut blocks = blocks_of(&d.bytes);
             next = number(&mut blocks, next);
-            Chapter { href: d.href.clone(), navigation: d.is_navigation, blocks }
+            Chapter {
+                href: d.href.clone(),
+                navigation: d.is_navigation,
+                blocks,
+            }
         })
         .collect()
 }
@@ -68,7 +72,15 @@ pub fn chunk_package(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<ChunkRecordInput>, String> {
-    chunk_chapters(&doc_metadata(pkg, pkg.spine.len()), chapters_of(pkg), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+    chunk_chapters(
+        &doc_metadata(pkg, pkg.spine.len()),
+        chapters_of(pkg),
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
 }
 
 /// Chunk each chapter through the HTML modes, merged in reading order, with
@@ -92,8 +104,15 @@ pub(crate) fn chunk_chapters(
     for (spine_index, chapter) in chapters.into_iter().enumerate() {
         // Genuine parse failures propagate (TECH_DEBT L14); an empty chapter
         // is `Ok(vec![])`, not an error (T6).
-        let mut records = records_from_blocks(chapter.blocks, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
-            .map_err(|e| format!("spine item {spine_index} ({}): {e}", chapter.href))?;
+        let mut records = records_from_blocks(
+            chapter.blocks,
+            mode,
+            window_size,
+            overlap,
+            sentences_per_chunk,
+            paragraphs_per_page,
+        )
+        .map_err(|e| format!("spine item {spine_index} ({}): {e}", chapter.href))?;
         for rec in &mut records {
             if let serde_json::Value::Object(map) = &mut rec.metadata {
                 map.insert("document_metadata".to_string(), meta.clone());
@@ -111,7 +130,12 @@ pub(crate) fn chunk_chapters(
 
 /// Convert the whole book to a single markdown string (reading order).
 pub fn package_to_markdown(pkg: &EpubPackage) -> String {
-    book_markdown(pkg.title.as_deref(), pkg.spine.iter().map(|doc| html_to_markdown_str(&String::from_utf8_lossy(&doc.bytes))))
+    book_markdown(
+        pkg.title.as_deref(),
+        pkg.spine
+            .iter()
+            .map(|doc| html_to_markdown_str(&String::from_utf8_lossy(&doc.bytes))),
+    )
 }
 
 /// The book title as `#`, then each chapter's markdown, `---` between.

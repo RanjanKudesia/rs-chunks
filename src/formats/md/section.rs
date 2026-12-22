@@ -16,8 +16,8 @@ use serde_json::json;
 
 use super::common::{
     current_section_level, extract_heading_text, heading_level, heading_path_strings,
-    split_at_paragraph_boundary_spanned, strip_block_content,
-    update_heading_stack, ChunkRecordInput, ContentType, MdBlockType, SpannedRecord,
+    split_at_paragraph_boundary_spanned, strip_block_content, update_heading_stack,
+    ChunkRecordInput, ContentType, MdBlockType, SpannedRecord,
 };
 
 const MAX_SECTION_CHARS: usize = 2000;
@@ -119,8 +119,9 @@ fn flush_section(
 
 // ── Core algorithm ────────────────────────────────────────────────────────────
 
-pub fn build_section_chunks(blocks: Vec<super::common::MdBlock>) -> Result<Vec<SpannedRecord>, String> {
-
+pub fn build_section_chunks(
+    blocks: Vec<super::common::MdBlock>,
+) -> Result<Vec<SpannedRecord>, String> {
     let total_input_blocks = blocks.len();
     let mut result: Vec<SpannedRecord> = Vec::new();
     let mut heading_stack: Vec<(u8, String)> = Vec::new();

@@ -9,7 +9,9 @@
 //! markdown wraps a bold *span* only when it has three or more letters, so
 //! merging two short bold spans would change what `lower` renders.
 
-use crate::document::{Block, Cell, Common, Document, ListItem, Location, Pagination, Row, Span, SCHEMA};
+use crate::document::{
+    Block, Cell, Common, Document, ListItem, Location, Pagination, Row, Span, SCHEMA,
+};
 
 use super::blocks::Block as PdfBlock;
 use super::lines::Span as PdfSpan;
@@ -31,16 +33,22 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     // As `get_markdown`: a PDF whose pages render no text is an error, with
     // the same diagnosis, never an empty document.
     if !reader.has_text() || !rendered {
-        return Err(match super::diagnose(total_pages, reader.is_encrypted(), &reader.take_skipped()) {
-            crate::error::ChunkError::Parse(m) => m,
-            other => other.to_string(),
-        });
+        return Err(
+            match super::diagnose(total_pages, reader.is_encrypted(), &reader.take_skipped()) {
+                crate::error::ChunkError::Parse(m) => m,
+                other => other.to_string(),
+            },
+        );
     }
     Ok(Document {
         schema: SCHEMA.into(),
         format: "pdf".into(),
         metadata,
-        pagination: Some(Pagination { basis: "physical".into(), pages: total_pages as u32, estimated: false }),
+        pagination: Some(Pagination {
+            basis: "physical".into(),
+            pages: total_pages as u32,
+            estimated: false,
+        }),
         blocks: b.out,
         annotations: Default::default(),
     })
@@ -67,7 +75,11 @@ impl Numbering {
     pub(crate) fn place(&mut self, item: &Item, page: u32) -> Option<Place> {
         let blank = |spans: &[PdfSpan]| spans.iter().all(|s| s.text.trim().is_empty());
         let shows = match item {
-            Item::Block(PdfBlock::Heading { spans, .. } | PdfBlock::Paragraph { spans } | PdfBlock::ListItem { spans, .. }) => !blank(spans),
+            Item::Block(
+                PdfBlock::Heading { spans, .. }
+                | PdfBlock::Paragraph { spans }
+                | PdfBlock::ListItem { spans, .. },
+            ) => !blank(spans),
             Item::Block(PdfBlock::Table { rows }) => !markdown::table(rows).is_empty(),
             Item::Image(_) => true,
             Item::Text(_) => false,
@@ -85,10 +97,16 @@ impl Numbering {
             let id = open.map_or_else(&mut take, |(_, _, id)| id);
             let own = take();
             self.list = Some((page, ordered, id));
-            return Some(Place { id, item: Some((own, open.is_none())) });
+            return Some(Place {
+                id,
+                item: Some((own, open.is_none())),
+            });
         }
         self.list = None;
-        Some(Place { id: take(), item: None })
+        Some(Place {
+            id: take(),
+            item: None,
+        })
     }
 }
 
@@ -101,7 +119,13 @@ struct Builder {
 }
 
 fn span(s: &PdfSpan) -> Span {
-    Span { text: s.text.clone(), bold: s.bold, italic: s.italic, link: s.link.as_deref().map(str::to_string), ..Span::default() }
+    Span {
+        text: s.text.clone(),
+        bold: s.bold,
+        italic: s.italic,
+        link: s.link.as_deref().map(str::to_string),
+        ..Span::default()
+    }
 }
 
 /// Text (the spans' plain concatenation, edges trimmed) and the spans, kept
@@ -110,7 +134,10 @@ fn text_and_spans(spans: &[PdfSpan]) -> (String, Vec<Span>) {
     let text: String = spans.iter().map(|s| s.text.as_str()).collect();
     let spans: Vec<Span> = spans.iter().map(span).collect();
     let keep = spans.iter().any(|s| !s.is_plain());
-    (text.trim().to_string(), if keep { spans } else { Vec::new() })
+    (
+        text.trim().to_string(),
+        if keep { spans } else { Vec::new() },
+    )
 }
 
 impl Builder {
@@ -118,13 +145,18 @@ impl Builder {
         Common {
             id,
             heading_path: self.outline.iter().map(|&(_, id)| id).collect(),
-            location: Location { page: Some(page), ..Location::default() },
+            location: Location {
+                page: Some(page),
+                ..Location::default()
+            },
             ..Common::default()
         }
     }
 
     fn item(&mut self, item: Item, page: u32) {
-        let Some(at) = self.ids.place(&item, page) else { return };
+        let Some(at) = self.ids.place(&item, page) else {
+            return;
+        };
         match item {
             Item::Block(PdfBlock::Heading { level, spans }) => {
                 let (text, spans) = text_and_spans(&spans);
@@ -133,21 +165,41 @@ impl Builder {
                 }
                 let common = self.common(at.id, page);
                 self.outline.push((level, at.id));
-                self.out.push(Block::Heading { common, level: level as u32, text, spans, numbering: None });
+                self.out.push(Block::Heading {
+                    common,
+                    level: level as u32,
+                    text,
+                    spans,
+                    numbering: None,
+                });
             }
             Item::Block(PdfBlock::Paragraph { spans }) => {
                 let (text, spans) = text_and_spans(&spans);
-                self.out.push(Block::Paragraph { common: self.common(at.id, page), text, spans });
+                self.out.push(Block::Paragraph {
+                    common: self.common(at.id, page),
+                    text,
+                    spans,
+                });
             }
             Item::Block(PdfBlock::ListItem { marker, spans }) => {
                 let Some((own, first)) = at.item else { return };
                 let (text, spans) = text_and_spans(&spans);
                 if first {
-                    self.out.push(Block::List { common: self.common(at.id, page), ordered: marker != "-", items: Vec::new() });
+                    self.out.push(Block::List {
+                        common: self.common(at.id, page),
+                        ordered: marker != "-",
+                        items: Vec::new(),
+                    });
                 }
                 let common = self.common(own, page);
                 if let Some(Block::List { items, .. }) = self.out.last_mut() {
-                    items.push(ListItem { level: 0, text, marker: Some(marker), spans, common });
+                    items.push(ListItem {
+                        level: 0,
+                        text,
+                        marker: Some(marker),
+                        spans,
+                        common,
+                    });
                 }
             }
             Item::Block(PdfBlock::Table { rows }) => {
@@ -155,7 +207,11 @@ impl Builder {
                 // A byline laid out as columns is not a table (author_block):
                 // say what it is — one line per author.
                 if let Some(lines) = super::author_block::byline(&markdown::table(&rows)) {
-                    self.out.push(Block::Paragraph { common, text: lines.join("\n"), spans: Vec::new() });
+                    self.out.push(Block::Paragraph {
+                        common,
+                        text: lines.join("\n"),
+                        spans: Vec::new(),
+                    });
                     return;
                 }
                 let rows = rows
@@ -163,7 +219,14 @@ impl Builder {
                     .map(|r| Row {
                         cells: r
                             .into_iter()
-                            .map(|c| Cell { text: c.trim().to_string(), kind: None, spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() })
+                            .map(|c| Cell {
+                                text: c.trim().to_string(),
+                                kind: None,
+                                spans: Vec::new(),
+                                colspan: 1,
+                                rowspan: 1,
+                                blocks: Vec::new(),
+                            })
                             .collect(),
                         header: false,
                     })
@@ -172,7 +235,11 @@ impl Builder {
             }
             Item::Image(name) => {
                 let common = self.common(at.id, page);
-                self.out.push(Block::Image { common, alt: None, name: Some(name) });
+                self.out.push(Block::Image {
+                    common,
+                    alt: None,
+                    name: Some(name),
+                });
             }
             Item::Text(_) => {}
         }

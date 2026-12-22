@@ -35,7 +35,14 @@ pub(crate) fn document(format: &str, loaded: &Loaded, messages: &[MboxMessageInf
             b.common_mut().location.record = record.map(|r| r as u32);
         }
     }
-    let mut doc = Document { schema: SCHEMA.into(), format: format.into(), metadata: metadata(&loaded.metadata), pagination: None, blocks, annotations: Default::default() };
+    let mut doc = Document {
+        schema: SCHEMA.into(),
+        format: format.into(),
+        metadata: metadata(&loaded.metadata),
+        pagination: None,
+        blocks,
+        annotations: Default::default(),
+    };
     doc.annotations.messages = messages
         .iter()
         .map(|m| Message {
@@ -53,14 +60,22 @@ pub(crate) fn document(format: &str, loaded: &Loaded, messages: &[MboxMessageInf
 
 /// How many size-bounded blocks the engine makes of this block.
 fn parts(b: &Block) -> usize {
-    let text = b.common().source.clone().unwrap_or_else(|| crate::formats::md::lower::render(b));
+    let text = b
+        .common()
+        .source
+        .clone()
+        .unwrap_or_else(|| crate::formats::md::lower::render(b));
     parse_markdown_blocks(&text).len()
 }
 
 /// `document_metadata` verbatim in `custom`; the keys every format means the
 /// same way, typed.
 fn metadata(dm: &serde_json::Value) -> Metadata {
-    let s = |keys: &[&str]| keys.iter().find_map(|k| dm.get(*k).and_then(|v| v.as_str()).map(str::to_string)).filter(|v| !v.trim().is_empty());
+    let s = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| dm.get(*k).and_then(|v| v.as_str()).map(str::to_string))
+            .filter(|v| !v.trim().is_empty())
+    };
     Metadata {
         title: s(&["title", "subject"]),
         subject: s(&["subject"]),
@@ -77,20 +92,31 @@ fn metadata(dm: &serde_json::Value) -> Metadata {
 pub(crate) fn loaded(doc: &Document) -> (Loaded, Vec<MboxMessageInfo>) {
     let (markdown, at) = crate::formats::md::lower::body_with_origins(&doc.blocks);
     let custom = &doc.metadata.custom;
-    let records = custom.get("record_count").and_then(|v| v.as_u64()).filter(|_| matches!(doc.format.as_str(), "json" | "jsonl" | "ndjson")).map(|count| {
-        // Record r starts at the first block of the first record ≥ r — so a
-        // record that rendered to nothing shares its successor's start, as
-        // the reader numbers them.
-        let mut firsts: Vec<(u32, usize)> = Vec::new();
-        let mut at = 0usize;
-        for b in &doc.blocks {
-            if let Some(r) = b.common().location.record {
-                firsts.push((r, at));
+    let records = custom
+        .get("record_count")
+        .and_then(|v| v.as_u64())
+        .filter(|_| matches!(doc.format.as_str(), "json" | "jsonl" | "ndjson"))
+        .map(|count| {
+            // Record r starts at the first block of the first record ≥ r — so a
+            // record that rendered to nothing shares its successor's start, as
+            // the reader numbers them.
+            let mut firsts: Vec<(u32, usize)> = Vec::new();
+            let mut at = 0usize;
+            for b in &doc.blocks {
+                if let Some(r) = b.common().location.record {
+                    firsts.push((r, at));
+                }
+                at += parts(b);
             }
-            at += parts(b);
-        }
-        (0..count as u32).map(|r| firsts.iter().find(|(fr, _)| *fr >= r).map_or(at, |&(_, s)| s)).collect()
-    });
+            (0..count as u32)
+                .map(|r| {
+                    firsts
+                        .iter()
+                        .find(|(fr, _)| *fr >= r)
+                        .map_or(at, |&(_, s)| s)
+                })
+                .collect()
+        });
     let messages = doc
         .annotations
         .messages
@@ -105,5 +131,14 @@ pub(crate) fn loaded(doc: &Document) -> (Loaded, Vec<MboxMessageInfo>) {
             references: m.references.clone(),
         })
         .collect();
-    (Loaded { markdown, images: Vec::new(), metadata: serde_json::Value::Object(custom.clone()), records, ids: BlockIds::At(at) }, messages)
+    (
+        Loaded {
+            markdown,
+            images: Vec::new(),
+            metadata: serde_json::Value::Object(custom.clone()),
+            records,
+            ids: BlockIds::At(at),
+        },
+        messages,
+    )
 }

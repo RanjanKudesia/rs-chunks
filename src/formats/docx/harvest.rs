@@ -80,7 +80,9 @@ mod tests {
     fn alt_text_entities_are_decoded() {
         let xml = r#"<wp:docPr id="1" name="Picture 1" descr="Chart.&#xA;Q&amp;A"/>"#;
         let mut r = quick_xml::Reader::from_str(xml);
-        let quick_xml::events::Event::Empty(e) = r.read_event().unwrap() else { panic!() };
+        let quick_xml::events::Event::Empty(e) = r.read_event().unwrap() else {
+            panic!()
+        };
         assert_eq!(harvest_image_alt(&e).as_deref(), Some("Chart.\nQ&A"));
     }
 }

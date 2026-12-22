@@ -12,7 +12,10 @@
 
 use calamine::{Data, Range, Reader};
 
-use super::common::{get_named_table_names_for_sheet, get_ods_named_ranges_for_sheet, open_spreadsheet_from_bytes, read_worksheet_range, OdsNamedRange};
+use super::common::{
+    get_named_table_names_for_sheet, get_ods_named_ranges_for_sheet, open_spreadsheet_from_bytes,
+    read_worksheet_range, OdsNamedRange,
+};
 use super::page_aware::PrintAreasBySheet;
 use super::table_region::TableInfo;
 
@@ -49,10 +52,18 @@ pub(crate) struct Book {
 impl Book {
     pub fn from_bytes(data: &[u8], ext: &str, needs: Needs) -> Result<Book, String> {
         // `page_aware` parsed print areas before opening the workbook.
-        let print_areas = if needs.print_areas { super::page_aware::parse_print_areas_for_workbook(data)? } else { Default::default() };
+        let print_areas = if needs.print_areas {
+            super::page_aware::parse_print_areas_for_workbook(data)?
+        } else {
+            Default::default()
+        };
         let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
         let names = workbook.sheet_names().to_vec();
-        let mut archive = if needs.tables { zip::ZipArchive::new(std::io::Cursor::new(data.to_vec())).ok() } else { None };
+        let mut archive = if needs.tables {
+            zip::ZipArchive::new(std::io::Cursor::new(data.to_vec())).ok()
+        } else {
+            None
+        };
         let content = match (&mut archive, needs.tables && ext == "ods") {
             (Some(a), true) => super::table_region::read_zip_entry(a, "content.xml"),
             _ => Ok(None),
@@ -65,7 +76,9 @@ impl Book {
                 table_id: i,
                 range: read_worksheet_range(&mut workbook, name),
                 tables: match (&mut archive, ext == "ods") {
-                    (Some(a), false) => super::table_region::read_named_tables_for_sheet(a, i + 1, name),
+                    (Some(a), false) => {
+                        super::table_region::read_named_tables_for_sheet(a, i + 1, name)
+                    }
                     _ => Ok(Vec::new()),
                 },
                 ods_ranges: match &content {
@@ -73,10 +86,18 @@ impl Book {
                     Ok(None) => Ok(Vec::new()),
                     Err(e) => Err(e.clone()),
                 },
-                table_names: if needs.table_names { get_named_table_names_for_sheet(data, ext, i + 1, name) } else { Ok(Vec::new()) },
+                table_names: if needs.table_names {
+                    get_named_table_names_for_sheet(data, ext, i + 1, name)
+                } else {
+                    Ok(Vec::new())
+                },
             })
             .collect();
-        Ok(Book { ext: ext.to_string(), sheets, print_areas })
+        Ok(Book {
+            ext: ext.to_string(),
+            sheets,
+            print_areas,
+        })
     }
 
     pub fn sheet_names(&self) -> Vec<String> {
@@ -85,7 +106,10 @@ impl Book {
 
     /// The first sheet with this name, as calamine resolves a name.
     pub fn sheet(&self, name: &str) -> &BookSheet {
-        self.sheets.iter().find(|s| s.name == name).expect("selected sheets exist")
+        self.sheets
+            .iter()
+            .find(|s| s.name == name)
+            .expect("selected sheets exist")
     }
 
     pub fn range(&self, name: &str) -> Result<&Range<Data>, String> {

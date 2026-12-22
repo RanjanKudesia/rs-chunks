@@ -22,8 +22,8 @@ use serde_json::json;
 
 use super::common::{
     current_section_heading, current_section_level, extract_heading_text, heading_level,
-    heading_path_strings, strip_block_content, update_heading_stack,
-    ChunkRecordInput, ContentType, MdBlockType, SpannedRecord,
+    heading_path_strings, strip_block_content, update_heading_stack, ChunkRecordInput, ContentType,
+    MdBlockType, SpannedRecord,
 };
 
 // ── Sentence splitting ────────────────────────────────────────────────────────
@@ -150,7 +150,6 @@ pub fn build_sentence_chunks(
     if sentences_per_chunk == 0 {
         return Err("sentences_per_chunk must be greater than 0".to_string());
     }
-
 
     let total_input_blocks = blocks.len();
     let mut result: Vec<SpannedRecord> = Vec::new();

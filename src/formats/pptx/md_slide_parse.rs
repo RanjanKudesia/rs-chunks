@@ -62,7 +62,13 @@ pub(super) fn markdown_of(w: &Walked, rels: &HashMap<String, String>) -> SlideMa
                     .collect();
                 if is_title && slide.title.is_none() {
                     if !blocks.is_empty() {
-                        slide.title = Some(blocks.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join(" "));
+                        slide.title = Some(
+                            blocks
+                                .iter()
+                                .map(|b| b.text.as_str())
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        );
                     }
                 } else {
                     slide.blocks.extend(blocks);
@@ -71,7 +77,10 @@ pub(super) fn markdown_of(w: &Walked, rels: &HashMap<String, String>) -> SlideMa
             Item::Table { rows, first_row } => {
                 if !rows.is_empty() {
                     let has_header = first_row || rows.len() > 1;
-                    let rows = rows.into_iter().map(|r| r.into_iter().map(|c| c.text).collect()).collect();
+                    let rows = rows
+                        .into_iter()
+                        .map(|r| r.into_iter().map(|c| c.text).collect())
+                        .collect();
                     slide.blocks.push(SlideBlock::table(rows, has_header));
                 }
             }

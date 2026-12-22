@@ -7,12 +7,12 @@
 //! - [`to_markdown`] — CSV → Markdown pipe table.
 
 mod chunker;
+pub mod common;
 mod json;
 mod lower;
-pub mod common;
 mod sliding_window;
-mod table;
 mod stream;
+mod table;
 mod to_markdown;
 
 /// CSV/TSV rendered as a markdown table. Public because the bindings expose it
@@ -123,13 +123,33 @@ pub fn chunk_from_bytes(
 
 /// Chunk a CSV/TSV structured document as the dispatch chunks the file it
 /// came from (headers included, empty rows skipped).
-pub fn chunk_document(doc: &crate::document::Document, mode: &str, rows_per_chunk: usize, window_size: usize, overlap: usize) -> Result<Vec<Chunk>> {
+pub fn chunk_document(
+    doc: &crate::document::Document,
+    mode: &str,
+    rows_per_chunk: usize,
+    window_size: usize,
+    overlap: usize,
+) -> Result<Vec<Chunk>> {
     check_args(mode, rows_per_chunk, window_size, overlap)?;
-    let records = records(lower::table(doc), mode, rows_per_chunk, window_size, overlap, true, true).map_err(ChunkError::Parse)?;
+    let records = records(
+        lower::table(doc),
+        mode,
+        rows_per_chunk,
+        window_size,
+        overlap,
+        true,
+        true,
+    )
+    .map_err(ChunkError::Parse)?;
     let mut chunks = to_chunks(records);
     // ponytail: a file is one table, so a document edited to hold several
     // names them all on every chunk; split by row range if that matters.
-    let ids: Vec<usize> = doc.blocks.iter().filter(|b| matches!(b, crate::document::Block::Table { .. })).map(|b| b.common().id).collect();
+    let ids: Vec<usize> = doc
+        .blocks
+        .iter()
+        .filter(|b| matches!(b, crate::document::Block::Table { .. }))
+        .map(|b| b.common().id)
+        .collect();
     for c in &mut chunks {
         crate::shared::put_blocks(&mut c.metadata, ids.clone());
     }
@@ -187,13 +207,25 @@ fn build_chunks(
     skip_empty_rows: bool,
 ) -> Result<Vec<Chunk>> {
     let table = table::Table::from_bytes(data, delimiter, encoding).map_err(ChunkError::Parse)?;
-    let records = records(table, mode, rows_per_chunk, window_size, overlap, include_headers, skip_empty_rows).map_err(ChunkError::Parse)?;
+    let records = records(
+        table,
+        mode,
+        rows_per_chunk,
+        window_size,
+        overlap,
+        include_headers,
+        skip_empty_rows,
+    )
+    .map_err(ChunkError::Parse)?;
 
     Ok(to_chunks(records))
 }
 
 /// The structured document for a CSV/TSV file (`get_json`).
-pub fn to_document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<crate::document::Document> {
+pub fn to_document_from_bytes(
+    data: &[u8],
+    delimiter: Option<u8>,
+) -> Result<crate::document::Document> {
     json::document_from_bytes(data, delimiter).map_err(ChunkError::Parse)
 }
 
@@ -209,8 +241,19 @@ fn records(
     skip_empty_rows: bool,
 ) -> std::result::Result<Vec<CsvChunkRecord>, String> {
     match mode {
-        "page_aware" => chunker::build_page_aware_chunks(table, rows_per_chunk, include_headers, skip_empty_rows),
-        "sliding_window" => sliding_window::build_sliding_window_chunks(table, window_size, overlap, include_headers, skip_empty_rows),
+        "page_aware" => chunker::build_page_aware_chunks(
+            table,
+            rows_per_chunk,
+            include_headers,
+            skip_empty_rows,
+        ),
+        "sliding_window" => sliding_window::build_sliding_window_chunks(
+            table,
+            window_size,
+            overlap,
+            include_headers,
+            skip_empty_rows,
+        ),
         _ => chunker::build_row_chunks(table, rows_per_chunk, include_headers, skip_empty_rows),
     }
 }

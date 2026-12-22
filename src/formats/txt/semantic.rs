@@ -11,8 +11,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::common::{
     current_section_heading, current_section_level, extract_heading_text, has_keyword_overlap,
-    heading_level_txt, heading_path_strings, tokenize_keywords,
-    update_heading_stack, ChunkRecordInput, ContentType, TxtBlock,
+    heading_level_txt, heading_path_strings, tokenize_keywords, update_heading_stack,
+    ChunkRecordInput, ContentType, TxtBlock,
 };
 use crate::shared::ci_starts_with;
 
@@ -318,7 +318,7 @@ pub fn build_semantic_chunks(blocks: Vec<TxtBlock>) -> Result<Vec<ChunkRecordInp
                     "chunk_index":     chunk_index,
                     "document_metadata": { "source_type": "txt", "total_input_blocks": total }
                 }),
-            blocks: vec![block.index],
+                blocks: vec![block.index],
             });
             chunk_index += 1;
         } else {

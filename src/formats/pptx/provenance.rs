@@ -20,13 +20,18 @@ struct SlideText {
 
 impl SlideText {
     fn push(&mut self, text: &str, block: Option<usize>) {
-        self.text.extend(text.chars().filter(|c| !c.is_whitespace()));
+        self.text
+            .extend(text.chars().filter(|c| !c.is_whitespace()));
         self.runs.push((self.text.len(), block));
     }
 }
 
 fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
-    let built = if src.slides.iter().all(|s| s.owners.is_some()) { Vec::new() } else { super::json::owners(src) };
+    let built = if src.slides.iter().all(|s| s.owners.is_some()) {
+        Vec::new()
+    } else {
+        super::json::owners(src)
+    };
     src.slides
         .iter()
         .enumerate()
@@ -41,7 +46,11 @@ fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
             for (item, ids) in slide.walked.items.iter().zip(&owners.items) {
                 match item {
                     Item::Shape { is_title, paras } => {
-                        let part: Vec<_> = paras.iter().map(|p| p.plain()).zip(ids.iter().copied()).collect();
+                        let part: Vec<_> = paras
+                            .iter()
+                            .map(|p| p.plain())
+                            .zip(ids.iter().copied())
+                            .collect();
                         if part.iter().all(|(t, _)| t.trim().is_empty()) {
                             continue;
                         }
@@ -54,13 +63,26 @@ fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
                     }
                     // Every cell, merged ones too, as the chunk text joins them.
                     Item::Table { rows, .. } => {
-                        let rows = rows.iter().map(|r| r.iter().map(|c| c.text.as_str()).collect::<Vec<_>>().join(" | ")).filter(|r| !r.trim().is_empty());
+                        let rows = rows
+                            .iter()
+                            .map(|r| {
+                                r.iter()
+                                    .map(|c| c.text.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(" | ")
+                            })
+                            .filter(|r| !r.trim().is_empty());
                         parts.push(rows.zip(ids.iter().copied().cycle()).collect());
                     }
                     Item::Picture { .. } | Item::Background { .. } => {}
                 }
             }
-            for (texts, id) in slide.diagrams.iter().filter(|d| !d.is_empty()).zip(&owners.diagrams) {
+            for (texts, id) in slide
+                .diagrams
+                .iter()
+                .filter(|d| !d.is_empty())
+                .zip(&owners.diagrams)
+            {
                 parts.extend(texts.iter().map(|t| vec![(t.clone(), *id)]));
             }
             for (rows, id) in slide.charts.iter().zip(&owners.charts) {
@@ -69,9 +91,13 @@ fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
             }
             parts.retain(|p| p.iter().any(|(t, _)| !t.trim().is_empty()));
 
-            let mut s = SlideText { number: number as u64, ..Default::default() };
+            let mut s = SlideText {
+                number: number as u64,
+                ..Default::default()
+            };
             // As `all_text`: a table slide marks its first part after the title.
-            let mark = (!sentences && content.has_table).then(|| usize::from(titled && parts.len() > 1));
+            let mark =
+                (!sentences && content.has_table).then(|| usize::from(titled && parts.len() > 1));
             for (i, part) in parts.iter().enumerate() {
                 if mark == Some(i) {
                     s.push("Table:", None);
@@ -80,7 +106,11 @@ fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
                     s.push(text, Some(*block));
                 }
             }
-            if let Some(notes) = content.notes_text.as_deref().filter(|n| !sentences && !n.trim().is_empty()) {
+            if let Some(notes) = content
+                .notes_text
+                .as_deref()
+                .filter(|n| !sentences && !n.trim().is_empty())
+            {
                 s.push("[Notes]", None);
                 s.push(notes, None);
             }
@@ -91,7 +121,13 @@ fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
 
 /// Walk `chunk` (no whitespace) from `at` in `slides[i]`, moving to a later
 /// slide — a named section may skip some — when one is used up.
-fn walk(slides: &[SlideText], mut i: usize, mut at: usize, mut chunk: &str, last: usize) -> Option<(Vec<usize>, (usize, usize))> {
+fn walk(
+    slides: &[SlideText],
+    mut i: usize,
+    mut at: usize,
+    mut chunk: &str,
+    last: usize,
+) -> Option<(Vec<usize>, (usize, usize))> {
     let mut ids = Vec::new();
     loop {
         let s = &slides[i];
@@ -126,9 +162,13 @@ pub(super) fn stamp(src: &Source, mode: &str, records: &mut [ChunkRecordInput]) 
         let chunk: String = r.content.chars().filter(|c| !c.is_whitespace()).collect();
         let bound = |k: usize| r.metadata["slide_range"][k].as_u64().unwrap_or(0);
         let place = |n: u64| slides.iter().position(|s| s.number == n);
-        let (Some(first), Some(last)) = (place(bound(0)), place(bound(1))) else { continue };
+        let (Some(first), Some(last)) = (place(bound(0)), place(bound(1))) else {
+            continue;
+        };
         // A named section's heading is the section's name, not slide text.
-        let named = mode == "section" && !src.sections.is_empty() && r.content_type == ContentType::HeadingSection;
+        let named = mode == "section"
+            && !src.sections.is_empty()
+            && r.content_type == ContentType::HeadingSection;
         let found = if named || chunk.is_empty() {
             None
         } else {

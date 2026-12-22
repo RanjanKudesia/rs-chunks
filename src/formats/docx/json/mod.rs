@@ -26,7 +26,11 @@ const MAX_IMAGE: u64 = 64 * 1024 * 1024;
 
 fn rels_path(main: &str) -> (String, String) {
     let (dir, file) = main.rsplit_once('/').unwrap_or(("", main));
-    let rels = if dir.is_empty() { format!("_rels/{file}.rels") } else { format!("{dir}/_rels/{file}.rels") };
+    let rels = if dir.is_empty() {
+        format!("_rels/{file}.rels")
+    } else {
+        format!("{dir}/_rels/{file}.rels")
+    };
     (dir.to_string(), rels)
 }
 
@@ -35,7 +39,11 @@ fn join(dir: &str, target: &str) -> String {
     if let Some(abs) = target.strip_prefix('/') {
         return abs.to_string();
     }
-    let mut parts: Vec<&str> = if dir.is_empty() { Vec::new() } else { dir.split('/').collect() };
+    let mut parts: Vec<&str> = if dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('/').collect()
+    };
     for seg in target.split('/') {
         match seg {
             ".." => {
@@ -50,8 +58,8 @@ fn join(dir: &str, target: &str) -> String {
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let (blocks, pager, section_refs) = parse_docx_blocks_rich(bytes)?;
-    let mut archive =
-        ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
+    let mut archive = ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
     let main = resolve_main_part(&mut archive).unwrap_or_else(|| "word/document.xml".into());
     let (dir, rels) = rels_path(&main);
 
@@ -69,9 +77,13 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
         if image_names.contains_key(rid) {
             continue;
         }
-        let Some(target) = targets.get(rid) else { continue };
+        let Some(target) = targets.get(rid) else {
+            continue;
+        };
         let path = join(&dir, target);
-        let Ok(f) = archive.by_name(&path) else { continue };
+        let Ok(f) = archive.by_name(&path) else {
+            continue;
+        };
         let mut data = Vec::new();
         if f.take(MAX_IMAGE).read_to_end(&mut data).is_ok() {
             if let Some(name) = image_hash_name(&data, &path) {
@@ -94,11 +106,19 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let mut endnotes = annotations::read_notes(&mut archive, "endnotes");
     let mut comments = annotations::read_comments(&mut archive);
     for (idx, b) in blocks.iter().enumerate() {
-        let Some(&id) = anchors.get(&idx) else { continue };
-        for n in footnotes.iter_mut().filter(|n| b.footnote_refs.contains(&n.id)) {
+        let Some(&id) = anchors.get(&idx) else {
+            continue;
+        };
+        for n in footnotes
+            .iter_mut()
+            .filter(|n| b.footnote_refs.contains(&n.id))
+        {
             n.block.get_or_insert(id);
         }
-        for n in endnotes.iter_mut().filter(|n| b.endnote_refs.contains(&n.id)) {
+        for n in endnotes
+            .iter_mut()
+            .filter(|n| b.endnote_refs.contains(&n.id))
+        {
             n.block.get_or_insert(id);
         }
         if let Some(r) = b.rich.as_deref() {
@@ -117,7 +137,14 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
         metadata,
         pagination: pager.pagination(),
         blocks: out,
-        annotations: Annotations { footnotes, endnotes, comments, headers, footers, ..Annotations::default() },
+        annotations: Annotations {
+            footnotes,
+            endnotes,
+            comments,
+            headers,
+            footers,
+            ..Annotations::default()
+        },
     })
 }
 

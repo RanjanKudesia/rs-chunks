@@ -1,9 +1,9 @@
 use serde_json::{json, Value};
 
 use super::common::{
-    classify_prose, extend_span, extract_heading_text, heading_level,
-    split_at_sentences, strip_block_content, union_span, BlockSpan, ChunkRecordInput, ContentType,
-    MdBlock, MdBlockType, SpannedRecord, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
+    classify_prose, extend_span, extract_heading_text, heading_level, split_at_sentences,
+    strip_block_content, union_span, BlockSpan, ChunkRecordInput, ContentType, MdBlock,
+    MdBlockType, SpannedRecord, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
 };
 
 // ── Prose helpers ─────────────────────────────────────────────────────────────
@@ -224,9 +224,9 @@ impl StructuralBuilder {
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_chunks_from_md_bytes(blocks: Vec<super::common::MdBlock>) -> Result<Vec<SpannedRecord>, String> {
-
-
+pub fn build_chunks_from_md_bytes(
+    blocks: Vec<super::common::MdBlock>,
+) -> Result<Vec<SpannedRecord>, String> {
     let mut builder = StructuralBuilder::new();
     for block in blocks {
         builder.advance(block);

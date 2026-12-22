@@ -81,11 +81,18 @@ pub(super) fn split_sentences(text: &str) -> Vec<String> {
 /// pins against a copy of the original.
 #[cfg(test)]
 pub(super) fn recursive_char_chunks(text: &str, max_chars: usize, overlap: usize) -> Vec<String> {
-    recursive_char_ranges(text, max_chars, overlap).into_iter().map(|r| text[r].to_string()).collect()
+    recursive_char_ranges(text, max_chars, overlap)
+        .into_iter()
+        .map(|r| text[r].to_string())
+        .collect()
 }
 
 /// [`recursive_char_chunks`]'s windows, as byte ranges of `text`.
-pub(super) fn recursive_char_ranges(text: &str, max_chars: usize, overlap: usize) -> Vec<Range<usize>> {
+pub(super) fn recursive_char_ranges(
+    text: &str,
+    max_chars: usize,
+    overlap: usize,
+) -> Vec<Range<usize>> {
     // Every window is a subslice of `text`.
     let range = |s: &str| {
         let at = s.as_ptr() as usize - text.as_ptr() as usize;

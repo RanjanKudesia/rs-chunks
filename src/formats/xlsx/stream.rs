@@ -483,22 +483,66 @@ pub fn stream_from_bytes(
             }))
         }
         "table" => Backend::Batch(BatchDrainState {
-            chunks: super::records_from_bytes(data, ext, "table", rows_per_chunk, 1, 0, include_headers, sheet_names, skip_empty_rows, max_chunk_chars)
+            chunks: super::records_from_bytes(
+                data,
+                ext,
+                "table",
+                rows_per_chunk,
+                1,
+                0,
+                include_headers,
+                sheet_names,
+                skip_empty_rows,
+                max_chunk_chars,
+            )
             .map_err(build_err)?
             .into_iter(),
         }),
         "sheet" => Backend::Batch(BatchDrainState {
-            chunks: super::records_from_bytes(data, ext, "sheet", rows_per_chunk, 1, 0, include_headers, sheet_names, skip_empty_rows, max_chunk_chars)
+            chunks: super::records_from_bytes(
+                data,
+                ext,
+                "sheet",
+                rows_per_chunk,
+                1,
+                0,
+                include_headers,
+                sheet_names,
+                skip_empty_rows,
+                max_chunk_chars,
+            )
             .map_err(build_err)?
             .into_iter(),
         }),
         "page_aware" => Backend::Batch(BatchDrainState {
-            chunks: super::records_from_bytes(data, ext, "page_aware", rows_per_chunk, 1, 0, include_headers, sheet_names, skip_empty_rows, max_chunk_chars)
+            chunks: super::records_from_bytes(
+                data,
+                ext,
+                "page_aware",
+                rows_per_chunk,
+                1,
+                0,
+                include_headers,
+                sheet_names,
+                skip_empty_rows,
+                max_chunk_chars,
+            )
             .map_err(build_err)?
             .into_iter(),
         }),
         "semantic" => Backend::Batch(BatchDrainState {
-            chunks: super::records_from_bytes(data, ext, "semantic", rows_per_chunk, 1, 0, include_headers, sheet_names, skip_empty_rows, max_chunk_chars)
+            chunks: super::records_from_bytes(
+                data,
+                ext,
+                "semantic",
+                rows_per_chunk,
+                1,
+                0,
+                include_headers,
+                sheet_names,
+                skip_empty_rows,
+                max_chunk_chars,
+            )
             .map_err(build_err)?
             .into_iter(),
         }),

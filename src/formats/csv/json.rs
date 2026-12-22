@@ -18,13 +18,36 @@ pub(crate) fn document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<
             .iter()
             .enumerate()
             .map(|(i, r)| Row {
-                cells: r.iter().map(|t| Cell { text: t.clone(), kind: None, spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() }).collect(),
+                cells: r
+                    .iter()
+                    .map(|t| Cell {
+                        text: t.clone(),
+                        kind: None,
+                        spans: Vec::new(),
+                        colspan: 1,
+                        rowspan: 1,
+                        blocks: Vec::new(),
+                    })
+                    .collect(),
                 header: i == 0 && has_header,
             })
             .collect();
-        blocks.push(Block::Table { common: Common::default(), rows });
+        blocks.push(Block::Table {
+            common: Common::default(),
+            rows,
+        });
     }
-    let mut doc = Document { schema: SCHEMA.into(), format: "csv".into(), metadata: Default::default(), pagination: None, blocks, annotations: Default::default() };
-    doc.metadata.custom.insert("delimiter".into(), (table.delimiter as char).to_string().into());
+    let mut doc = Document {
+        schema: SCHEMA.into(),
+        format: "csv".into(),
+        metadata: Default::default(),
+        pagination: None,
+        blocks,
+        annotations: Default::default(),
+    };
+    doc.metadata.custom.insert(
+        "delimiter".into(),
+        (table.delimiter as char).to_string().into(),
+    );
     Ok(doc)
 }

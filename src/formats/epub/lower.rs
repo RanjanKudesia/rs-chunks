@@ -15,11 +15,29 @@ pub(super) fn book(doc: &Document) -> (EpubPackage, Vec<Chapter>) {
     let m = &doc.metadata;
     let c = &m.custom;
     let s = |k: &str| c.get(k).and_then(|v| v.as_str()).map(str::to_string);
-    let list = |k: &str| c.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+    let list = |k: &str| {
+        c.get(k)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let toc = c
         .get("toc")
         .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|e| Some((e.get("title")?.as_str()?.to_string(), e.get("href")?.as_str()?.to_string()))).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| {
+                    Some((
+                        e.get("title")?.as_str()?.to_string(),
+                        e.get("href")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let pkg = EpubPackage {
         skipped_spine_items: list("skipped_spine_items"),
@@ -44,7 +62,11 @@ pub(super) fn book(doc: &Document) -> (EpubPackage, Vec<Chapter>) {
         .map(|ch| Chapter {
             href: ch.href.clone(),
             navigation: ch.navigation,
-            blocks: html_blocks(doc.blocks.iter().filter(|b| b.common().location.chapter == Some(ch.number))),
+            blocks: html_blocks(
+                doc.blocks
+                    .iter()
+                    .filter(|b| b.common().location.chapter == Some(ch.number)),
+            ),
         })
         .collect();
     (pkg, chapters)

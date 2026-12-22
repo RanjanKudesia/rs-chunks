@@ -1,10 +1,13 @@
 use super::common::{
-    classify_chunk, pptx_metadata, split_large_text, ChunkRecordInput, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
+    classify_chunk, pptx_metadata, split_large_text, ChunkRecordInput, MAX_CHUNK_CHARS,
+    MIN_CHUNK_CHARS,
 };
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_structural_chunks(src: &super::source::Source) -> Result<Vec<ChunkRecordInput>, String> {
+pub fn build_structural_chunks(
+    src: &super::source::Source,
+) -> Result<Vec<ChunkRecordInput>, String> {
     if src.slides.is_empty() {
         return Err("No slides found in PPTX archive".to_string());
     }

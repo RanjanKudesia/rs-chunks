@@ -24,7 +24,10 @@ impl Prov {
 
     /// `text` split by the block that holds it.
     pub fn parts<'a>(&self, text: &'a str) -> Vec<(usize, &'a str)> {
-        match self.image.and_then(|i| text.rsplit_once('\n').map(|(t, marker)| (i, t, marker))) {
+        match self
+            .image
+            .and_then(|i| text.rsplit_once('\n').map(|(t, marker)| (i, t, marker)))
+        {
             Some((i, t, marker)) => vec![(self.id, t), (i, marker)],
             None => vec![(self.id, text)],
         }
@@ -39,8 +42,13 @@ impl DocxBlock {
 
     /// For the block's text, marker line included (`text_with_image_marker`).
     pub(super) fn prov(&self) -> Prov {
-        let marked = self.kind == DocxBlockKind::Paragraph && self.has_drawing && !self.text.trim().is_empty();
-        Prov { id: self.json_id, image: marked.then(|| self.image_id(0)) }
+        let marked = self.kind == DocxBlockKind::Paragraph
+            && self.has_drawing
+            && !self.text.trim().is_empty();
+        Prov {
+            id: self.json_id,
+            image: marked.then(|| self.image_id(0)),
+        }
     }
 }
 
@@ -78,10 +86,13 @@ pub(super) fn assign_ids(blocks: &mut [DocxBlock], mut ordered: impl FnMut(&Docx
             next += 1 + (b.pictures + b.nested_tables) as usize;
             *list = None;
         } else if !b.text.trim().is_empty() {
-            if b.is_list && docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_none() {
+            if b.is_list
+                && docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_none()
+            {
                 let open = list.filter(|&(_, at)| {
                     let p = &blocks[at];
-                    (p.num_id, &p.heading_style) == (b.num_id, &b.heading_style) || ordered(p) == ordered(b)
+                    (p.num_id, &p.heading_style) == (b.num_id, &b.heading_style)
+                        || ordered(p) == ordered(b)
                 });
                 next += if open.is_some() { 1 } else { 2 };
                 own = open.map_or(first, |(id, _)| id);
@@ -97,7 +108,11 @@ pub(super) fn assign_ids(blocks: &mut [DocxBlock], mut ordered: impl FnMut(&Docx
             true if b.images.is_empty() => b.has_drawing as usize,
             true => b.images.len(),
         };
-        let image_ids: Vec<usize> = if b.in_text_box { Vec::new() } else { (next..next + media).collect() };
+        let image_ids: Vec<usize> = if b.in_text_box {
+            Vec::new()
+        } else {
+            (next..next + media).collect()
+        };
         let extra = media + b.page_break as usize + b.section_break as usize;
         if extra > 0 {
             next += extra;
@@ -117,7 +132,11 @@ pub(super) fn split_ids(parts: &[(usize, &str)], pieces: &[String]) -> Vec<Vec<u
     if let [_] = pieces {
         return vec![parts.iter().map(|p| p.0).collect()];
     }
-    let count = |s: &str| s.chars().filter(|c| !c.is_whitespace() && *c != '*').count();
+    let count = |s: &str| {
+        s.chars()
+            .filter(|c| !c.is_whitespace() && *c != '*')
+            .count()
+    };
     let mut spans = Vec::with_capacity(parts.len());
     let mut at = 0;
     for (id, text) in parts {
@@ -133,7 +152,12 @@ pub(super) fn split_ids(parts: &[(usize, &str)], pieces: &[String]) -> Vec<Vec<u
             while spans.get(first).is_some_and(|s| s.1 <= start) {
                 first += 1;
             }
-            let ids = spans[first..].iter().take_while(|s| s.0 < end).filter(|s| s.1 > s.0).map(|s| s.2).collect();
+            let ids = spans[first..]
+                .iter()
+                .take_while(|s| s.0 < end)
+                .filter(|s| s.1 > s.0)
+                .map(|s| s.2)
+                .collect();
             start = end;
             ids
         })

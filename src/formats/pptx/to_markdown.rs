@@ -44,7 +44,10 @@ fn presentation_to_markdown(
 
 pub(super) fn to_markdown(bytes: &[u8]) -> Result<String, String> {
     let mut archive = open_pptx(bytes).map_err(|e| format!("Not a valid PPTX zip: {e}"))?;
-    Ok(markdown_from_source(Source::from_archive(&mut archive, Needs::Markdown)?))
+    Ok(markdown_from_source(Source::from_archive(
+        &mut archive,
+        Needs::Markdown,
+    )?))
 }
 
 pub(super) fn markdown_from_source(src: Source) -> String {
@@ -56,8 +59,11 @@ pub(super) fn to_markdown_with_images(
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
     let mut archive = open_pptx(bytes).map_err(|e| format!("Not a valid PPTX zip: {e}"))?;
     let src = Source::from_archive(&mut archive, Needs::MarkdownImages)?;
-    let slide_image_rids: HashMap<usize, HashMap<String, String>> =
-        src.slides.iter().map(|s| (s.number, s.images.clone())).collect();
+    let slide_image_rids: HashMap<usize, HashMap<String, String>> = src
+        .slides
+        .iter()
+        .map(|s| (s.number, s.images.clone()))
+        .collect();
     let slides = src.markdown_slides();
     let (pres_title, sections) = (src.title, src.sections);
 

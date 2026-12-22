@@ -54,7 +54,9 @@ fn span_of(s: &RichSpan, ctx: &Ctx) -> Span {
 /// trimmed from the text AND the edge spans, so the two always agree; spans
 /// are omitted when none carries formatting, a link, or a field.
 fn text_and_spans(rich: Option<&Rich>, fallback: &str, ctx: &Ctx) -> (String, Vec<Span>) {
-    let mut spans: Vec<Span> = rich.map(|r| r.spans.iter().map(|s| span_of(s, ctx)).collect()).unwrap_or_default();
+    let mut spans: Vec<Span> = rich
+        .map(|r| r.spans.iter().map(|s| span_of(s, ctx)).collect())
+        .unwrap_or_default();
     if spans.is_empty() {
         // ponytail: only an imported altChunk reaches here (no runs of its
         // own); its text is the importer's markdown, reported as-is.
@@ -106,7 +108,10 @@ fn place(id: usize, section: u32, page: Option<u32>, path: &[usize], ctx: &Ctx) 
 fn common(b: &DocxBlock, id: usize, section: u32, path: &[usize], ctx: &Ctx) -> Common {
     let rich = b.rich.as_deref();
     Common {
-        style: b.heading_style.as_deref().map(|s| ctx.styles.name(s).unwrap_or(s).to_string()),
+        style: b
+            .heading_style
+            .as_deref()
+            .map(|s| ctx.styles.name(s).unwrap_or(s).to_string()),
         bookmarks: rich.map(|r| r.bookmarks.clone()).unwrap_or_default(),
         footnotes: b.footnote_refs.clone(),
         endnotes: b.endnote_refs.clone(),
@@ -140,7 +145,10 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
         let in_box = b.in_text_box;
         if !in_box && !boxed.is_empty() {
             let (id, path, page) = box_id.take().expect("reserved when the box opened");
-            out.push(Block::TextBox { common: place(id, section, page, &path, ctx), blocks: std::mem::take(&mut boxed) });
+            out.push(Block::TextBox {
+                common: place(id, section, page, &path, ctx),
+                blocks: std::mem::take(&mut boxed),
+            });
         }
         if in_box && box_id.is_none() {
             box_id = Some((next_id, path_of(&outline), b.page));
@@ -160,7 +168,10 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                     let mut tb = table::build(t, &mut next_id, ctx.image_names);
                     next_id = reserved;
                     if let Block::Table { common, .. } = &mut tb {
-                        *common = Common { control: control_of(rich), ..place(common.id, section, page, &path_of(&outline), ctx) };
+                        *common = Common {
+                            control: control_of(rich),
+                            ..place(common.id, section, page, &path_of(&outline), ctx)
+                        };
                     }
                     target.push(tb);
                 }
@@ -183,15 +194,29 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                         }
                         next_id += 1;
                         let numbering = b.number.as_ref().and_then(|n| n.marker.clone());
-                        target.push(Block::Heading { common: c, level, text, spans, numbering });
+                        target.push(Block::Heading {
+                            common: c,
+                            level,
+                            text,
+                            spans,
+                            numbering,
+                        });
                     } else if b.is_list {
                         let c = common(b, id, section, &path_of(&outline), ctx);
                         let lvl = b.list_level;
                         let marker = b.number.as_ref().and_then(|n| n.marker.clone());
                         let ordered = b.number.as_ref().is_some_and(|n| n.ordered);
-                        let mut item = ListItem { level: lvl as u32, text, marker, spans, common: c };
+                        let mut item = ListItem {
+                            level: lvl as u32,
+                            text,
+                            marker,
+                            spans,
+                            common: c,
+                        };
                         match target.last_mut() {
-                            Some(Block::List { ordered: o, items, .. }) if *o == ordered => {
+                            Some(Block::List {
+                                ordered: o, items, ..
+                            }) if *o == ordered => {
                                 next_id += 1;
                                 items.push(item);
                             }
@@ -211,7 +236,11 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                     } else {
                         next_id += 1;
                         let c = common(b, id, section, &path_of(&outline), ctx);
-                        target.push(Block::Paragraph { common: c, text, spans });
+                        target.push(Block::Paragraph {
+                            common: c,
+                            text,
+                            spans,
+                        });
                     }
                 }
             }
@@ -226,18 +255,25 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             p
         };
         // A table's images already sit in their cells (table::build).
-        let loose = if matches!(b.kind, DocxBlockKind::Table) && rich.is_some_and(|r| r.table.is_some()) {
-            &[][..]
-        } else {
-            &b.images[..]
-        };
+        let loose =
+            if matches!(b.kind, DocxBlockKind::Table) && rich.is_some_and(|r| r.table.is_some()) {
+                &[][..]
+            } else {
+                &b.images[..]
+            };
         for (rid, alt) in loose {
             let id = next_id;
             next_id += 1;
             anchors.entry(idx).or_insert(id);
             target.push(Block::Image {
-                common: Common { paragraph: joined(id), ..place(id, section, page, &path, ctx) },
-                alt: alt.clone().or_else(|| b.image_alt.clone()).filter(|a| !a.trim().is_empty()),
+                common: Common {
+                    paragraph: joined(id),
+                    ..place(id, section, page, &path, ctx)
+                },
+                alt: alt
+                    .clone()
+                    .or_else(|| b.image_alt.clone())
+                    .filter(|a| !a.trim().is_empty()),
                 name: ctx.image_names.get(rid).cloned(),
             });
         }
@@ -248,7 +284,10 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
             next_id += 1;
             anchors.entry(idx).or_insert(id);
             target.push(Block::Drawing {
-                common: Common { paragraph: joined(id), ..place(id, section, page, &path, ctx) },
+                common: Common {
+                    paragraph: joined(id),
+                    ..place(id, section, page, &path, ctx)
+                },
                 alt: b.image_alt.clone().filter(|a| !a.trim().is_empty()),
                 blocks: Vec::new(),
             });
@@ -257,17 +296,30 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
         if b.page_break {
             let id = next_id;
             next_id += 1;
-            target.push(Block::PageBreak { common: Common { paragraph: joined(id), ..place(id, section, None, &path, ctx) } });
+            target.push(Block::PageBreak {
+                common: Common {
+                    paragraph: joined(id),
+                    ..place(id, section, None, &path, ctx)
+                },
+            });
         }
         if b.section_break {
             let id = next_id;
             next_id += 1;
-            target.push(Block::SectionBreak { common: Common { paragraph: joined(id), ..place(id, section, None, &path, ctx) } });
+            target.push(Block::SectionBreak {
+                common: Common {
+                    paragraph: joined(id),
+                    ..place(id, section, None, &path, ctx)
+                },
+            });
             section += 1;
         }
     }
     if let Some((id, path, page)) = box_id.filter(|_| !boxed.is_empty()) {
-        out.push(Block::TextBox { common: place(id, section, page, &path, ctx), blocks: boxed });
+        out.push(Block::TextBox {
+            common: place(id, section, page, &path, ctx),
+            blocks: boxed,
+        });
     }
     (out, anchors)
 }

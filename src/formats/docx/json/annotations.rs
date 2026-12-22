@@ -9,7 +9,9 @@ use zip::ZipArchive;
 
 use crate::document::{Comment, Note};
 
-use super::super::docx_aux::{extract_notes_map, extract_text_from_xml, first_tag_attr, read_zip_entry};
+use super::super::docx_aux::{
+    extract_notes_map, extract_text_from_xml, first_tag_attr, read_zip_entry,
+};
 
 const MAX_PART: u64 = 10 * 1024 * 1024;
 
@@ -25,10 +27,16 @@ pub(super) fn read_notes<R: Read + Seek>(archive: &mut ZipArchive<R>, which: &st
         "footnotes" => ("word/footnotes.xml", "footnote"),
         _ => ("word/endnotes.xml", "endnote"),
     };
-    let Some(xml) = part(archive, path) else { return Vec::new() };
+    let Some(xml) = part(archive, path) else {
+        return Vec::new();
+    };
     let mut notes: Vec<Note> = extract_notes_map(&xml, tag)
         .into_iter()
-        .map(|(id, text)| Note { id, text, block: None })
+        .map(|(id, text)| Note {
+            id,
+            text,
+            block: None,
+        })
         .collect();
     notes.sort_by_key(|n| n.id.parse::<i64>().unwrap_or(i64::MAX));
     notes
@@ -40,7 +48,9 @@ fn comment_blocks(xml: &str) -> Vec<&str> {
     let mut cursor = 0;
     while let Some(rel) = xml[cursor..].find("<w:comment ") {
         let start = cursor + rel;
-        let Some(len) = xml[start..].find("</w:comment>") else { break };
+        let Some(len) = xml[start..].find("</w:comment>") else {
+            break;
+        };
         let end = start + len + "</w:comment>".len();
         out.push(&xml[start..end]);
         cursor = end;
@@ -75,7 +85,9 @@ fn thread_records(xml: &str) -> HashMap<String, (Option<String>, bool)> {
 }
 
 pub(super) fn read_comments<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Vec<Comment> {
-    let Some(xml) = part(archive, "word/comments.xml") else { return Vec::new() };
+    let Some(xml) = part(archive, "word/comments.xml") else {
+        return Vec::new();
+    };
     let threads = part(archive, "word/commentsExtended.xml")
         .map(|x| thread_records(&x))
         .unwrap_or_default();
@@ -83,14 +95,19 @@ pub(super) fn read_comments<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Vec<
     let mut para_to_id: HashMap<String, String> = HashMap::new();
     let mut comments = Vec::new();
     for block in comment_blocks(&xml) {
-        let Some(id) = first_tag_attr(block, "w:id") else { continue };
+        let Some(id) = first_tag_attr(block, "w:id") else {
+            continue;
+        };
         let para = last_para_id(block);
         if let Some(p) = &para {
             para_to_id.insert(p.clone(), id.clone());
         }
         // `w:annotationRef` marks where the balloon's number glyph is drawn;
         // it has no `w:t`, so the text extraction below never includes it.
-        let text = extract_text_from_xml(block).unwrap_or_default().trim().to_string();
+        let text = extract_text_from_xml(block)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
         comments.push((
             para,
             Comment {
@@ -109,7 +126,10 @@ pub(super) fn read_comments<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Vec<
         .map(|(para, mut c)| {
             if let Some((parent_para, done)) = para.as_ref().and_then(|p| threads.get(p)) {
                 c.resolved = *done;
-                c.parent = parent_para.as_ref().and_then(|pp| para_to_id.get(pp)).cloned();
+                c.parent = parent_para
+                    .as_ref()
+                    .and_then(|pp| para_to_id.get(pp))
+                    .cloned();
             }
             c
         })
@@ -137,6 +157,9 @@ mod tests {
         assert_eq!(last_para_id(blocks[1]).as_deref(), Some("22222222"));
         assert_eq!(threads["22222222"].0.as_deref(), Some("11111111"));
         assert!(threads["22222222"].1);
-        assert_eq!(extract_text_from_xml(blocks[0]).unwrap().trim(), "Needs review");
+        assert_eq!(
+            extract_text_from_xml(blocks[0]).unwrap().trim(),
+            "Needs review"
+        );
     }
 }

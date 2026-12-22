@@ -1,6 +1,6 @@
 use super::common::{
-    classify_prose, html_metadata, split_at_sentences,
-    ChunkRecordInput, ContentType, HtmlBlockType, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
+    classify_prose, html_metadata, split_at_sentences, ChunkRecordInput, ContentType,
+    HtmlBlockType, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
 };
 
 // ── Prose helpers ─────────────────────────────────────────────────────────────
@@ -65,7 +65,9 @@ fn merge_short_prose(chunks: Vec<ChunkRecordInput>, min_chars: usize) -> Vec<Chu
 
 // ── Core build function ───────────────────────────────────────────────────────
 
-pub fn build_chunks_from_html_bytes(blocks: Vec<super::common::HtmlBlock>) -> Result<Vec<ChunkRecordInput>, String> {
+pub fn build_chunks_from_html_bytes(
+    blocks: Vec<super::common::HtmlBlock>,
+) -> Result<Vec<ChunkRecordInput>, String> {
     let mut chunks = Vec::new();
     let mut current_heading: Option<String> = None;
     let mut prose_parts: Vec<String> = Vec::new();

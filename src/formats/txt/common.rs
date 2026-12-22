@@ -86,7 +86,11 @@ pub fn bounded_blocks(blocks: Vec<String>) -> (Vec<TxtBlock>, Vec<usize>) {
         .flat_map(|(source, b)| {
             let ct = classify_block(&b);
             own.push(next);
-            next += 1 + if ct == ContentType::BulletNumberedList { b.lines().count() } else { 0 };
+            next += 1 + if ct == ContentType::BulletNumberedList {
+                b.lines().count()
+            } else {
+                0
+            };
 
             // Bound the block before it becomes a chunk (#68). A table's rows
             // carry its structure and a code block's lines are its meaning, so

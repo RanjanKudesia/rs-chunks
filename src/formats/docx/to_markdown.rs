@@ -82,7 +82,13 @@ fn list_line(md: &mut super::md_list::MdList, block: &DocxBlock, text: &str) -> 
     }
     let ordered = block.number.as_ref().is_some_and(|n| n.numbered());
     let value = block.number.as_ref().map(|n| n.value).filter(|&v| v > 0);
-    md.line(block.num_id.unwrap_or(0), block.list_level, ordered, value, text)
+    md.line(
+        block.num_id.unwrap_or(0),
+        block.list_level,
+        ordered,
+        value,
+        text,
+    )
 }
 
 fn blocks_to_markdown(
@@ -333,11 +339,18 @@ fn blocks_to_markdown_with_images(
 
                     for (rid, alt) in super::image_list::image_slots(block) {
                         let name = rid.as_deref().and_then(|rid| {
-                            super::image_list::extract_named(rid, image_rids_map, archive, image_out)
+                            super::image_list::extract_named(
+                                rid,
+                                image_rids_map,
+                                archive,
+                                image_out,
+                            )
                         });
                         match name {
                             Some(name) => out.push_str(&format!("![]({name})\n\n")),
-                            None => out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref()))),
+                            None => {
+                                out.push_str(&format!("{}\n\n", image_placeholder(alt.as_deref())))
+                            }
                         }
                     }
                     prev_was_list = false;
@@ -400,7 +413,12 @@ fn blocks_to_markdown_with_images(
 /// Markdown from a [`Source`] — the same function whether the source was read
 /// from the file or (`chunk_document`) built from a JSON document.
 pub(super) fn markdown_from_source(src: &Source) -> String {
-    let body = blocks_to_markdown(&src.blocks, &src.aux.footnotes, &src.aux.endnotes, &src.aux.hyperlinks);
+    let body = blocks_to_markdown(
+        &src.blocks,
+        &src.aux.footnotes,
+        &src.aux.endnotes,
+        &src.aux.hyperlinks,
+    );
     with_header(&src.aux.md_header, body)
 }
 
@@ -413,7 +431,10 @@ fn with_header(header: &str, body: String) -> String {
 }
 
 pub(super) fn to_markdown(bytes: &[u8]) -> Result<String, String> {
-    Ok(markdown_from_source(&Source::from_bytes(bytes, Needs::Markdown)?))
+    Ok(markdown_from_source(&Source::from_bytes(
+        bytes,
+        Needs::Markdown,
+    )?))
 }
 
 /// With images the package itself is needed: the bytes are not in a `Source`.
@@ -423,10 +444,14 @@ pub(super) fn to_markdown_with_images(
     let src = Source::from_bytes(bytes, Needs::Markdown)?;
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("Not a valid DOCX zip: {e}"))?;
-    let image_rids_map = read_zip_entry(&mut archive, "word/_rels/document.xml.rels", MAX_DOCX_AUX_XML_BYTES)?
-        .as_deref()
-        .map(parse_rels_xml_images)
-        .unwrap_or_default();
+    let image_rids_map = read_zip_entry(
+        &mut archive,
+        "word/_rels/document.xml.rels",
+        MAX_DOCX_AUX_XML_BYTES,
+    )?
+    .as_deref()
+    .map(parse_rels_xml_images)
+    .unwrap_or_default();
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
     let body = blocks_to_markdown_with_images(
         &src.blocks,

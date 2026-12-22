@@ -1,6 +1,6 @@
 use super::common::{
-    classify_prose, extract_heading_text, split_at_sentences, txt_metadata,
-    ChunkRecordInput, ContentType, TxtBlock, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
+    classify_prose, extract_heading_text, split_at_sentences, txt_metadata, ChunkRecordInput,
+    ContentType, TxtBlock, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
 };
 
 // ── Prose helpers ─────────────────────────────────────────────────────────────

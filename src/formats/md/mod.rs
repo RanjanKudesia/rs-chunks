@@ -82,7 +82,15 @@ pub(crate) fn build_records(
         return Err(ChunkError::InvalidArg(format!("Unknown MD mode: {mode}")));
     }
     let text = common::decode_body(markdown.as_bytes());
-    records_from_text(&text, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page, &ids.for_body(markdown, &text))
+    records_from_text(
+        &text,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+        &ids.for_body(markdown, &text),
+    )
 }
 
 /// One dispatch over a markdown body (decoded, front matter removed) — from
@@ -106,19 +114,28 @@ pub(crate) fn records_from_text(
     }
     let (blocks, mut ids) = ids.parse(text);
     // A block with no text of its own is in no chunk, whatever spans it.
-    ids.iter_mut().flatten().zip(&blocks).filter(|(_, b)| common::is_blank(b)).for_each(|(ids, _)| ids.clear());
+    ids.iter_mut()
+        .flatten()
+        .zip(&blocks)
+        .filter(|(_, b)| common::is_blank(b))
+        .for_each(|(ids, _)| ids.clear());
     let mut records = match mode {
         "section" => section::build_section_chunks(blocks),
         "semantic" => semantic::build_semantic_chunks(blocks),
         "sentence" => sentence::build_sentence_chunks(blocks, sentences_per_chunk),
         "page_aware" => page_aware::build_page_aware_chunks(blocks, paragraphs_per_page),
-        "sliding_window" => sliding_window::build_sliding_window_chunks(blocks, window_size, overlap),
+        "sliding_window" => {
+            sliding_window::build_sliding_window_chunks(blocks, window_size, overlap)
+        }
         _ => structural::build_chunks_from_md_bytes(blocks),
     }
     .map_err(ChunkError::Parse)?;
     if let Some(ids) = ids {
         for r in &mut records {
-            let span = r.blocks.and_then(|(a, b)| ids.get(a..=b)).unwrap_or_default();
+            let span = r
+                .blocks
+                .and_then(|(a, b)| ids.get(a..=b))
+                .unwrap_or_default();
             crate::shared::put_blocks(&mut r.record.metadata, span.concat());
         }
     }
@@ -176,9 +193,23 @@ pub fn chunk_from_bytes(
             "mode must be one of {VALID_MODES:?} for MD, got: '{mode}'"
         )));
     }
-    crate::options::validate_mode_args(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    crate::options::validate_mode_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     // The document's blocks are the body's: front matter is its metadata.
-    let records = records_from_text(&common::decode_body(bytes), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page, &origins::BlockIds::Own)?;
+    let records = records_from_text(
+        &common::decode_body(bytes),
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+        &origins::BlockIds::Own,
+    )?;
     // A `.md` file has no records to point at, so the spans are dropped here.
     Ok(records_to_chunks(
         records.into_iter().map(|s| s.record).collect(),
@@ -201,12 +232,30 @@ pub fn chunk_document(
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
     if !VALID_MODES.contains(&mode) {
-        return Err(ChunkError::InvalidArg(format!("mode must be one of {VALID_MODES:?} for MD, got: '{mode}'")));
+        return Err(ChunkError::InvalidArg(format!(
+            "mode must be one of {VALID_MODES:?} for MD, got: '{mode}'"
+        )));
     }
-    crate::options::validate_mode_args(mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)?;
+    crate::options::validate_mode_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     let (text, at) = lower::body_with_origins(&doc.blocks);
-    let records = records_from_text(&text, mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page, &origins::BlockIds::At(at))?;
-    Ok(records_to_chunks(records.into_iter().map(|r| r.record).collect()))
+    let records = records_from_text(
+        &text,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+        &origins::BlockIds::At(at),
+    )?;
+    Ok(records_to_chunks(
+        records.into_iter().map(|r| r.record).collect(),
+    ))
 }
 
 /// Markdown for a Markdown structured document: its body.

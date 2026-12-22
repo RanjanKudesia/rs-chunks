@@ -269,11 +269,12 @@ pub fn stream(
     .map(Ok))
 }
 
-
 /// The structured document (`get_json`): see `formats::pipeline_json`.
 pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::document::Document> {
     let (loaded, messages) = load_bytes(data, filename)?;
-    Ok(crate::formats::pipeline_json::document("eml", &loaded, &messages))
+    Ok(crate::formats::pipeline_json::document(
+        "eml", &loaded, &messages,
+    ))
 }
 
 /// Chunk a structured document as the file it came from is chunked.
@@ -285,5 +286,12 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    chunk_mbox(&crate::formats::pipeline_json::loaded(doc), mode, window_size, overlap, sentences_per_chunk, paragraphs_per_page)
+    chunk_mbox(
+        &crate::formats::pipeline_json::loaded(doc),
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
 }

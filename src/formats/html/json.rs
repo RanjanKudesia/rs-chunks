@@ -26,7 +26,10 @@ impl Builder {
         Common {
             id,
             heading_path: self.outline.iter().map(|&(_, id)| id).collect(),
-            location: Location { chapter, ..Location::default() },
+            location: Location {
+                chapter,
+                ..Location::default()
+            },
             ..Common::default()
         }
     }
@@ -43,24 +46,48 @@ impl Builder {
                     }
                     let common = self.common(chapter);
                     self.outline.push((level, common.id));
-                    self.out.push(Block::Heading { common, level, text: b.content.clone(), spans: Vec::new(), numbering: None });
+                    self.out.push(Block::Heading {
+                        common,
+                        level,
+                        text: b.content.clone(),
+                        spans: Vec::new(),
+                        numbering: None,
+                    });
                 }
                 HtmlBlockType::Paragraph => {
                     let common = self.common(chapter);
-                    self.out.push(Block::Paragraph { common, text: b.content.clone(), spans: Vec::new() });
+                    self.out.push(Block::Paragraph {
+                        common,
+                        text: b.content.clone(),
+                        spans: Vec::new(),
+                    });
                 }
                 HtmlBlockType::Code => {
                     let common = self.common(chapter);
-                    self.out.push(Block::Code { common, language: None, text: b.content.clone() });
+                    self.out.push(Block::Code {
+                        common,
+                        language: None,
+                        text: b.content.clone(),
+                    });
                 }
                 HtmlBlockType::List => {
                     let common = self.common(chapter);
                     let items = b
                         .content
                         .split('\n')
-                        .map(|t| ListItem { level: 0, text: t.to_string(), marker: None, spans: Vec::new(), common: self.common(chapter) })
+                        .map(|t| ListItem {
+                            level: 0,
+                            text: t.to_string(),
+                            marker: None,
+                            spans: Vec::new(),
+                            common: self.common(chapter),
+                        })
                         .collect();
-                    self.out.push(Block::List { common, ordered: b.is_ordered, items });
+                    self.out.push(Block::List {
+                        common,
+                        ordered: b.is_ordered,
+                        items,
+                    });
                 }
                 HtmlBlockType::Table => {
                     let common = self.common(chapter);
@@ -68,7 +95,17 @@ impl Builder {
                         .content
                         .split('\n')
                         .map(|r| Row {
-                            cells: r.split(" | ").map(|t| Cell { text: t.to_string(), kind: None, spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() }).collect(),
+                            cells: r
+                                .split(" | ")
+                                .map(|t| Cell {
+                                    text: t.to_string(),
+                                    kind: None,
+                                    spans: Vec::new(),
+                                    colspan: 1,
+                                    rowspan: 1,
+                                    blocks: Vec::new(),
+                                })
+                                .collect(),
                             header: false,
                         })
                         .collect();
@@ -98,7 +135,8 @@ fn head_metadata(text: &str) -> Metadata {
     // `lower` index `text` too.
     let lower = text.to_ascii_lowercase();
     let head = &lower[..lower.find("<body").unwrap_or(lower.len())];
-    let clean = |s: &str| Some(collapse_whitespace(&decode_html_entities(s))).filter(|s| !s.is_empty());
+    let clean =
+        |s: &str| Some(collapse_whitespace(&decode_html_entities(s))).filter(|s| !s.is_empty());
     let tag_at = |at: usize| &lower[at..lower[at..].find('>').map_or(lower.len(), |e| at + e)];
     let mut m = Metadata::default();
     if let Some(at) = head.find("<title") {
@@ -113,8 +151,14 @@ fn head_metadata(text: &str) -> Metadata {
     }
     for (at, _) in head.match_indices("<meta") {
         let tag = tag_at(at);
-        let (Some(name), Some(content)) = (attr(text, at, tag, "name"), attr(text, at, tag, "content")) else { continue };
-        let Some(content) = clean(&content) else { continue };
+        let (Some(name), Some(content)) =
+            (attr(text, at, tag, "name"), attr(text, at, tag, "content"))
+        else {
+            continue;
+        };
+        let Some(content) = clean(&content) else {
+            continue;
+        };
         match name.trim().to_ascii_lowercase().as_str() {
             "author" => m.author = Some(content),
             "description" => m.description = Some(content),
@@ -141,7 +185,11 @@ fn attr(text: &str, at: usize, tag: &str, name: &str) -> Option<String> {
         let raw = &text[at + value_at..at + tag.len()];
         return Some(match raw.chars().next() {
             Some(q @ ('"' | '\'')) => raw[1..].split(q).next().unwrap_or("").to_string(),
-            _ => raw.split(|c: char| c.is_ascii_whitespace() || c == '/').next().unwrap_or("").to_string(),
+            _ => raw
+                .split(|c: char| c.is_ascii_whitespace() || c == '/')
+                .next()
+                .unwrap_or("")
+                .to_string(),
         });
     }
     None

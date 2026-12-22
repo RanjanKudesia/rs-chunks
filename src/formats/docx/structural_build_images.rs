@@ -6,10 +6,10 @@ use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
 use super::common::image_hash_name;
+use super::provenance::split_ids;
 use super::structural_build::{
     base_chunk_metadata, collect_element_refs, flush_outside_shorts, flush_section, NoteSlices,
 };
-use super::provenance::split_ids;
 use super::structural_model::{
     ChunkRecordInput, ContentType, DocumentElement, MAX_TABLE_CHARS, SEMANTIC_SPLIT_MAX_BYTES,
     TABLE_HEADER_LINES,
@@ -84,7 +84,11 @@ pub(super) fn build_chunks_from_elements_with_images(
                     for b in &bullets {
                         collect_element_refs(b, footnote_map, endnote_map, &mut fns, &mut ens);
                     }
-                    let list_text = bullets.iter().map(|b| b.text.as_str()).collect::<Vec<_>>().join("\n");
+                    let list_text = bullets
+                        .iter()
+                        .map(|b| b.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
                     chunks.push(ChunkRecordInput {
                         content_type: ContentType::BulletNumberedList,
                         content: list_text,

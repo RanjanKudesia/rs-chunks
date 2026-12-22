@@ -15,7 +15,12 @@ use crate::document::{Block, Cell, Common, Document, ListItem, Location, Row, Sl
 use super::tables::DocTable;
 use super::text_extractor::{DocParagraph, ParagraphType};
 
-pub(crate) fn document(paragraphs: &[DocParagraph], source: &str, format: &str, live_total: Option<usize>) -> Document {
+pub(crate) fn document(
+    paragraphs: &[DocParagraph],
+    source: &str,
+    format: &str,
+    live_total: Option<usize>,
+) -> Document {
     let ppt = format == "ppt";
     let mut out: Vec<Block> = Vec::new();
     let mut next = 0usize;
@@ -23,8 +28,14 @@ pub(crate) fn document(paragraphs: &[DocParagraph], source: &str, format: &str, 
     let mut in_list = false;
     for p in paragraphs {
         let location = match p.page_index {
-            Some(i) if ppt => Location { slide: Some(i as u32 + 1), ..Location::default() },
-            Some(i) => Location { page: Some(i as u32 + 1), ..Location::default() },
+            Some(i) if ppt => Location {
+                slide: Some(i as u32 + 1),
+                ..Location::default()
+            },
+            Some(i) => Location {
+                page: Some(i as u32 + 1),
+                ..Location::default()
+            },
             None => Location::default(),
         };
         let level = p.heading_level.unwrap_or(0) as u32;
@@ -36,16 +47,32 @@ pub(crate) fn document(paragraphs: &[DocParagraph], source: &str, format: &str, 
         let path: Vec<usize> = outline.iter().map(|&(_, id)| id).collect();
         let mut common = |source: Option<String>| {
             next += 1;
-            Common { id: next - 1, heading_path: path.clone(), location: location.clone(), source, ..Common::default() }
+            Common {
+                id: next - 1,
+                heading_path: path.clone(),
+                location: location.clone(),
+                source,
+                ..Common::default()
+            }
         };
         let was_list = std::mem::replace(&mut in_list, p.paragraph_type == ParagraphType::ListItem);
         match &p.paragraph_type {
             ParagraphType::ListItem => {
                 let level = p.list_level.unwrap_or(0) as u32;
                 if !was_list {
-                    out.push(Block::List { common: common(None), ordered: false, items: Vec::new() });
+                    out.push(Block::List {
+                        common: common(None),
+                        ordered: false,
+                        items: Vec::new(),
+                    });
                 }
-                let item = ListItem { level, text: p.content.clone(), marker: None, spans: Vec::new(), common: common(None) };
+                let item = ListItem {
+                    level,
+                    text: p.content.clone(),
+                    marker: None,
+                    spans: Vec::new(),
+                    common: common(None),
+                };
                 if let Some(Block::List { items, .. }) = out.last_mut() {
                     items.push(item);
                 }
@@ -53,33 +80,70 @@ pub(crate) fn document(paragraphs: &[DocParagraph], source: &str, format: &str, 
             ParagraphType::Heading(l) => {
                 let common = common(None);
                 outline.push((level, common.id));
-                out.push(Block::Heading { common, level: *l as u32, text: p.content.clone(), spans: Vec::new(), numbering: None });
+                out.push(Block::Heading {
+                    common,
+                    level: *l as u32,
+                    text: p.content.clone(),
+                    spans: Vec::new(),
+                    numbering: None,
+                });
             }
             ParagraphType::Table => {
                 let rows = match &p.table_rows {
                     Some(rows) => rows
                         .iter()
                         .enumerate()
-                        .map(|(i, r)| Row { cells: r.iter().map(|t| cell(t)).collect(), header: i == 0 && rows.len() > 1 })
+                        .map(|(i, r)| Row {
+                            cells: r.iter().map(|t| cell(t)).collect(),
+                            header: i == 0 && rows.len() > 1,
+                        })
                         .collect(),
                     None => rows_of(&p.content),
                 };
-                out.push(Block::Table { common: common(Some(p.content.clone())), rows })
+                out.push(Block::Table {
+                    common: common(Some(p.content.clone())),
+                    rows,
+                })
             }
-            ParagraphType::PageBreak => out.push(Block::PageBreak { common: common(None) }),
-            ParagraphType::Normal => out.push(Block::Paragraph { common: common(None), text: p.content.clone(), spans: Vec::new() }),
+            ParagraphType::PageBreak => out.push(Block::PageBreak {
+                common: common(None),
+            }),
+            ParagraphType::Normal => out.push(Block::Paragraph {
+                common: common(None),
+                text: p.content.clone(),
+                spans: Vec::new(),
+            }),
         }
     }
-    let mut doc = Document { schema: SCHEMA.into(), format: format.into(), metadata: Default::default(), pagination: None, blocks: out, annotations: Default::default() };
+    let mut doc = Document {
+        schema: SCHEMA.into(),
+        format: format.into(),
+        metadata: Default::default(),
+        pagination: None,
+        blocks: out,
+        annotations: Default::default(),
+    };
     doc.metadata.custom.insert("source".into(), source.into());
     if ppt {
-        doc.annotations.slides = (1..=live_total.unwrap_or(0) as u32).map(|number| Slide { number, ..Slide::default() }).collect();
+        doc.annotations.slides = (1..=live_total.unwrap_or(0) as u32)
+            .map(|number| Slide {
+                number,
+                ..Slide::default()
+            })
+            .collect();
     }
     doc
 }
 
 fn cell(t: &str) -> Cell {
-    Cell { text: t.to_string(), kind: None, spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() }
+    Cell {
+        text: t.to_string(),
+        kind: None,
+        spans: Vec::new(),
+        colspan: 1,
+        rowspan: 1,
+        blocks: Vec::new(),
+    }
 }
 
 /// The cells of the engine's pipe table (`| a | b |`, `\|` escaped, one
@@ -90,7 +154,11 @@ fn rows_of(markdown: &str) -> Vec<Row> {
         .enumerate()
         .filter(|(i, l)| !(*i == 1 && l.split('|').all(|c| matches!(c.trim(), "" | "---"))))
         .map(|(i, l)| {
-            let inner = l.strip_prefix("| ").unwrap_or(l).strip_suffix(" |").unwrap_or(l);
+            let inner = l
+                .strip_prefix("| ")
+                .unwrap_or(l)
+                .strip_suffix(" |")
+                .unwrap_or(l);
             let mut cells = Vec::new();
             let mut cell = String::new();
             let mut chars = inner.chars().peekable();
@@ -106,7 +174,17 @@ fn rows_of(markdown: &str) -> Vec<Row> {
             }
             cells.push(cell);
             Row {
-                cells: cells.into_iter().map(|t| Cell { text: t, kind: None, spans: Vec::new(), colspan: 1, rowspan: 1, blocks: Vec::new() }).collect(),
+                cells: cells
+                    .into_iter()
+                    .map(|t| Cell {
+                        text: t,
+                        kind: None,
+                        spans: Vec::new(),
+                        colspan: 1,
+                        rowspan: 1,
+                        blocks: Vec::new(),
+                    })
+                    .collect(),
                 header: i == 0 && markdown.lines().count() > 1,
             }
         })
@@ -132,33 +210,70 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
     let mut out = Vec::new();
     for b in &doc.blocks {
         let c = b.common();
-        let page_index = if ppt { c.location.slide } else { c.location.page }.map(|n| n.saturating_sub(1) as usize);
-        let para = |content: String, paragraph_type: ParagraphType| DocParagraph { block: Some(c.id), ..DocParagraph::plain(content, paragraph_type, page_index) };
+        let page_index = if ppt {
+            c.location.slide
+        } else {
+            c.location.page
+        }
+        .map(|n| n.saturating_sub(1) as usize);
+        let para = |content: String, paragraph_type: ParagraphType| DocParagraph {
+            block: Some(c.id),
+            ..DocParagraph::plain(content, paragraph_type, page_index)
+        };
         match b {
-            Block::Heading { level, text, .. } => out.push(para(text.clone(), ParagraphType::Heading((*level).min(u8::MAX as u32) as u8))),
+            Block::Heading { level, text, .. } => out.push(para(
+                text.clone(),
+                ParagraphType::Heading((*level).min(u8::MAX as u32) as u8),
+            )),
             Block::Paragraph { text, .. } => out.push(para(text.clone(), ParagraphType::Normal)),
             Block::PageBreak { .. } => out.push(para(String::new(), ParagraphType::PageBreak)),
             Block::List { items, .. } => {
                 for it in items {
-                    let page_index = if ppt { it.common.location.slide } else { it.common.location.page }.map(|n| n.saturating_sub(1) as usize);
-                    let mut p = DocParagraph::plain(it.text.clone(), ParagraphType::ListItem, page_index);
+                    let page_index = if ppt {
+                        it.common.location.slide
+                    } else {
+                        it.common.location.page
+                    }
+                    .map(|n| n.saturating_sub(1) as usize);
+                    let mut p =
+                        DocParagraph::plain(it.text.clone(), ParagraphType::ListItem, page_index);
                     p.block = Some(c.id);
                     p.list_level = Some(it.level.min(u8::MAX as u32) as u8);
                     out.push(p);
                 }
             }
             Block::Table { rows, .. } => {
-                let cells: Vec<Vec<String>> = rows.iter().map(|r| r.cells.iter().map(|c| c.text.clone()).collect()).collect();
-                let content = c.source.clone().unwrap_or_else(|| DocTable { rows: cells.clone() }.to_markdown());
+                let cells: Vec<Vec<String>> = rows
+                    .iter()
+                    .map(|r| r.cells.iter().map(|c| c.text.clone()).collect())
+                    .collect();
+                let content = c.source.clone().unwrap_or_else(|| {
+                    DocTable {
+                        rows: cells.clone(),
+                    }
+                    .to_markdown()
+                });
                 let mut p = para(content, ParagraphType::Table);
-                p.table = Some(DocTable { rows: cells.clone() }.shape());
+                p.table = Some(
+                    DocTable {
+                        rows: cells.clone(),
+                    }
+                    .shape(),
+                );
                 p.table_rows = Some(cells);
                 out.push(p);
             }
             _ => {}
         }
     }
-    let live_total = (ppt && !doc.annotations.slides.is_empty()).then_some(doc.annotations.slides.len());
-    let source = doc.metadata.custom.get("source").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let live_total =
+        (ppt && !doc.annotations.slides.is_empty()).then_some(doc.annotations.slides.len());
+    let source = doc
+        .metadata
+        .custom
+        .get("source")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     (out, live_total, source)
 }

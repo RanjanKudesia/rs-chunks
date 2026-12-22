@@ -30,7 +30,16 @@ pub(super) fn book(doc: &Document) -> Book {
                 .iter()
                 .filter_map(|t| {
                     let (start_row, start_col, end_row, end_col) = parse_range_ref(&t.range)?;
-                    Some(TableInfo { name: Some(t.name.clone()), is_named_table: true, declares_header: true, start_row, end_row, start_col, end_col, headers: t.columns.clone() })
+                    Some(TableInfo {
+                        name: Some(t.name.clone()),
+                        is_named_table: true,
+                        declares_header: true,
+                        start_row,
+                        end_row,
+                        start_col,
+                        end_col,
+                        headers: t.columns.clone(),
+                    })
                 })
                 .collect()),
             ods_ranges: Ok(s
@@ -38,10 +47,20 @@ pub(super) fn book(doc: &Document) -> Book {
                 .iter()
                 .filter_map(|r| {
                     let (start_row, start_col, end_row, end_col) = parse_range_ref(&r.range)?;
-                    Some(OdsNamedRange { name: r.name.clone(), start_row, end_row, start_col, end_col })
+                    Some(OdsNamedRange {
+                        name: r.name.clone(),
+                        start_row,
+                        end_row,
+                        start_col,
+                        end_col,
+                    })
                 })
                 .collect()),
-            table_names: Ok(if ext == "ods" { s.named_ranges.iter().map(|r| r.name.clone()).collect() } else { s.tables.iter().map(|t| t.name.clone()).collect() }),
+            table_names: Ok(if ext == "ods" {
+                s.named_ranges.iter().map(|r| r.name.clone()).collect()
+            } else {
+                s.tables.iter().map(|t| t.name.clone()).collect()
+            }),
         })
         .collect();
     let print_areas = doc
@@ -50,13 +69,28 @@ pub(super) fn book(doc: &Document) -> Book {
         .iter()
         .enumerate()
         .filter(|(_, s)| !s.print_areas.is_empty())
-        .map(|(i, s)| (i, s.print_areas.iter().filter_map(|a| parse_range_ref(a)).collect()))
+        .map(|(i, s)| {
+            (
+                i,
+                s.print_areas
+                    .iter()
+                    .filter_map(|a| parse_range_ref(a))
+                    .collect(),
+            )
+        })
         .collect();
 
     for b in &doc.blocks {
-        let Block::Table { common, rows } = b else { continue };
-        let Some(name) = common.location.sheet.clone() else { continue };
-        let Some((r0, c0, r1, c1)) = common.location.range.as_deref().and_then(parse_range_ref) else { continue };
+        let Block::Table { common, rows } = b else {
+            continue;
+        };
+        let Some(name) = common.location.sheet.clone() else {
+            continue;
+        };
+        let Some((r0, c0, r1, c1)) = common.location.range.as_deref().and_then(parse_range_ref)
+        else {
+            continue;
+        };
         let mut range = Range::new((r0 as u32, c0 as u32), (r1 as u32, c1 as u32));
         for (r, row) in rows.iter().enumerate() {
             for (c, cell) in row.cells.iter().enumerate() {
@@ -71,10 +105,21 @@ pub(super) fn book(doc: &Document) -> Book {
                 s.range = Ok(range);
                 s.table_id = common.id;
             }
-            None => sheets.push(BookSheet { name, table_id: common.id, range: Ok(range), tables: Ok(Vec::new()), ods_ranges: Ok(Vec::new()), table_names: Ok(Vec::new()) }),
+            None => sheets.push(BookSheet {
+                name,
+                table_id: common.id,
+                range: Ok(range),
+                tables: Ok(Vec::new()),
+                ods_ranges: Ok(Vec::new()),
+                table_names: Ok(Vec::new()),
+            }),
         }
     }
-    Book { ext, sheets, print_areas }
+    Book {
+        ext,
+        sheets,
+        print_areas,
+    }
 }
 
 /// The calamine value that displays as `text` and has the kind `kind` names.
@@ -82,7 +127,10 @@ fn value(text: &str, kind: Option<&str>) -> Data {
     match kind {
         None if text.is_empty() => Data::Empty,
         None | Some("string") => Data::String(text.into()),
-        Some("number") => text.parse::<i64>().map(Data::Int).unwrap_or_else(|_| Data::Float(text.parse().unwrap_or(f64::NAN))),
+        Some("number") => text
+            .parse::<i64>()
+            .map(Data::Int)
+            .unwrap_or_else(|_| Data::Float(text.parse().unwrap_or(f64::NAN))),
         Some("boolean") => Data::Bool(text == "true"),
         Some("duration") => Data::DurationIso(text.into()),
         Some("error") => match text {
