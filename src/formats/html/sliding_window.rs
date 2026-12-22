@@ -8,6 +8,7 @@ use super::common::{
 struct BlockUnit {
     content: String,
     index: usize,
+    in_region: bool,
     section_heading: Option<String>,
     heading_path: Vec<String>,
 }
@@ -41,6 +42,7 @@ pub fn build_sliding_window_chunks(
         units.push(BlockUnit {
             content,
             index: block.id,
+            in_region: block.region.is_some(),
             section_heading: current_section_heading(&heading_stack),
             heading_path: heading_path_strings(&heading_stack),
         });
@@ -59,21 +61,21 @@ pub fn build_sliding_window_chunks(
     loop {
         let end = (start + window_size).min(units.len());
         let window = &units[start..end];
-        let parts: Vec<_> = window
-            .iter()
-            .map(|u| (u.index, u.content.as_str()))
-            .collect();
-        for (content, blocks) in crate::shared::cap_parts(&parts, "\n\n") {
-            result.push(ChunkRecordInput {
-                content_type: ContentType::SlidingWindow, content,
-                metadata: json!({
-                    "window_size": window_size, "overlap": overlap, "window_index": window_index,
-                    "paragraph_range": [start, end.saturating_sub(1)], "paragraph_count": window.len(),
-                    "section_heading": window[0].section_heading, "heading_path": window[0].heading_path,
-                    "chunk_index": result.len(), "document_metadata": { "source_type": "html", "total_input_blocks": total }
-                }),
-                blocks,
-            });
+        // A window over content and the rest of the page is a chunk of each.
+        for run in window.chunk_by(|a, b| a.in_region == b.in_region) {
+            let parts: Vec<_> = run.iter().map(|u| (u.index, u.content.as_str())).collect();
+            for (content, blocks) in crate::shared::cap_parts(&parts, "\n\n") {
+                result.push(ChunkRecordInput {
+                    content_type: ContentType::SlidingWindow, content,
+                    metadata: json!({
+                        "window_size": window_size, "overlap": overlap, "window_index": window_index,
+                        "paragraph_range": [start, end.saturating_sub(1)], "paragraph_count": window.len(),
+                        "section_heading": window[0].section_heading, "heading_path": window[0].heading_path,
+                        "chunk_index": result.len(), "document_metadata": { "source_type": "html", "total_input_blocks": total }
+                    }),
+                    blocks,
+                });
+            }
         }
         window_index += 1;
         if end >= units.len() {

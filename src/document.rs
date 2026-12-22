@@ -240,6 +240,10 @@ pub struct Common {
     pub heading_path: Vec<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
+    /// HTML and EPUB only: `header`, `navigation`, `footer` or `sidebar` when
+    /// the block is in that part of the page and not in its content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<String>,
     #[serde(skip_serializing_if = "Location::is_empty")]
     pub location: Location,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

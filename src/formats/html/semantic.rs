@@ -32,6 +32,9 @@ struct SemAccum {
     // True when the first part is a heading; the next prose paragraph always
     // merges in, converting a heading singleton into a headed semantic chunk.
     starts_with_heading: bool,
+    // Kept however short: it is in a region, or one cut it off from what it
+    // would have been part of.
+    keep: bool,
 }
 impl SemAccum {
     fn new(
@@ -59,6 +62,7 @@ impl SemAccum {
             ends_with_question: ewq,
             ends_with_definition_label: ewdl,
             starts_with_heading: false,
+            keep: false,
         }
     }
     fn new_heading(
@@ -83,6 +87,7 @@ impl SemAccum {
             ends_with_question: false,
             ends_with_definition_label: false,
             starts_with_heading: true,
+            keep: false,
         }
     }
     fn push(&mut self, id: usize, content: String, reason: &'static str) {
@@ -199,9 +204,15 @@ fn decide_merge(clean: &str, acc: &SemAccum) -> Option<&'static str> {
     None
 }
 
-fn emit_chunk(chunk: ChunkRecordInput, result: &mut Vec<ChunkRecordInput>, ci: &mut usize) {
+fn emit_chunk(
+    chunk: ChunkRecordInput,
+    keep: bool,
+    result: &mut Vec<ChunkRecordInput>,
+    ci: &mut usize,
+) {
     // Keep all heading chunks (even empty-section ones); filter UI-artifact prose
-    if chunk.content_type == ContentType::HeadingSection
+    if keep
+        || chunk.content_type == ContentType::HeadingSection
         || chunk.content.trim().len() >= MIN_CHUNK_CONTENT_CHARS
     {
         result.push(chunk);
@@ -223,15 +234,28 @@ pub fn build_semantic_chunks(
                  ci: &mut usize,
                  total: usize| {
         if let Some(a) = accum.take() {
+            let keep = a.keep;
             let chunk = a.finalize(*ci, total);
-            emit_chunk(chunk, result, ci);
+            emit_chunk(chunk, keep, result, ci);
         }
     };
 
     let is_prose = |bt: HtmlBlockType| matches!(bt, HtmlBlockType::Paragraph);
 
+    let mut in_region = false;
+    // Set from a change of region until the next accumulator starts.
+    let mut cut = false;
     for block in &blocks {
+        if block.region.is_some() != in_region {
+            in_region = !in_region;
+            cut = true;
+            if let Some(a) = accum.as_mut() {
+                a.keep = true;
+            }
+            flush(&mut accum, &mut result, &mut chunk_index, total);
+        }
         if block.block_type == HtmlBlockType::Heading {
+            cut = false;
             flush(&mut accum, &mut result, &mut chunk_index, total);
             update_heading_stack(
                 &mut heading_stack,
@@ -268,13 +292,14 @@ pub fn build_semantic_chunks(
                 ),
                 blocks: vec![block.id],
             };
-            emit_chunk(chunk, &mut result, &mut chunk_index);
+            emit_chunk(chunk, in_region, &mut result, &mut chunk_index);
         } else {
             let clean = block.content.trim().to_string();
             if clean.is_empty() {
                 continue;
             }
             let bkws = tokenize_keywords(&clean);
+            let fresh = accum.is_none();
             match accum.as_mut() {
                 None => {
                     accum = Some(SemAccum::new(
@@ -302,6 +327,12 @@ pub fn build_semantic_chunks(
                         ));
                     }
                 },
+            }
+            if fresh || cut {
+                if let Some(a) = accum.as_mut() {
+                    a.keep = in_region || cut;
+                }
+                cut = false;
             }
         }
     }

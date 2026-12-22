@@ -55,7 +55,18 @@ pub fn build_sentence_chunks(
         sentences.clear();
     };
 
+    let mut in_region = false;
     for block in &blocks {
+        if block.region.is_some() != in_region {
+            in_region = !in_region;
+            flush(
+                &mut sentences,
+                &mut result,
+                &mut chunk_index,
+                sentences_per_chunk,
+                total,
+            );
+        }
         match block.block_type {
             HtmlBlockType::Heading => {
                 flush(

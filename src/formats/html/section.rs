@@ -148,8 +148,24 @@ pub fn build_section_chunks(
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
     let mut current: Option<SectionBody> = None;
     let mut chunk_index = 0usize;
+    let mut in_region = false;
 
     for block in &blocks {
+        // Content and the rest of the page go in separate bodies.
+        if block.region.is_some() != in_region {
+            in_region = !in_region;
+            if current.as_ref().is_some_and(|b| !b.parts.is_empty()) {
+                let body = current.take().unwrap();
+                current = Some(SectionBody {
+                    parts: Vec::new(),
+                    ids: Vec::new(),
+                    section_heading: body.section_heading.clone(),
+                    section_level: body.section_level,
+                    heading_path: body.heading_path.clone(),
+                });
+                flush_section(&mut result, body, &mut chunk_index, total);
+            }
+        }
         if block.block_type == HtmlBlockType::Heading {
             if let Some(body) = current.take() {
                 flush_section(&mut result, body, &mut chunk_index, total);

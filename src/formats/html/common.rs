@@ -87,6 +87,58 @@ pub struct HtmlBlock {
     pub id: usize,
     /// An image block's one image, or the images in a table's cells.
     pub images: Vec<HtmlImage>,
+    /// Set when the block is in the page's header, navigation, footer or a
+    /// sidebar rather than its content: one of [`REGIONS`].
+    pub region: Option<&'static str>,
+}
+
+/// The parts of a page that are not its content.
+pub const REGIONS: [&str; 4] = ["footer", "header", "navigation", "sidebar"];
+
+/// Deepest nesting followed for regions.
+const MAX_OPEN: usize = 512;
+
+/// An element still open, as far as regions are concerned.
+struct Open {
+    name: String,
+    /// The region of what is inside it, its own or an ancestor's.
+    region: Option<&'static str>,
+    /// Whether a `<header>` / `<footer>` inside it is its own, not the page's.
+    sectioning: bool,
+}
+
+/// The region the start tag `raw` of element `name` opens (its ARIA role, else
+/// the element per the HTML standard), and whether it sections the page.
+fn region_of(raw: &str, name: &str, inside: &[Open]) -> (Option<&'static str>, bool) {
+    let role = raw
+        .as_bytes()
+        .windows(4)
+        .any(|w| w.eq_ignore_ascii_case(b"role"))
+        .then(|| super::json::attr(raw, 0, &raw.to_ascii_lowercase(), "role"))
+        .flatten()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let role = role.split_whitespace().next().unwrap_or("");
+    let region = match role {
+        "banner" => Some("header"),
+        "navigation" => Some("navigation"),
+        "contentinfo" => Some("footer"),
+        "complementary" => Some("sidebar"),
+        _ => match name {
+            "nav" => Some("navigation"),
+            "aside" => Some("sidebar"),
+            "header" | "footer" if !inside.iter().any(|o| o.sectioning) => {
+                Some(if name == "header" { "header" } else { "footer" })
+            }
+            _ => None,
+        },
+    };
+    let sectioning = matches!(name, "article" | "section" | "main" | "aside" | "nav")
+        || matches!(
+            role,
+            "article" | "region" | "main" | "navigation" | "complementary"
+        );
+    (region, sectioning)
 }
 
 fn image_block(image: HtmlImage) -> HtmlBlock {
@@ -97,6 +149,7 @@ fn image_block(image: HtmlImage) -> HtmlBlock {
         is_ordered: false,
         id: 0,
         images: vec![image],
+        region: None,
     }
 }
 
@@ -634,6 +687,9 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
     let mut loose = String::new();
     // Images met after some of the loose text: they follow its paragraph.
     let mut pending: Vec<HtmlBlock> = Vec::new();
+    let mut open: Vec<Open> = Vec::new();
+    // The region of the text being read.
+    let mut region: Option<&'static str> = None;
 
     macro_rules! flush_loose {
         () => {
@@ -647,6 +703,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                         is_ordered: false,
                         id: 0,
                         images: Vec::new(),
+                        region,
                     });
                 }
             }
@@ -683,6 +740,14 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
             continue;
         };
         if tag.is_closing {
+            if let Some(at) = open.iter().rposition(|o| o.name == tag.name) {
+                let outer = at.checked_sub(1).and_then(|i| open[i].region);
+                if outer != region {
+                    flush_loose!();
+                    region = outer;
+                }
+                open.truncate(at);
+            }
             if breaks_line_when_loose(&tag.name) && !loose.ends_with('\n') {
                 loose.push('\n');
             }
@@ -709,7 +774,8 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
             continue;
         }
         if tag.name == "img" {
-            let image = image_block(image_of(&html[i..tag.end]));
+            let mut image = image_block(image_of(&html[i..tag.end]));
+            image.region = region;
             if loose.trim().is_empty() {
                 blocks.push(image);
             } else {
@@ -718,7 +784,24 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
             i = tag.end;
             continue;
         }
-        let Some(block_type) = tag_to_block_type(&tag.name) else {
+        let block_type = tag_to_block_type(&tag.name);
+        let (own, sectioning) = region_of(&html[i..tag.end], &tag.name, &open);
+        let inner = own.or(region);
+        let Some(block_type) = block_type else {
+            // A plain element is followed too when it could be taken for the
+            // close of one that matters.
+            let matters = sectioning || own.is_some() || open.iter().any(|o| o.name == tag.name);
+            if matters && !tag.is_self_closing && open.len() < MAX_OPEN {
+                if inner != region {
+                    flush_loose!();
+                    region = inner;
+                }
+                open.push(Open {
+                    name: tag.name.clone(),
+                    region,
+                    sectioning,
+                });
+            }
             if breaks_line_when_loose(&tag.name) && !loose.ends_with('\n') {
                 loose.push('\n');
             }
@@ -752,6 +835,10 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                 images(after),
             )
         };
+        let image_block = |image| HtmlBlock {
+            region: inner,
+            ..image_block(image)
+        };
         blocks.extend(before.into_iter().map(image_block));
         if let Some(content) = content.filter(|c| !c.is_empty()) {
             blocks.push(HtmlBlock {
@@ -761,6 +848,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                 is_ordered: tag.name == "ol",
                 id: 0,
                 images: cell_images,
+                region: inner,
             });
         }
         blocks.extend(after.into_iter().map(image_block));
@@ -797,6 +885,7 @@ fn bound_block_size(blocks: Vec<HtmlBlock>) -> Vec<HtmlBlock> {
                 is_ordered: block.is_ordered,
                 id: 0,
                 images: Vec::new(),
+                region: block.region,
             });
         }
     }

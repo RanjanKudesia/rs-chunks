@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::common::{
     classify_prose, html_metadata, split_at_sentences, ChunkRecordInput, ContentType,
     HtmlBlockType, MAX_CHUNK_CHARS, MIN_CHUNK_CHARS,
@@ -30,7 +32,12 @@ fn flush_prose(
     });
 }
 
-fn merge_short_prose(chunks: Vec<ChunkRecordInput>, min_chars: usize) -> Vec<ChunkRecordInput> {
+fn merge_short_prose(
+    chunks: Vec<ChunkRecordInput>,
+    min_chars: usize,
+    outside: &HashSet<usize>,
+) -> Vec<ChunkRecordInput> {
+    let in_region = |c: &ChunkRecordInput| c.blocks.iter().any(|id| outside.contains(id));
     let soft_max = MAX_CHUNK_CHARS + min_chars;
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     for chunk in chunks {
@@ -48,7 +55,10 @@ fn merge_short_prose(chunks: Vec<ChunkRecordInput>, min_chars: usize) -> Vec<Chu
                         | ContentType::ShortDisconnectedParagraph
                         | ContentType::LongSingleParagraph
                 );
-                if prev_prose && prev.content.len() + chunk.content.len() < soft_max {
+                if prev_prose
+                    && in_region(prev) == in_region(&chunk)
+                    && prev.content.len() + chunk.content.len() < soft_max
+                {
                     prev.content = format!("{}\n{}", prev.content, chunk.content)
                         .trim()
                         .to_string();
@@ -73,9 +83,25 @@ pub fn build_chunks_from_html_bytes(
     let mut prose_parts: Vec<String> = Vec::new();
     let mut prose_len = 0usize;
     let mut prose_ids: Vec<usize> = Vec::new();
+    let outside: HashSet<usize> = blocks
+        .iter()
+        .filter(|b| b.region.is_some())
+        .map(|b| b.id)
+        .collect();
+    let mut in_region = false;
 
     for block in blocks {
         let idx = block.id;
+        if block.region.is_some() != in_region {
+            in_region = !in_region;
+            flush_prose(
+                &mut chunks,
+                &current_heading,
+                &mut prose_parts,
+                &mut prose_len,
+                &mut prose_ids,
+            );
+        }
         match block.block_type {
             HtmlBlockType::Heading => {
                 flush_prose(
@@ -175,7 +201,7 @@ pub fn build_chunks_from_html_bytes(
         &mut prose_len,
         &mut prose_ids,
     );
-    let chunks = merge_short_prose(chunks, MIN_CHUNK_CHARS);
+    let chunks = merge_short_prose(chunks, MIN_CHUNK_CHARS, &outside);
     // A document that parsed cleanly but holds no extractable text is EMPTY,
     // not broken: return an empty list rather than an error. Raising here
     // conflated "nothing to chunk" with "could not read this file", and it was
