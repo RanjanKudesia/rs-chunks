@@ -2,9 +2,12 @@
 //! markdown document (header block + body + attachments), mirroring the `.msg`
 //! pipeline so both email formats share output shape and the Markdown chunker.
 
-use mail_parser::{Address, Encoding, Message, MessageParser, MimeHeaders, PartType};
+use std::borrow::Cow;
+
+use mail_parser::{Address, Encoding, Message, MessageParser, MessagePart, MimeHeaders, PartType};
 
 use crate::formats::html::to_markdown::html_to_markdown_str;
+use crate::formats::md::inline::literal;
 
 #[derive(Default, Clone)]
 pub struct EmlAttachment {
@@ -60,37 +63,76 @@ fn format_addresses(addr: Option<&Address>) -> Vec<String> {
     out
 }
 
-/// Select the best readable body: prefer text/plain, then HTML→markdown, then a
-/// last-resort concatenation of any text parts (covers delivery-status reports).
-fn select_body(msg: &Message) -> String {
-    // When mail-parser renders an HTML part to text (an HTML-only message), its
-    // entity handling differs across build targets: native decodes `&amp;`/
-    // `&quot;`, wasm leaves them encoded. Detect that case and decode entities
-    // ourselves so both targets match. Genuine text/plain bodies carry no
-    // entities, so decoding is a no-op there (and stays identical to native).
-    let primary_text_is_html = msg
-        .text_body
-        .first()
-        .and_then(|id| msg.parts.get(*id as usize))
-        .map(|p| matches!(p.body, PartType::Html(_)))
-        .unwrap_or(false);
-
-    if let Some(text) = msg.body_text(0) {
-        let t = text.trim();
-        if !t.is_empty() {
-            // The declared charset can be wrong; check the result before
-            // trusting it. (#72)
-            if let Some(fixed) = redecode_if_charset_mismatched(msg, t) {
-                return fixed;
+/// A text part's words. `text/enriched` (RFC 1896) and its forerunner
+/// `text/richtext` (RFC 1341) are plain text with `<bold>`-style commands, and
+/// only there is a `<word>` a command: in `text/plain` it is text.
+fn plain_words<'t>(part: Option<&MessagePart>, text: &'t str) -> Cow<'t, str> {
+    let kind = part.and_then(full_content_type).unwrap_or_default();
+    if !["text/enriched", "text/richtext"]
+        .iter()
+        .any(|k| kind.eq_ignore_ascii_case(k))
+    {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        // `<<` is a literal `<`.
+        if let Some(after) = rest.strip_prefix('<') {
+            out.push('<');
+            rest = after;
+            continue;
+        }
+        let name = rest.split_once('>').map(|(n, _)| n).filter(|n| {
+            let n = n.strip_prefix('/').unwrap_or(n);
+            !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+        let Some(name) = name else {
+            out.push('<');
+            continue;
+        };
+        rest = &rest[name.len() + 1..];
+        match name.to_ascii_lowercase().as_str() {
+            "lt" => out.push('<'),
+            "nl" | "np" | "paragraph" => out.push('\n'),
+            // A command's argument (a colour, a font) and a comment are not text.
+            hidden @ ("param" | "comment") => {
+                let close = format!("</{hidden}>");
+                if let Some(end) = rest.to_ascii_lowercase().find(&close) {
+                    rest = &rest[end + close.len()..];
+                }
             }
-            return if primary_text_is_html {
-                crate::formats::html::common::decode_html_entities(t)
-            } else {
-                t.to_string()
-            };
+            _ => {}
+        }
+    }
+    out.push_str(rest);
+    Cow::Owned(out)
+}
+
+/// Select the best readable body, as Markdown: text/plain (its characters
+/// are text, never markup), then HTML, then a last-resort concatenation of
+/// any text parts (covers delivery-status reports).
+fn select_body(msg: &Message) -> String {
+    // For an HTML-only message mail-parser offers its own rendering as the
+    // text body, which runs table cells and headings together
+    // (`Hello AnnThanksQty5`). The engine's reader keeps them apart.
+    let part = msg.text_part(0);
+    let plain = part.is_none_or(|p| !matches!(p.body, PartType::Html(_)));
+    if plain {
+        if let Some(text) = msg.body_text(0) {
+            let t = text.trim();
+            if !t.is_empty() {
+                // The declared charset can be wrong; check the result before
+                // trusting it. (#72)
+                let t = redecode_if_charset_mismatched(msg, t).unwrap_or_else(|| t.to_string());
+                return literal(plain_words(part, &t).trim());
+            }
         }
     }
     if let Some(html) = msg.body_html(0) {
+        let html = redecode_if_charset_mismatched(msg, &html).unwrap_or_else(|| html.to_string());
         let md = html_to_markdown_str(&html);
         if !md.trim().is_empty() {
             return md.trim().to_string();
@@ -104,16 +146,16 @@ fn select_body(msg: &Message) -> String {
             continue;
         }
         if let PartType::Text(t) = &part.body {
-            let t = t.trim();
+            let t = plain_words(Some(part), t.trim());
             if !t.is_empty() {
                 if !collected.is_empty() {
                     collected.push_str("\n\n");
                 }
-                collected.push_str(t);
+                collected.push_str(&t);
             }
         }
     }
-    collected
+    literal(&collected)
 }
 
 fn image_ext(mime: Option<&str>) -> &'static str {
@@ -319,7 +361,7 @@ pub fn document_from_message(msg: &Message) -> EmlDocument {
                 let embedded = if is_non_prose_text(mime.as_deref()) {
                     None
                 } else {
-                    readable_attachment_text(t.as_ref())
+                    readable_attachment_text(&plain_words(Some(part), t)).map(|t| literal(&t))
                 };
                 doc.attachments.push(EmlAttachment {
                     filename: part.attachment_name().map(|s| s.to_string()),
@@ -376,18 +418,18 @@ pub fn document_to_markdown(doc: &EmlDocument, heading_level: usize) -> String {
     let mut out = String::new();
     let hashes = "#".repeat(heading_level.clamp(1, 6));
     if let Some(subject) = &doc.subject {
-        out.push_str(&format!("{hashes} {subject}\n\n"));
+        out.push_str(&format!("{hashes} {}\n\n", literal(subject)));
     }
 
     let mut hdr: Vec<String> = Vec::new();
     if let Some(from) = &doc.from {
-        hdr.push(format!("**From:** {from}"));
+        hdr.push(format!("**From:** {}", literal(from)));
     }
     if !doc.to.is_empty() {
-        hdr.push(format!("**To:** {}", doc.to.join(", ")));
+        hdr.push(format!("**To:** {}", literal(&doc.to.join(", "))));
     }
     if !doc.cc.is_empty() {
-        hdr.push(format!("**Cc:** {}", doc.cc.join(", ")));
+        hdr.push(format!("**Cc:** {}", literal(&doc.cc.join(", "))));
     }
     if let Some(d) = &doc.date {
         hdr.push(format!("**Date:** {d}"));
@@ -414,7 +456,7 @@ pub fn document_to_markdown(doc: &EmlDocument, heading_level: usize) -> String {
                 .as_ref()
                 .map(|m| format!(" ({m})"))
                 .unwrap_or_default();
-            out.push_str(&format!("- {name}{mime}\n"));
+            out.push_str(&format!("- {}{mime}\n", literal(&name)));
             if let Some(text) = &att.embedded_text {
                 out.push_str(&format!("\n{text}\n"));
             }

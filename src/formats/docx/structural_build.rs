@@ -311,7 +311,9 @@ pub(super) fn flush_outside_shorts(
         return;
     }
 
-    // Windows overlap, so ids come from where each one sits.
+    // Windows overlap, so ids come from where each one sits. Both lists are in
+    // order: a block that ends before this window ends before all later ones.
+    let mut first = 0;
     for (idx, range) in recursive_char_ranges(
         &merged,
         SHORT_AGGREGATE_CHUNK_SIZE,
@@ -321,9 +323,13 @@ pub(super) fn flush_outside_shorts(
     .enumerate()
     {
         let (from, to) = (range.start + lead, range.end + lead);
-        let ids = spans
+        while spans.get(first).is_some_and(|(s, _)| s.end <= from) {
+            first += 1;
+        }
+        let ids = spans[first..]
             .iter()
-            .filter(|(s, _)| s.start < to && from < s.end)
+            .take_while(|(s, _)| s.start < to)
+            .filter(|(s, _)| from < s.end)
             .map(|(_, id)| *id)
             .collect();
         let (chunk_fns, chunk_ens): NoteSlices = if idx == 0 {

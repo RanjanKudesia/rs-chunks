@@ -26,14 +26,10 @@ pub(super) fn table(doc: &Document) -> Table {
         .and_then(|d| d.as_str())
         .and_then(|d| d.bytes().next())
         .unwrap_or(if tsv { b'\t' } else { b',' });
-    // ponytail: "no data line" is recomputed from the records (every one blank
-    // or starting with `#`); a quoted first field that starts with `#` reads
-    // as a comment here though it was data in the file.
     let no_data_line = !tsv
-        && records.iter().all(|r| {
-            r.iter().all(|f| f.trim().is_empty())
-                || r.first().is_some_and(|f| f.trim_start().starts_with('#'))
-        });
+        && records
+            .iter()
+            .all(|r| r.iter().all(|f| f.trim().is_empty()));
     Table {
         records,
         delimiter,

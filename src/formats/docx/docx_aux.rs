@@ -40,7 +40,15 @@ pub(super) fn extract_text_from_xml(xml: &str) -> Result<String, String> {
         // every `<w:t>`, splitting words that change formatting mid-word
         // (`Бет ўў ў` in poi_WordWithAttachments' header). Paragraphs are
         // separated by one space.
-        if !out.is_empty() && xml[cursor..start].contains("</w:p>") {
+        let between = &xml[cursor..start];
+        if between.contains("<w:noBreakHyphen") {
+            out.push('\u{2011}');
+        }
+        if !out.is_empty()
+            && ["</w:p>", "<w:tab/>", "<w:ptab", "<w:br", "<w:cr"]
+                .iter()
+                .any(|gap| between.contains(gap))
+        {
             out.push(' ');
         }
         out.push_str(&decoded);
@@ -78,6 +86,16 @@ pub(super) fn extract_notes_map(xml: &str, tag: &str) -> HashMap<String, String>
 
     while let Some(rel_start) = xml[cursor..].find(&open_marker) {
         let start = cursor + rel_start;
+        // `<w:footnote ` — not the `<w:footnotes` around them all, which took
+        // the first note with it wherever no separator entry came first.
+        let after = start + open_marker.len();
+        if !matches!(
+            xml.as_bytes().get(after),
+            Some(b' ' | b'\t' | b'\r' | b'\n' | b'>')
+        ) {
+            cursor = after;
+            continue;
+        }
         let end = match xml[start..].find(close_marker.as_str()) {
             Some(i) => start + i + close_marker.len(),
             None => break,

@@ -2,6 +2,7 @@
 //! read: each block's `source` as written, in order; a block without one
 //! (added or edited) is rendered from its fields, set off by a blank line.
 
+use super::inline::literal;
 use super::origins::{Assembled, Origin};
 use crate::document::Block;
 
@@ -13,6 +14,9 @@ pub(crate) fn body(blocks: &[Block]) -> String {
 pub(crate) fn body_with_origins(blocks: &[Block]) -> (String, Vec<Origin>) {
     let mut out = Assembled::default();
     let mut after_rendered = false;
+    // The id the block after this one has in the file: anything else was moved
+    // next to it by an edit, and must not run on from its last line.
+    let mut follows = None;
     for b in blocks {
         let (piece, rendered) = match &b.common().source {
             Some(s) => (s.clone(), false),
@@ -21,7 +25,12 @@ pub(crate) fn body_with_origins(blocks: &[Block]) -> (String, Vec<Origin>) {
         if piece.is_empty() {
             continue;
         }
-        if (rendered || after_rendered) && !out.text.is_empty() {
+        let moved = follows.is_some_and(|id| id != b.common().id);
+        follows = Some(b.common().id.saturating_add(match b {
+            Block::List { items, .. } => items.len() + 1,
+            _ => 1,
+        }));
+        if (rendered || after_rendered || moved) && !out.text.is_empty() {
             while !out.text.ends_with("\n\n") {
                 out.text.push('\n');
             }
@@ -35,40 +44,48 @@ pub(crate) fn body_with_origins(blocks: &[Block]) -> (String, Vec<Origin>) {
     (out.text, out.origins)
 }
 
-/// A block as Markdown, from its fields.
+/// A block as Markdown, from its fields: plain text, so anything in it that
+/// would read as markup is escaped.
 pub(crate) fn render(b: &Block) -> String {
     match b {
         Block::Heading { level, text, .. } => {
-            format!("{} {text}", "#".repeat((*level).clamp(1, 6) as usize))
+            format!(
+                "{} {}",
+                "#".repeat((*level).clamp(1, 6) as usize),
+                literal(text)
+            )
         }
-        Block::Paragraph { text, .. } => text.clone(),
+        Block::Paragraph { text, .. } => literal(text),
         Block::Code { language, text, .. } => {
             format!("```{}\n{text}\n```", language.as_deref().unwrap_or(""))
         }
-        Block::List { ordered, items, .. } => items
-            .iter()
-            .enumerate()
-            .map(|(i, it)| {
-                format!(
-                    "{}{} {}",
-                    "  ".repeat(it.level as usize),
-                    if *ordered {
-                        format!("{}.", i + 1)
-                    } else {
-                        "-".into()
-                    },
-                    it.text
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Block::List { ordered, items, .. } => {
+            let mut list = super::list::MdList::default();
+            let mut out = String::new();
+            for it in items {
+                let text = literal(&it.text);
+                let mut lines = text.lines();
+                let first = lines.next().unwrap_or("");
+                let level = it.level.min(u8::MAX.into()) as u8;
+                out.push_str(&list.line(0, level, *ordered, None, first));
+                for more in lines {
+                    out.push_str(&list.continuation(more));
+                }
+            }
+            out.trim_end().to_string()
+        }
         Block::Table { rows, .. } => {
-            let line = |cells: Vec<&str>| format!("| {} |", cells.join(" | "));
+            let line = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
             let mut out: Vec<String> = Vec::new();
             for (i, r) in rows.iter().enumerate() {
-                out.push(line(r.cells.iter().map(|c| c.text.as_str()).collect()));
+                out.push(line(
+                    r.cells
+                        .iter()
+                        .map(|c| literal(&c.text).replace('|', "\\|"))
+                        .collect(),
+                ));
                 if i == 0 {
-                    out.push(line(r.cells.iter().map(|_| "---").collect()));
+                    out.push(line(r.cells.iter().map(|_| "---".to_string()).collect()));
                 }
             }
             out.join("\n")

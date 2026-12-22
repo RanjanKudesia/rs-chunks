@@ -133,7 +133,7 @@ fn own_ids(blocks: &[MdBlock]) -> impl Iterator<Item = usize> + '_ {
     blocks.iter().scan(0, |next, b| {
         let id = *next;
         *next += 1 + if b.block_type == MdBlockType::List {
-            b.content.lines().count()
+            super::common::list_items(b.content.lines()).len()
         } else {
             0
         };

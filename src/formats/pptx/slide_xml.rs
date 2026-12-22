@@ -15,7 +15,6 @@ pub fn parse_slide_xml(xml_bytes: &[u8]) -> Result<SlideContent, String> {
 
 pub(super) fn content_of(w: &Walked) -> SlideContent {
     let mut slide = SlideContent {
-        has_table: w.has_table,
         diagram_rids: w.diagram_rids.clone(),
         chart_rids: w.chart_rids.clone(),
         ..SlideContent::default()
@@ -55,6 +54,8 @@ pub(super) fn content_of(w: &Walked) -> SlideContent {
                     .collect::<Vec<_>>()
                     .join("\n");
                 if !text.is_empty() {
+                    // An empty table says nothing, so it marks nothing.
+                    slide.has_table = true;
                     slide.body_paragraphs.push(text);
                 }
             }

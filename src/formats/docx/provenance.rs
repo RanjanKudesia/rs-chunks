@@ -141,7 +141,9 @@ pub(super) fn split_ids(parts: &[(usize, &str)], pieces: &[String]) -> Vec<Vec<u
     let mut at = 0;
     for (id, text) in parts {
         let n = count(text);
-        spans.push((at, at + n, *id));
+        if n > 0 || !text.trim().is_empty() {
+            spans.push((at, at + n, *id));
+        }
         at += n;
     }
     let (mut start, mut first) = (0, 0);
@@ -149,13 +151,25 @@ pub(super) fn split_ids(parts: &[(usize, &str)], pieces: &[String]) -> Vec<Vec<u
         .iter()
         .map(|p| {
             let end = start + count(p);
-            while spans.get(first).is_some_and(|s| s.1 <= start) {
+            while spans
+                .get(first)
+                .is_some_and(|s| s.1 <= start && s.0 < start)
+            {
                 first += 1;
             }
+            // A part of nothing but `*` (a `***` rule) has no width: it is in
+            // the piece around it or, where two pieces meet, the one with the
+            // stars at that edge.
+            let holds = |at: usize| {
+                start < at && at < end
+                    || at == start && p.trim_start().starts_with('*')
+                    || at == end && p.trim_end().ends_with('*')
+            };
             let ids = spans[first..]
                 .iter()
-                .take_while(|s| s.0 < end)
-                .filter(|s| s.1 > s.0)
+                .take_while(|s| s.0 <= end)
+                .filter(|s| if s.0 == s.1 { holds(s.0) } else { s.0 < end })
+                .filter(|s| s.0 == s.1 || s.1 > start)
                 .map(|s| s.2)
                 .collect();
             start = end;

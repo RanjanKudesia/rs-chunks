@@ -91,8 +91,6 @@ pub(super) enum Item {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Walked {
     pub items: Vec<Item>,
-    /// A `<a:tbl>` was seen, even an empty one.
-    pub has_table: bool,
     pub diagram_rids: Vec<String>,
     pub chart_rids: Vec<String>,
     /// `<p:sld show="0">`: hidden from the slide show.
@@ -288,7 +286,6 @@ impl State {
                 self.bg_rid = None;
             }
             b"tbl" => {
-                w.has_table = true;
                 self.in_tbl = true;
                 self.first_row = false;
                 self.rows.clear();

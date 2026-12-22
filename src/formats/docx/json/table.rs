@@ -63,7 +63,6 @@ pub(super) fn build(
             cells.push(Cell {
                 text: c.text.clone(),
                 kind: None,
-                spans: Vec::new(),
                 colspan: c.colspan.max(1),
                 rowspan,
                 blocks,

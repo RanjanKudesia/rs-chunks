@@ -222,7 +222,6 @@ impl Builder {
                             .map(|c| Cell {
                                 text: c.trim().to_string(),
                                 kind: None,
-                                spans: Vec::new(),
                                 colspan: 1,
                                 rowspan: 1,
                                 blocks: Vec::new(),

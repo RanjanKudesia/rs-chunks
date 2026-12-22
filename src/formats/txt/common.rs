@@ -87,7 +87,7 @@ pub fn bounded_blocks(blocks: Vec<String>) -> (Vec<TxtBlock>, Vec<usize>) {
             let ct = classify_block(&b);
             own.push(next);
             next += 1 + if ct == ContentType::BulletNumberedList {
-                b.lines().count()
+                crate::formats::md::common::list_items(b.lines()).len()
             } else {
                 0
             };

@@ -53,7 +53,7 @@ pub(super) fn slide_to_markdown(slide_num: usize, slide: &SlideMarkdownContent) 
     }
 
     // Numbered list counters per level
-    let mut num_counters: HashMap<u8, usize> = HashMap::new();
+    let mut list = crate::formats::md::list::MdList::default();
     let mut prev_was_list = false;
 
     for block in &slide.blocks {
@@ -62,7 +62,7 @@ pub(super) fn slide_to_markdown(slide_num: usize, slide: &SlideMarkdownContent) 
                 if prev_was_list {
                     out.push('\n');
                 }
-                num_counters.clear();
+                list.clear();
                 if !block.text.trim().is_empty() {
                     out.push_str(block.text.trim());
                     out.push_str("\n\n");
@@ -70,23 +70,14 @@ pub(super) fn slide_to_markdown(slide_num: usize, slide: &SlideMarkdownContent) 
                 prev_was_list = false;
             }
             BlockKind::ListItem => {
-                let indent = "  ".repeat(block.level as usize);
-                if block.is_numbered {
-                    let counter = num_counters.entry(block.level).or_insert(0);
-                    *counter += 1;
-                    out.push_str(&format!("{}{}. {}\n", indent, counter, block.text));
-                } else {
-                    // Reset numbered counters when switching to bullet at same level
-                    num_counters.remove(&block.level);
-                    out.push_str(&format!("{}- {}\n", indent, block.text));
-                }
+                out.push_str(&list.line(0, block.level, block.is_numbered, None, &block.text));
                 prev_was_list = true;
             }
             BlockKind::Table => {
                 if prev_was_list {
                     out.push('\n');
                 }
-                num_counters.clear();
+                list.clear();
                 let rendered = render_table_md(&block.table_rows, block.table_has_header);
                 if !rendered.is_empty() {
                     out.push_str(&rendered);
@@ -98,7 +89,7 @@ pub(super) fn slide_to_markdown(slide_num: usize, slide: &SlideMarkdownContent) 
                 if prev_was_list {
                     out.push('\n');
                 }
-                num_counters.clear();
+                list.clear();
                 out.push_str(&block.text);
                 out.push_str("\n\n");
                 prev_was_list = false;
@@ -134,7 +125,7 @@ pub(super) fn slide_to_markdown_with_images(
         None => out.push_str(&format!("## Slide {}\n\n", slide_num)),
     }
 
-    let mut num_counters: HashMap<u8, usize> = HashMap::new();
+    let mut list = crate::formats::md::list::MdList::default();
     let mut prev_was_list = false;
 
     for block in &slide.blocks {
@@ -143,7 +134,7 @@ pub(super) fn slide_to_markdown_with_images(
                 if prev_was_list {
                     out.push('\n');
                 }
-                num_counters.clear();
+                list.clear();
                 if !block.text.trim().is_empty() {
                     out.push_str(block.text.trim());
                     out.push_str("\n\n");
@@ -151,22 +142,14 @@ pub(super) fn slide_to_markdown_with_images(
                 prev_was_list = false;
             }
             BlockKind::ListItem => {
-                let indent = "  ".repeat(block.level as usize);
-                if block.is_numbered {
-                    let counter = num_counters.entry(block.level).or_insert(0);
-                    *counter += 1;
-                    out.push_str(&format!("{}{}. {}\n", indent, counter, block.text));
-                } else {
-                    num_counters.remove(&block.level);
-                    out.push_str(&format!("{}- {}\n", indent, block.text));
-                }
+                out.push_str(&list.line(0, block.level, block.is_numbered, None, &block.text));
                 prev_was_list = true;
             }
             BlockKind::Table => {
                 if prev_was_list {
                     out.push('\n');
                 }
-                num_counters.clear();
+                list.clear();
                 let rendered = render_table_md(&block.table_rows, block.table_has_header);
                 if !rendered.is_empty() {
                     out.push_str(&rendered);
@@ -178,7 +161,7 @@ pub(super) fn slide_to_markdown_with_images(
                 if prev_was_list {
                     out.push('\n');
                 }
-                num_counters.clear();
+                list.clear();
 
                 let mut emitted = false;
                 if let Some(rid) = block.image_rid.as_deref() {

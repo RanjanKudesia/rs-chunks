@@ -11,7 +11,9 @@
 
 pub(crate) mod block_stream;
 pub mod common;
+pub(crate) mod inline;
 pub(crate) mod json;
+pub(crate) mod list;
 pub(crate) mod lower;
 pub(crate) mod origins;
 pub(crate) mod page_aware;
@@ -112,34 +114,36 @@ pub(crate) fn records_from_text(
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let (blocks, mut ids) = ids.parse(text);
-    // A block with no text of its own is in no chunk, whatever spans it.
-    ids.iter_mut()
-        .flatten()
-        .zip(&blocks)
-        .filter(|(_, b)| common::is_blank(b))
-        .for_each(|(ids, _)| ids.clear());
-    let mut records = match mode {
-        "section" => section::build_section_chunks(blocks),
-        "semantic" => semantic::build_semantic_chunks(blocks),
-        "sentence" => sentence::build_sentence_chunks(blocks, sentences_per_chunk),
-        "page_aware" => page_aware::build_page_aware_chunks(blocks, paragraphs_per_page),
-        "sliding_window" => {
-            sliding_window::build_sliding_window_chunks(blocks, window_size, overlap)
+    inline::with_definitions(text, || {
+        let (blocks, mut ids) = ids.parse(text);
+        // A block with no text of its own is in no chunk, whatever spans it.
+        ids.iter_mut()
+            .flatten()
+            .zip(&blocks)
+            .filter(|(_, b)| common::is_blank(b))
+            .for_each(|(ids, _)| ids.clear());
+        let mut records = match mode {
+            "section" => section::build_section_chunks(blocks),
+            "semantic" => semantic::build_semantic_chunks(blocks),
+            "sentence" => sentence::build_sentence_chunks(blocks, sentences_per_chunk),
+            "page_aware" => page_aware::build_page_aware_chunks(blocks, paragraphs_per_page),
+            "sliding_window" => {
+                sliding_window::build_sliding_window_chunks(blocks, window_size, overlap)
+            }
+            _ => structural::build_chunks_from_md_bytes(blocks),
         }
-        _ => structural::build_chunks_from_md_bytes(blocks),
-    }
-    .map_err(ChunkError::Parse)?;
-    if let Some(ids) = ids {
-        for r in &mut records {
-            let span = r
-                .blocks
-                .and_then(|(a, b)| ids.get(a..=b))
-                .unwrap_or_default();
-            crate::shared::put_blocks(&mut r.record.metadata, span.concat());
+        .map_err(ChunkError::Parse)?;
+        if let Some(ids) = ids {
+            for r in &mut records {
+                let span = r
+                    .blocks
+                    .and_then(|(a, b)| ids.get(a..=b))
+                    .unwrap_or_default();
+                crate::shared::put_blocks(&mut r.record.metadata, span.concat());
+            }
         }
-    }
-    Ok(records)
+        Ok(records)
+    })
 }
 
 const VALID_MODES: &[&str] = &[

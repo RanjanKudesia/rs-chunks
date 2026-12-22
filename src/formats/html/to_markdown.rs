@@ -1,4 +1,5 @@
 use super::common::{parse_html_blocks, remove_comments, HtmlBlockType};
+use crate::formats::md::inline::literal;
 
 fn escape_pipe(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
@@ -12,9 +13,9 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
             HtmlBlockType::Heading => {
                 let level = (block.heading_level as usize).clamp(1, 6);
                 let hashes = "#".repeat(level);
-                format!("{} {}", hashes, block.content.trim())
+                format!("{} {}", hashes, literal(block.content.trim()))
             }
-            HtmlBlockType::Paragraph => block.content.trim().to_string(),
+            HtmlBlockType::Paragraph => literal(block.content.trim()),
             HtmlBlockType::Code => {
                 format!("```\n{}\n```", block.content.trim_end())
             }
@@ -26,9 +27,9 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
                         continue;
                     }
                     if block.is_ordered {
-                        lines.push(format!("{}. {}", i + 1, t));
+                        lines.push(format!("{}. {}", i + 1, literal(t)));
                     } else {
-                        lines.push(format!("- {}", t));
+                        lines.push(format!("- {}", literal(t)));
                     }
                 }
                 if lines.is_empty() {
@@ -42,7 +43,7 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
                     .lines()
                     .map(|row| {
                         row.split(" | ")
-                            .map(|cell| escape_pipe(cell.trim()))
+                            .map(|cell| escape_pipe(&literal(cell.trim())))
                             .collect()
                     })
                     .filter(|row: &Vec<String>| !row.is_empty())

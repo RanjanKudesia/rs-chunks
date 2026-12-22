@@ -10,7 +10,9 @@
 //! - `metadata.custom.source`: the name the file was given, which every
 //!   chunk reports as `source` (the path for `get_json(path)`).
 
-use crate::document::{Block, Cell, Common, Document, ListItem, Location, Row, Slide, SCHEMA};
+use crate::document::{
+    Block, Cell, Common, Document, ListItem, Location, Pagination, Row, Slide, SCHEMA,
+};
 
 use super::tables::DocTable;
 use super::text_extractor::{DocParagraph, ParagraphType};
@@ -119,7 +121,17 @@ pub(crate) fn document(
         schema: SCHEMA.into(),
         format: format.into(),
         metadata: Default::default(),
-        pagination: None,
+        // A binary `.doc` declares only the breaks its author forced.
+        pagination: paragraphs
+            .iter()
+            .filter_map(|p| p.page_index)
+            .max()
+            .filter(|_| !ppt)
+            .map(|last| Pagination {
+                basis: "breaks".into(),
+                pages: last as u32 + 1,
+                estimated: true,
+            }),
         blocks: out,
         annotations: Default::default(),
     };
@@ -141,7 +153,6 @@ fn cell(t: &str) -> Cell {
     Cell {
         text: t.to_string(),
         kind: None,
-        spans: Vec::new(),
         colspan: 1,
         rowspan: 1,
         blocks: Vec::new(),
@@ -181,7 +192,6 @@ fn rows_of(markdown: &str) -> Vec<Row> {
                     .map(|t| Cell {
                         text: t,
                         kind: None,
-                        spans: Vec::new(),
                         colspan: 1,
                         rowspan: 1,
                         blocks: Vec::new(),

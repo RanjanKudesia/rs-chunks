@@ -297,6 +297,7 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
         }
 
         let mut start = 0usize;
+        let mut first = 0usize;
         while start < joined.len() {
             // Snap to a UTF-8 char boundary so multi-byte content (e.g. '÷', CJK)
             // never triggers a mid-character slice panic on very large sections.
@@ -307,10 +308,15 @@ pub(crate) fn build_section_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkRe
             }
             let part = joined[start..end].trim().to_string();
             if !part.is_empty() {
-                let held = spans
+                // Slices only move on, and so do the lines they hold.
+                while spans.get(first).is_some_and(|(_, e)| *e <= start) {
+                    first += 1;
+                }
+                let held = spans[first..]
                     .iter()
-                    .zip(&ids)
-                    .filter(|((s, e), _)| *s < end && start < *e)
+                    .zip(&ids[first..])
+                    .take_while(|((s, _), _)| *s < end)
+                    .filter(|((_, e), _)| start < *e)
                     .map(|(_, id)| *id)
                     .collect();
                 out.push(

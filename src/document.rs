@@ -145,6 +145,7 @@ pub struct Location {
     /// The cells a spreadsheet block covers, A1-style (`"B5:K200"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<String>,
+    /// The message of a mailbox, as `annotations.messages` numbers it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<u32>,
     /// The record of a JSON / JSON Lines file the block came from, from 0.
@@ -262,8 +263,6 @@ pub struct Cell {
     /// on a non-empty string and on an empty cell. Spreadsheets only.
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spans: Vec<Span>,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub colspan: u32,
     #[serde(default = "one", skip_serializing_if = "is_one")]

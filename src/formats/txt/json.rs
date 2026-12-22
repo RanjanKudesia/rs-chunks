@@ -8,7 +8,7 @@
 //! text, and `lower` gives back the file's chunks and markdown exactly.
 
 use crate::document::{Block, Cell, Common, Document, ListItem, Row, SCHEMA};
-use crate::formats::md::common::strip_list_prefix;
+use crate::formats::md::common::list_items;
 
 use super::common::{
     classify_block, extract_heading_text, heading_level_txt, split_blocks, ContentType,
@@ -42,7 +42,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
                 ..Common::default()
             }
         };
-        let block_common = common(Some(source));
+        let block_common = common(Some(source.clone()));
         out.push(match kind {
             ContentType::HeadingSection => {
                 outline.push((level, block_common.id));
@@ -58,11 +58,12 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
                 ordered: content
                     .trim_start()
                     .starts_with(|c: char| c.is_ascii_digit()),
-                items: content
-                    .lines()
-                    .map(|l| ListItem {
-                        level: 0,
-                        text: strip_list_prefix(l.trim()).to_string(),
+                // `content` lost its first line's indent; the source has it.
+                items: list_items(source.lines())
+                    .into_iter()
+                    .map(|(level, lines)| ListItem {
+                        level,
+                        text: lines.join(" "),
                         marker: None,
                         spans: Vec::new(),
                         common: common(None),
@@ -80,7 +81,6 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
                             .map(|c| Cell {
                                 text: c.trim().to_string(),
                                 kind: None,
-                                spans: Vec::new(),
                                 colspan: 1,
                                 rowspan: 1,
                                 blocks: Vec::new(),

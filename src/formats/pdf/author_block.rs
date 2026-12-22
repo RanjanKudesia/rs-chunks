@@ -97,10 +97,10 @@ fn is_delimiter(line: &str) -> bool {
 }
 
 fn split_row(line: &str) -> Vec<String> {
-    let t = line.trim();
-    let t = t.strip_prefix('|').unwrap_or(t);
-    let t = t.strip_suffix('|').unwrap_or(t);
-    t.split('|').map(|c| c.trim().to_string()).collect()
+    crate::formats::md::common::split_cells(line)
+        .into_iter()
+        .map(|c| c.replace("\\|", "|"))
+        .collect()
 }
 
 /// Transpose a table into one line per column, if it reads as a contact block.

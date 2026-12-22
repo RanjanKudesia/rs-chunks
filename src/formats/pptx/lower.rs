@@ -25,6 +25,9 @@ pub(super) fn source(doc: &Document) -> Source {
         .iter()
         .map(|s| s.number as usize)
         .collect();
+    // One slide per number, however often an edited document lists it.
+    let mut seen = std::collections::HashSet::new();
+    order.retain(|n| seen.insert(*n));
     let mut current = order.first().copied().unwrap_or(1);
     let mut per_slide: HashMap<usize, Vec<&Block>> = HashMap::new();
     for b in &doc.blocks {
@@ -181,7 +184,6 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
             }
             Block::Table { rows, .. } => {
                 flush(&mut shape, &mut w, &mut shape_ids, &mut owners);
-                w.has_table = true;
                 owners.items.push(vec![id]);
                 w.items.push(Item::Table {
                     rows: grid(rows),

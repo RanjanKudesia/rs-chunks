@@ -195,7 +195,6 @@ impl Builder {
                                 .map(|c| Cell {
                                     text: c.text.clone(),
                                     kind: None,
-                                    spans: Vec::new(),
                                     colspan: c.grid_span.max(1),
                                     rowspan: c.row_span.max(1),
                                     blocks: Vec::new(),
@@ -266,7 +265,6 @@ impl Builder {
                             .map(|t| Cell {
                                 text: t.clone(),
                                 kind: None,
-                                spans: Vec::new(),
                                 colspan: 1,
                                 rowspan: 1,
                                 blocks: Vec::new(),

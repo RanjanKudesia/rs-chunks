@@ -10,6 +10,7 @@
 //!   included — `serde_json` keeps it), with the common keys also typed;
 //! - for the JSON family, `location.record` on each block: the record it was
 //!   rendered from, which is what `record_range` is computed from;
+//! - `location.message` on a mailbox's blocks, `location.slide` on an `.odp`'s;
 //! - for `.mbox`, `annotations.messages`: what each chunk's `message_*`
 //!   metadata is stamped from.
 //!
@@ -35,6 +36,7 @@ pub(crate) fn document(format: &str, loaded: &Loaded, messages: &[MboxMessageInf
             b.common_mut().location.record = record.map(|r| r as u32);
         }
     }
+    number(&mut blocks, &loaded.metadata["source_type"]);
     let mut doc = Document {
         schema: SCHEMA.into(),
         format: format.into(),
@@ -56,6 +58,29 @@ pub(crate) fn document(format: &str, loaded: &Loaded, messages: &[MboxMessageInf
         })
         .collect();
     doc
+}
+
+/// Which message of a mailbox, or slide of an `.odp`, each block is on: the
+/// `## Message N` / `## Slide N` headings the markdown is assembled with say so.
+fn number(blocks: &mut [Block], source_type: &serde_json::Value) {
+    let word = match source_type.as_str() {
+        Some("mbox") => "Message ",
+        Some("odp") => "Slide ",
+        _ => return,
+    };
+    let mut at: Option<u32> = None;
+    for b in blocks {
+        if let Block::Heading { level: 2, text, .. } = b {
+            let n = text.strip_prefix(word).and_then(|n| n.parse().ok());
+            // Numbers only go up, so a body's own "Message 2" is not a new one.
+            at = n.filter(|&n| at.is_none_or(|at| n > at)).or(at);
+        }
+        let location = &mut b.common_mut().location;
+        match word {
+            "Slide " => location.slide = at,
+            _ => location.message = at,
+        }
+    }
 }
 
 /// How many size-bounded blocks the engine makes of this block.

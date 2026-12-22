@@ -13,8 +13,8 @@
 use crate::document::{Block, Cell, Common, Document, ListItem, Metadata, Row, SCHEMA};
 
 use super::common::{
-    extract_heading_text, heading_level, indent_width, is_table_delimiter_row,
-    parse_markdown_blocks_unbounded, strip_front_matter, strip_inline, strip_list_prefix, MdBlock,
+    heading_level, heading_source, is_table_delimiter_row, list_items,
+    parse_markdown_blocks_unbounded, split_cells, strip_front_matter, strip_inline, MdBlock,
     MdBlockType,
 };
 
@@ -35,19 +35,21 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
 /// A markdown text's blocks (before size bounding), each with its `source`
 /// span: joined in order, the sources are `text`.
 pub(crate) fn blocks(text: &str) -> Vec<Block> {
-    let parsed = parse_markdown_blocks_unbounded(text);
-    let sources = sources(
-        text,
-        &parsed
-            .iter()
-            .map(|b| b.content.as_str())
-            .collect::<Vec<_>>(),
-    );
-    let mut b = Builder::default();
-    for (block, source) in parsed.iter().zip(sources) {
-        b.push(block, source);
-    }
-    b.out
+    super::inline::with_definitions(text, || {
+        let parsed = parse_markdown_blocks_unbounded(text);
+        let sources = sources(
+            text,
+            &parsed
+                .iter()
+                .map(|b| b.content.as_str())
+                .collect::<Vec<_>>(),
+        );
+        let mut b = Builder::default();
+        for (block, source) in parsed.iter().zip(sources) {
+            b.push(block, source);
+        }
+        b.out
+    })
 }
 
 /// Each block's span of `body`: from the line it starts on to the line the
@@ -116,7 +118,7 @@ impl Builder {
                 }
                 let common = self.common(source);
                 self.outline.push((level, common.id));
-                let text = strip_inline(&extract_heading_text(&b.content));
+                let text = strip_inline(heading_source(&b.content));
                 self.out.push(Block::Heading {
                     common,
                     level,
@@ -158,12 +160,15 @@ impl Builder {
                     .content
                     .trim_start()
                     .starts_with(|c: char| c.is_ascii_digit());
-                let items = b
-                    .content
-                    .lines()
-                    .map(|l| ListItem {
-                        level: (indent_width(l) / 2) as u32,
-                        text: strip_inline(strip_list_prefix(l.trim())),
+                let items = list_items(b.content.lines())
+                    .into_iter()
+                    .map(|(level, lines)| ListItem {
+                        level,
+                        text: lines
+                            .into_iter()
+                            .map(strip_inline)
+                            .collect::<Vec<_>>()
+                            .join(" "),
                         marker: None,
                         spans: Vec::new(),
                         common: self.common(None),
@@ -184,15 +189,11 @@ impl Builder {
                     .enumerate()
                     .filter(|(i, _)| !(header && *i == 1))
                     .map(|(i, l)| Row {
-                        cells: l
-                            .trim()
-                            .trim_start_matches('|')
-                            .trim_end_matches('|')
-                            .split('|')
+                        cells: split_cells(l)
+                            .into_iter()
                             .map(|c| Cell {
-                                text: strip_inline(c.trim()),
+                                text: strip_inline(c),
                                 kind: None,
-                                spans: Vec::new(),
                                 colspan: 1,
                                 rowspan: 1,
                                 blocks: Vec::new(),

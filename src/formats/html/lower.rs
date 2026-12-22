@@ -62,6 +62,8 @@ pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Ve
                 }?,
             ))
         })
+        // The reader makes no empty block; an edit may have emptied one.
+        .filter(|(_, b)| !b.content.trim().is_empty())
         .map(|(id, b)| HtmlBlock { id, ..b })
         .collect()
 }

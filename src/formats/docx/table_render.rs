@@ -20,7 +20,8 @@ pub(super) struct TableState {
     pub(super) header_row_flags: Vec<bool>,
     /// Cell content from the most recently completed row, indexed by column.
     /// Used to repeat content in vertically-merged continuation cells.
-    pub(super) vmerge_col_content: Vec<String>,
+    /// The text of the merged cell each column is under, while it is under one.
+    pub(super) vmerge_col_content: Vec<Option<String>>,
     /// Whether the current cell is a vMerge continuation (no "restart").
     pub(super) cur_cell_is_vmerge_continuation: bool,
     // ── rich capture for the JSON document (see rich.rs) ──

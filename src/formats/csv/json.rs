@@ -23,7 +23,6 @@ pub(crate) fn document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<
                     .map(|t| Cell {
                         text: t.clone(),
                         kind: None,
-                        spans: Vec::new(),
                         colspan: 1,
                         rowspan: 1,
                         blocks: Vec::new(),

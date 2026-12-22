@@ -458,10 +458,14 @@ fn resolve_alt_chunks<R: std::io::Read + std::io::Seek>(
             continue;
         };
         for text in imported_text(&path, &bytes) {
-            let mut b = block.clone();
-            b.alt_chunk_rid = None;
-            b.text = text;
-            out.push(b);
+            // A paragraph per line: an imported list or table keeps its rows,
+            // and the text is held as text typed in Word is.
+            for line in super::lower::segments(&text, &[]) {
+                let mut b = block.clone();
+                b.alt_chunk_rid = None;
+                b.text = line;
+                out.push(b);
+            }
         }
     }
     out

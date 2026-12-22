@@ -15,15 +15,17 @@ pub(crate) struct Table {
     /// The encoding label the caller passed (`"auto"` from the dispatch),
     /// reported in chunk metadata as given.
     pub encoding: String,
-    /// No delimiter was given and no line holds data (blank or `#` lines
-    /// only): markdown renders nothing for such a file.
+    /// No delimiter was given and every line is blank: markdown renders
+    /// nothing for such a file.
     pub no_data_line: bool,
 }
 
 impl Table {
     pub fn from_bytes(data: &[u8], delimiter: Option<u8>, encoding: &str) -> Result<Table, String> {
         let text = decode_to_utf8(data, encoding)?;
-        let first = first_data_line(&text);
+        // A file of nothing but `#` lines is data too (RFC 4180 has no
+        // comments): `#ff0000,red` is a colour, and its chunks show it.
+        let first = first_data_line(&text).or_else(|| text.lines().find(|l| !l.trim().is_empty()));
         let no_data_line = delimiter.is_none() && first.is_none();
         let mut table = Table {
             records: Vec::new(),

@@ -586,6 +586,38 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.run_raw.push('\t');
                         }
                     }
+                } else if (qname_eq(name, b"noBreakHyphen")
+                    || qname_eq(name, b"ptab")
+                    || qname_eq(name, b"cr")
+                    || qname_eq(name, b"br") && !in_paragraph)
+                    && ruby_rt_depth == 0
+                {
+                    // Characters Word writes as elements. Dropped, they joined
+                    // what stood either side: `555‑1234` read `5551234`.
+                    let ch = if qname_eq(name, b"noBreakHyphen") {
+                        '\u{2011}'
+                    } else if qname_eq(name, b"ptab") {
+                        '\t'
+                    } else {
+                        '\n'
+                    };
+                    if let Some(top) = table_stack.last_mut() {
+                        if top.in_cell {
+                            // A cell is one line of its pipe table.
+                            top.current_cell.push(if ch == '\n' { ' ' } else { ch });
+                            if RICH {
+                                top.cell_raw.push(ch);
+                            }
+                        }
+                    } else if in_paragraph {
+                        ps.runs.push(ch);
+                        if !ps.in_run {
+                            ps.runs.close(false, false);
+                        }
+                        if RICH && ps.in_run {
+                            ps.run_raw.push(ch);
+                        }
+                    }
                 } else if qname_eq(name, b"sym") && ruby_rt_depth == 0 {
                     // `<w:sym w:font="Wingdings" w:char="F04A"/>` — a glyph
                     // from a symbol font. Previously ignored entirely, so a
@@ -1016,25 +1048,26 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         let col_index = top.current_row.len();
                         let raw_cell = super::runs::plain(&std::mem::take(&mut top.current_cell));
 
-                        let cell = if top.cur_cell_is_vmerge_continuation {
-                            // Repeat content from the cell above this column position.
-                            top.vmerge_col_content
-                                .get(col_index)
-                                .cloned()
-                                .unwrap_or_default()
-                        } else {
-                            raw_cell.clone()
-                        };
+                        // A merged cell repeats the text it is merged with. One
+                        // that continues nothing is a cell of its own, or its
+                        // text would be lost.
+                        let above = top
+                            .cur_cell_is_vmerge_continuation
+                            .then(|| top.vmerge_col_content.get(col_index).cloned().flatten())
+                            .flatten();
+                        let continues = above.is_some();
+                        let cell = above.unwrap_or_else(|| raw_cell.clone());
 
                         let span = top.cell_span.max(1);
                         for i in 0..span {
                             // Update vmerge_col_content for each spanned column
                             let abs_col = col_index + i;
-                            if !top.cur_cell_is_vmerge_continuation {
+                            if !continues {
                                 if top.vmerge_col_content.len() <= abs_col {
-                                    top.vmerge_col_content.resize(abs_col + 1, String::new());
+                                    top.vmerge_col_content.resize(abs_col + 1, None);
                                 }
-                                top.vmerge_col_content[abs_col] = raw_cell.clone();
+                                top.vmerge_col_content[abs_col] =
+                                    (top.vmerge == VMerge::Restart).then(|| raw_cell.clone());
                             }
                             top.current_row.push(cell.clone());
                         }
@@ -1078,6 +1111,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     parent.current_cell.push(' ');
                                 }
                                 parent.current_cell.push_str(&inline);
+                                // Text after the table is a new word; a
+                                // closing space is trimmed with the cell.
+                                parent.current_cell.push(' ');
                             }
                         } else {
                             let rendered = render_table_markdown(&state);

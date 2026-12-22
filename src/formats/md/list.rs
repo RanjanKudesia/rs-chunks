@@ -1,4 +1,4 @@
-//! Markdown list lines for DOCX list paragraphs.
+//! Markdown list lines, for the formats that write lists level by level.
 //!
 //! CommonMark nests a list item only when it is indented to its parent's
 //! CONTENT column: 2 under `- `, 3 under `1. `, 4 under `10. `. A fixed two
@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 #[derive(Default)]
-pub(super) struct MdList {
+pub(crate) struct MdList {
     /// `(numId, ilvl)` -> last number written.
     counters: HashMap<(u32, u8), u32>,
     /// Open ancestors: `(ilvl, content column)`, shallowest first.
@@ -18,14 +18,14 @@ pub(super) struct MdList {
 
 impl MdList {
     /// A non-list block ends the list: numbering and nesting restart.
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.counters.clear();
         self.open.clear();
     }
 
     /// `number`: Word's counter value for the item when its numbering is
     /// known; otherwise a local count is used (and restarts with the list).
-    pub(super) fn line(
+    pub(crate) fn line(
         &mut self,
         num_id: u32,
         level: u8,
@@ -40,6 +40,12 @@ impl MdList {
             self.open.pop();
         }
         let indent = self.open.last().map_or(0, |&(_, col)| col);
+        if number.is_none() {
+            // Counted here: a new item starts any list under it afresh, and a
+            // bullet ends the numbering at its own level.
+            self.counters
+                .retain(|&(_, l), _| l < level || ordered && l == level);
+        }
         let marker = if ordered {
             let n = self.counters.entry((num_id, level)).or_insert(0);
             *n = number.unwrap_or(*n + 1);
@@ -53,7 +59,7 @@ impl MdList {
 
     /// A further line of the current item (a soft line break inside it):
     /// indented to the item's content column, so it stays in that item.
-    pub(super) fn continuation(&mut self, text: &str) -> String {
+    pub(crate) fn continuation(&mut self, text: &str) -> String {
         let indent = self.open.last().map_or(0, |&(_, col)| col);
         format!("{}{text}\n", " ".repeat(indent))
     }
@@ -70,7 +76,8 @@ mod tests {
         assert_eq!(l.line(2, 1, true, None, "b"), "   1. b\n");
         assert_eq!(l.line(2, 2, false, None, "c"), "      - c\n");
         assert_eq!(l.line(1, 0, true, None, "d"), "2. d\n");
-        assert_eq!(l.line(2, 1, true, None, "e"), "   2. e\n");
+        // A sub-list under the next item is a new one, as in Word.
+        assert_eq!(l.line(2, 1, true, None, "e"), "   1. e\n");
     }
 
     #[test]

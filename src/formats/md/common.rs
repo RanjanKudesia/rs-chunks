@@ -1,3 +1,4 @@
+pub use super::inline::strip_inline;
 /// Shared types, constants, block parser, and helper functions used by every
 /// MD chunking strategy.
 // Re-export shared utilities so strategy files can keep importing from super::common.
@@ -305,17 +306,18 @@ pub fn heading_level(content: &str) -> u8 {
     1
 }
 
-/// Strips the ATX `#` prefix (or setext underline) and returns plain text.
+/// A heading's text as a chunk shows it: its Markdown on, escapes undone.
 pub fn extract_heading_text(heading_block: &str) -> String {
-    let lines: Vec<&str> = heading_block.lines().collect();
-    if lines.is_empty() {
-        return heading_block.trim().to_string();
-    }
-    let first = lines[0].trim();
+    super::inline::unescape(heading_source(heading_block), false)
+}
+
+/// A heading block's text as written, without its `#`s or underline.
+pub(crate) fn heading_source(heading_block: &str) -> &str {
+    let first = heading_block.lines().next().unwrap_or(heading_block).trim();
     if first.starts_with('#') {
-        return first.trim_start_matches('#').trim().to_string();
+        return first.trim_start_matches('#').trim();
     }
-    first.to_string()
+    first
 }
 
 /// Maintains an ancestor heading stack: retains entries shallower than `level`
@@ -406,6 +408,11 @@ pub(crate) fn parse_blocks_from(text: &str, first_index: usize) -> Vec<MdBlock> 
 pub(super) fn bounded(mut unbounded: Vec<MdBlock>, first_index: usize) -> Vec<MdBlock> {
     for (i, b) in unbounded.iter_mut().enumerate() {
         b.source = i;
+        // A table's chunk shows the table, not the escapes that kept its
+        // text from reading as markup; `\|` stays, or it would add a column.
+        if b.block_type == MdBlockType::Table {
+            b.content = super::inline::unescape(&b.content, true);
+        }
     }
     let mut blocks = bound_block_size(unbounded);
     // Numbered after bounding, because bounding is what splits an oversized
@@ -513,7 +520,16 @@ pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
             continue;
         }
 
-        if looks_like_table_row(compact) {
+        // Inside a table every piped line is a row, however few of its cells
+        // are filled; so is a header, known by the delimiter row under it.
+        let in_table = compact.starts_with('|')
+            && (table.get(1).is_some_and(|r| is_table_delimiter_row(r))
+                || is_table_delimiter_row(compact) && table.len() == 1
+                || table.is_empty()
+                    && lines
+                        .get(i + 1)
+                        .is_some_and(|l| l.trim().starts_with('|') && is_table_delimiter_row(l)));
+        if in_table || looks_like_table_row(compact) {
             if !list.is_empty() {
                 flush_list(&mut blocks, &mut list);
             }
@@ -526,6 +542,14 @@ pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
         }
 
         if !list.is_empty() {
+            // A line right under an item is more of that item (CommonMark's
+            // lazy continuation), unless it is a quote. Taken for a paragraph,
+            // it cut every hard-wrapped item in half.
+            if !compact.starts_with('>') {
+                list.push(trimmed.to_string());
+                i += 1;
+                continue;
+            }
             flush_list(&mut blocks, &mut list);
         }
         if !table.is_empty() {
@@ -580,7 +604,16 @@ pub fn flush_paragraph(blocks: &mut Vec<MdBlock>, paragraph: &mut Vec<String>) {
 }
 
 pub fn flush_list(blocks: &mut Vec<MdBlock>, list: &mut Vec<String>) {
-    let content = list.join("\n").trim().to_string();
+    // An indented list is not nested in anything: count from its first item.
+    let indent = list.first().map_or(0, |l| indent_width(l));
+    let content = list
+        .iter()
+        .map(|l| {
+            let own = indent_width(l);
+            format!("{}{}", " ".repeat(own.saturating_sub(indent)), l.trim())
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     list.clear();
     if !content.is_empty() {
         blocks.push(MdBlock {
@@ -718,6 +751,48 @@ pub(crate) fn indent_width(line: &str) -> usize {
         .sum()
 }
 
+/// The items of a list block: how deep each sits, and its lines (marker taken
+/// off the first). A line with no marker is more of the item above it. An item
+/// is inside the one above when it starts two columns further in.
+pub(crate) fn list_items<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<(u32, Vec<&'a str>)> {
+    let mut open: Vec<usize> = Vec::new();
+    let mut items: Vec<(u32, Vec<&str>)> = Vec::new();
+    for l in lines.filter(|l| !l.trim().is_empty()) {
+        match items.last_mut() {
+            Some((_, item)) if !is_list_item_line(l) => item.push(l.trim()),
+            _ => {
+                let indent = indent_width(l);
+                while open.last().is_some_and(|&above| indent < above + 2) {
+                    open.pop();
+                }
+                open.push(indent);
+                items.push((open.len() as u32 - 1, vec![strip_list_prefix(l.trim())]));
+            }
+        }
+    }
+    items
+}
+
+/// The cells of a pipe-table row, split at the pipes that are not escaped.
+pub(crate) fn split_cells(row: &str) -> Vec<&str> {
+    let row = row.trim();
+    let row = row.strip_prefix('|').unwrap_or(row);
+    let mut cells = Vec::new();
+    let (mut from, mut escaped) = (0, false);
+    for (i, c) in row.char_indices() {
+        if c == '|' && !escaped {
+            cells.push(row[from..i].trim());
+            from = i + 1;
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    // Nothing after a closing pipe is not a cell.
+    if !row[from..].trim().is_empty() || cells.is_empty() {
+        cells.push(row[from..].trim());
+    }
+    cells
+}
+
 /// Whether a block's text is all markup (`<br>`, `</div>`, a bare image), so
 /// a chunk whose span covers it holds nothing of it.
 pub(super) fn is_blank(b: &MdBlock) -> bool {
@@ -734,13 +809,9 @@ pub(super) fn is_blank(b: &MdBlock) -> bool {
         } else {
             line
         };
-        let mut in_tag = false;
         for c in line.chars() {
             match c {
-                '<' => in_tag = true,
-                '>' => in_tag = false,
-                _ if in_tag => {}
-                '!' | '&' | '\\' | ']' => break 'lines,
+                '<' | '[' | '!' | '&' | '\\' | ']' => break 'lines,
                 c if c.is_alphanumeric() => return false,
                 _ => {}
             }
@@ -750,38 +821,45 @@ pub(super) fn is_blank(b: &MdBlock) -> bool {
 }
 
 pub fn strip_block_content(text: &str, strip_bullets: bool) -> String {
-    text.lines()
-        .map(|line| {
-            // A list's nesting lives entirely in its indentation, and trimming
-            // every line flattened it: a three-level list came out as seven
-            // unrelated lines. That hurts most on JSON, where nested objects are
-            // rendered as indented bullets and the structure is the meaning.
-            // Bullet markers are still stripped — the indent alone carries the
-            // hierarchy, without putting Markdown syntax back into the content.
-            let indent = if strip_bullets {
-                indent_width(line).min(MAX_LIST_INDENT)
-            } else {
-                0
-            };
-            let mut l = line.trim_start();
-            while l.starts_with('>') {
-                l = l.trim_start_matches('>').trim_start();
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines() {
+        // A list's nesting lives entirely in its indentation, and trimming
+        // every line flattened it: a three-level list came out as seven
+        // unrelated lines. That hurts most on JSON, where nested objects are
+        // rendered as indented bullets and the structure is the meaning.
+        // Bullet markers are still stripped — the indent alone carries the
+        // hierarchy, without putting Markdown syntax back into the content.
+        let wrapped = strip_bullets && !out.is_empty() && !is_list_item_line(line);
+        let mut l = line.trim_start();
+        while l.starts_with('>') {
+            l = l.trim_start_matches('>').trim_start();
+        }
+        let l = if strip_bullets {
+            strip_list_prefix(l)
+        } else {
+            l
+        };
+        let body = strip_inline(l);
+        let body = body.trim();
+        if body.is_empty() {
+            continue;
+        }
+        if wrapped {
+            // More of the item above: on its line, where an indent of its own
+            // would read as an item inside it.
+            out.push(' ');
+        } else {
+            if !out.is_empty() {
+                out.push('\n');
             }
-            let l = if strip_bullets {
-                strip_list_prefix(l)
-            } else {
-                l
-            };
-            let body = strip_inline(l).trim().to_string();
-            if body.is_empty() || indent == 0 {
-                body
-            } else {
-                format!("{}{}", " ".repeat(indent), body)
+            if strip_bullets {
+                let indent = indent_width(line).min(MAX_LIST_INDENT);
+                out.extend(std::iter::repeat_n(' ', indent));
             }
-        })
-        .filter(|l| !l.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join("\n")
+        }
+        out.push_str(body);
+    }
+    out
 }
 
 pub fn strip_list_prefix(line: &str) -> &str {
@@ -804,333 +882,6 @@ pub fn strip_list_prefix(line: &str) -> &str {
         }
     }
     t
-}
-
-/// CommonMark forbids `_` from opening or closing emphasis *inside* a word:
-/// a `_` run flanked by alphanumerics on both sides is literal text. Without
-/// this rule `snake_case_word` renders as `snakecaseword`, which is wrong for
-/// Markdown itself and doubly wrong for the formats that assemble Markdown from
-/// a source that never had emphasis at all (ODF, `.msg`, PDF).
-///
-/// `*` is deliberately NOT subject to this rule — CommonMark does allow
-/// intraword `*` emphasis, so `star*inside*word` really is emphasis.
-fn underscore_is_intraword(chars: &[char], run_start: usize, run_len: usize) -> bool {
-    let before = run_start.checked_sub(1).map(|j| chars[j]);
-    let after = chars.get(run_start + run_len).copied();
-    matches!(before, Some(c) if c.is_alphanumeric())
-        && matches!(after, Some(c) if c.is_alphanumeric())
-}
-
-/// `Some(alt)` when `tag` is an `<img …>` start tag; the alt text may be empty.
-///
-/// Only `alt`/`title` are read — `src` is a path, not something a reader wants
-/// in the text.
-fn html_img_alt(tag: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
-    let name = lower.trim_start_matches('<').trim_start();
-    if !(name.starts_with("img ") || name.starts_with("img>") || name.starts_with("img/")) {
-        return None;
-    }
-    for attr in ["alt", "title"] {
-        for quote in ['"', '\''] {
-            let needle = format!("{attr}={quote}");
-            if let Some(start) = lower.find(&needle) {
-                let from = start + needle.len();
-                if let Some(len) = tag[from..].find(quote) {
-                    return Some(tag[from..from + len].to_string());
-                }
-            }
-        }
-    }
-    Some(String::new())
-}
-
-/// If `chars[start]` opens a CommonMark autolink, return the index of its `>`.
-///
-/// Autolinks are `<scheme:rest>` (URI) or `<local@domain>` (email). Neither may
-/// contain whitespace or a `<`, which is what separates them from raw HTML — a
-/// real tag like `<span class="x">` contains a space, and `<b>` has neither a
-/// scheme colon nor an `@`.
-fn autolink_end(chars: &[char], start: usize) -> Option<usize> {
-    let n = chars.len();
-    let mut i = start + 1;
-    let mut has_at = false;
-    let mut has_colon = false;
-    while i < n {
-        match chars[i] {
-            '>' => {
-                // Must have content, and look like an email or a URI.
-                if i == start + 1 || !(has_at || has_colon) {
-                    return None;
-                }
-                return Some(i);
-            }
-            c if c.is_whitespace() || c == '<' => return None,
-            '@' => {
-                has_at = true;
-                i += 1;
-            }
-            ':' => {
-                has_colon = true;
-                i += 1;
-            }
-            _ => i += 1,
-        }
-    }
-    None
-}
-
-pub fn strip_inline(s: &str) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    let n = chars.len();
-    let mut out = String::with_capacity(n);
-    let mut i = 0;
-
-    while i < n {
-        match chars[i] {
-            // CommonMark 6.1: only ASCII PUNCTUATION may be backslash-escaped.
-            // "Backslashes before other characters are treated as literal
-            // backslashes." This dropped the backslash before *any* character,
-            // so a Windows path `C:\new\dir` came out `C:newdir` — the escape
-            // rule silently rewriting ordinary prose.
-            '\\' if i + 1 < n && chars[i + 1].is_ascii_punctuation() => {
-                out.push(chars[i + 1]);
-                i += 2;
-            }
-            // CommonMark AUTOLINKS are not raw HTML and must not be discarded:
-            // `<user@host>` is an email autolink and `<scheme:...>` a URI
-            // autolink — both render as their own text. Treating them as tags
-            // deleted every email address from chunk content for the formats
-            // that render *to* markdown: 34 addresses across `.eml`, 210 across
-            // `.mbox`, 10 across `.msg` (TECH_DEBT L4). `.md` is unaffected,
-            // because CommonMark says the same thing about real markdown.
-            '<' if i + 1 < n && autolink_end(&chars, i).is_some() => {
-                let end = autolink_end(&chars, i).unwrap();
-                let inner: String = chars[i + 1..end].iter().collect();
-                out.push_str(&inner);
-                i = end + 1;
-            }
-            '<' if i + 1 < n && (chars[i + 1].is_ascii_alphabetic() || chars[i + 1] == '/') => {
-                // An unterminated `<` is not a tag. CommonMark treats it as
-                // literal text; this scanned to end-of-string and deleted
-                // everything after it, so one stray `<a href=` in a document
-                // removed the entire remainder. Measured: "An unterminated
-                // <a href= tag should not eat the rest." -> "An unterminated".
-                let Some(close) = chars[i..].iter().position(|c| *c == '>') else {
-                    out.push('<');
-                    i += 1;
-                    continue;
-                };
-                let tag_start = i;
-                i += close + 1;
-                // Raw <img> is as much an image reference as ![](…) is, and
-                // Markdown allows it — Jupyter notebooks use it constantly. It
-                // was being swallowed with the rest of the inline HTML. (#41/#42)
-                let tag: String = chars[tag_start..i].iter().collect();
-                if let Some(alt) = html_img_alt(&tag) {
-                    match alt.trim() {
-                        "" => out.push_str("[Image]"),
-                        a => out.push_str(&format!("[Image: {a}]")),
-                    }
-                }
-            }
-            '!' if i + 1 < n && chars[i + 1] == '[' => {
-                i += 2;
-                let alt_start = i;
-                while i < n && chars[i] != ']' {
-                    i += 1;
-                }
-                let alt: String = chars[alt_start..i].iter().collect();
-                if i < n {
-                    i += 1;
-                }
-                if i < n && chars[i] == '(' {
-                    while i < n && chars[i] != ')' {
-                        i += 1;
-                    }
-                    if i < n {
-                        i += 1;
-                    }
-                }
-                // An image with no alt text used to leave NOTHING behind, so
-                // every image reference vanished from the chunks even though
-                // get_markdown showed it (#41) — and a notebook made only of
-                // image references produced zero chunks at all (#42). Use the
-                // same placeholder docx and pptx already use, so a reader can
-                // tell an image was there.
-                match alt.trim() {
-                    "" => out.push_str("[Image]"),
-                    a => out.push_str(&format!("[Image: {a}]")),
-                }
-            }
-            '[' if i + 1 < n && chars[i + 1] == '^' => {
-                while i < n && chars[i] != ']' {
-                    i += 1;
-                }
-                if i < n {
-                    i += 1;
-                }
-            }
-            '[' => {
-                i += 1;
-                let text_start = i;
-                let mut depth = 1i32;
-                while i < n && depth > 0 {
-                    if chars[i] == '[' {
-                        depth += 1;
-                    } else if chars[i] == ']' {
-                        depth -= 1;
-                    }
-                    if depth > 0 {
-                        i += 1;
-                    }
-                }
-                let inner: String = chars[text_start..i].iter().collect();
-                if i < n {
-                    i += 1;
-                }
-                if i < n && chars[i] == '(' {
-                    while i < n && chars[i] != ')' {
-                        i += 1;
-                    }
-                    if i < n {
-                        i += 1;
-                    }
-                } else if i < n && chars[i] == '[' {
-                    while i < n && chars[i] != ']' {
-                        i += 1;
-                    }
-                    if i < n {
-                        i += 1;
-                    }
-                }
-                out.push_str(&strip_inline(&inner));
-            }
-            '~' if i + 1 < n && chars[i + 1] == '~' => {
-                i += 2;
-                let start = i;
-                while i + 1 < n && !(chars[i] == '~' && chars[i + 1] == '~') {
-                    i += 1;
-                }
-                let inner: String = chars[start..i].iter().collect();
-                if i + 1 < n {
-                    i += 2;
-                }
-                out.push_str(&strip_inline(&inner));
-            }
-            '*' => {
-                if i + 2 < n && chars[i + 1] == '*' && chars[i + 2] == '*' {
-                    let open = i + 3;
-                    if let Some(pos) = find_md_marker(&chars, open, &['*', '*', '*']) {
-                        let inner: String = chars[open..pos].iter().collect();
-                        i = pos + 3;
-                        out.push_str(&strip_inline(&inner));
-                    } else {
-                        out.push('*');
-                        i += 1;
-                    }
-                } else if i + 1 < n && chars[i + 1] == '*' {
-                    let open = i + 2;
-                    if let Some(pos) = find_md_marker(&chars, open, &['*', '*']) {
-                        let inner: String = chars[open..pos].iter().collect();
-                        i = pos + 2;
-                        out.push_str(&strip_inline(&inner));
-                    } else {
-                        out.push('*');
-                        i += 1;
-                    }
-                } else if i + 1 < n && chars[i + 1] != ' ' && chars[i + 1] != '\t' {
-                    let open = i + 1;
-                    if let Some(pos) = find_md_marker(&chars, open, &['*']) {
-                        let inner: String = chars[open..pos].iter().collect();
-                        i = pos + 1;
-                        out.push_str(&strip_inline(&inner));
-                    } else {
-                        out.push('*');
-                        i += 1;
-                    }
-                } else {
-                    out.push('*');
-                    i += 1;
-                }
-            }
-            '`' => {
-                i += 1;
-                let start = i;
-                while i < n && chars[i] != '`' {
-                    i += 1;
-                }
-                let inner: String = chars[start..i].iter().collect();
-                if i < n {
-                    i += 1;
-                }
-                out.push_str(inner.trim());
-            }
-            // A `_` run wedged between two alphanumerics is literal text,
-            // not an emphasis delimiter (CommonMark left/right-flanking rule).
-            '_' if underscore_is_intraword(
-                &chars,
-                i,
-                chars[i..].iter().take_while(|c| **c == '_').count(),
-            ) =>
-            {
-                while i < n && chars[i] == '_' {
-                    out.push('_');
-                    i += 1;
-                }
-            }
-            '_' => {
-                if i + 2 < n && chars[i + 1] == '_' && chars[i + 2] == '_' {
-                    let open = i + 3;
-                    if let Some(pos) = find_md_marker(&chars, open, &['_', '_', '_']) {
-                        let inner: String = chars[open..pos].iter().collect();
-                        i = pos + 3;
-                        out.push_str(&strip_inline(&inner));
-                    } else {
-                        out.push('_');
-                        i += 1;
-                    }
-                } else if i + 1 < n && chars[i + 1] == '_' {
-                    let open = i + 2;
-                    if let Some(pos) = find_md_marker(&chars, open, &['_', '_']) {
-                        let inner: String = chars[open..pos].iter().collect();
-                        i = pos + 2;
-                        out.push_str(&strip_inline(&inner));
-                    } else {
-                        out.push('_');
-                        i += 1;
-                    }
-                } else if i + 1 < n && chars[i + 1] != ' ' && chars[i + 1] != '\t' {
-                    let open = i + 1;
-                    if let Some(pos) = find_md_marker(&chars, open, &['_']) {
-                        let inner: String = chars[open..pos].iter().collect();
-                        i = pos + 1;
-                        out.push_str(&strip_inline(&inner));
-                    } else {
-                        out.push('_');
-                        i += 1;
-                    }
-                } else {
-                    out.push('_');
-                    i += 1;
-                }
-            }
-            c => {
-                out.push(c);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-pub fn find_md_marker(chars: &[char], from: usize, marker: &[char]) -> Option<usize> {
-    let ml = marker.len();
-    if ml == 0 {
-        return None;
-    }
-    let end = chars.len().saturating_sub(ml - 1);
-    (from..end).find(|&i| &chars[i..i + ml] == marker)
 }
 
 // split_sentences, split_at_sentences, tokenize_keywords, has_keyword_overlap

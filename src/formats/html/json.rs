@@ -100,7 +100,6 @@ impl Builder {
                                 .map(|t| Cell {
                                     text: t.to_string(),
                                     kind: None,
-                                    spans: Vec::new(),
                                     colspan: 1,
                                     rowspan: 1,
                                     blocks: Vec::new(),

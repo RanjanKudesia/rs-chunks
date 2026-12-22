@@ -132,12 +132,19 @@ fn walk(
     loop {
         let s = &slides[i];
         let take = chunk.len().min(s.text.len() - at);
-        if !chunk.is_char_boundary(take) || chunk[..take] != s.text[at..at + take] {
+        // `get`: where the texts differ, `take` may fall inside a character.
+        if s.text.get(at..at + take)? != chunk.get(..take)? {
             return None;
         }
-        let mut from = 0;
-        for &(end, block) in &s.runs {
-            if from < at + take && at < end && from < end {
+        // The runs are in order, so the first that matters is found, not
+        // scanned for: one slide can be cut into thousands of chunks.
+        let skip = s.runs.partition_point(|r| r.0 <= at);
+        let mut from = skip.checked_sub(1).map_or(0, |k| s.runs[k].0);
+        for &(end, block) in &s.runs[skip..] {
+            if from >= at + take {
+                break;
+            }
+            if from < end {
                 ids.extend(block);
             }
             from = end;

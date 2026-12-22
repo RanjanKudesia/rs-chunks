@@ -96,7 +96,7 @@ fn empty(kind: DocxBlockKind, page: Option<u32>) -> DocxBlock {
 }
 
 /// A paragraph's chunk text, one string per soft-line segment.
-fn segments(text: &str, spans: &[Span]) -> Vec<String> {
+pub(super) fn segments(text: &str, spans: &[Span]) -> Vec<String> {
     let mut runs = Runs::default();
     if spans.is_empty() {
         runs.push_str(text);

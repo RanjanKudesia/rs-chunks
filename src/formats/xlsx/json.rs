@@ -173,7 +173,6 @@ fn cell(c: &Data) -> Cell {
     Cell {
         text: cell_to_string(c),
         kind: kind.map(str::to_string),
-        spans: Vec::new(),
         colspan: 1,
         rowspan: 1,
         blocks: Vec::new(),

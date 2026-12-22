@@ -629,7 +629,10 @@ pub fn to_markdown(doc: &RtfDoc) -> String {
     let mut out = String::new();
     if let Some(title) = &doc.title {
         if !title.trim().is_empty() {
-            out.push_str(&format!("# {}\n\n", title.trim()));
+            out.push_str(&format!(
+                "# {}\n\n",
+                crate::formats::md::inline::literal(title.trim())
+            ));
         }
     }
     out.push_str(&doc.text);

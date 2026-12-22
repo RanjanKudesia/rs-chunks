@@ -76,7 +76,7 @@ pub(super) fn parse_rels_xml(xml: &str) -> HashMap<String, String> {
 /// item's level (block.number — markdown can only write decimal markers, so
 /// `a.` is 1 and `iv.` is 4); a soft-line continuation stays inside the same
 /// item.
-fn list_line(md: &mut super::md_list::MdList, block: &DocxBlock, text: &str) -> String {
+fn list_line(md: &mut crate::formats::md::list::MdList, block: &DocxBlock, text: &str) -> String {
     if block.continuation {
         return md.continuation(text);
     }
@@ -100,7 +100,7 @@ fn blocks_to_markdown(
     let mut out = String::new();
     let mut footnote_queue: Vec<(String, String)> = Vec::new();
     // Counter per (num_id, list_level) for ordered lists.
-    let mut list_counters = super::md_list::MdList::default();
+    let mut list_counters = crate::formats::md::list::MdList::default();
     let mut prev_was_list = false;
 
     for block in blocks {
@@ -254,7 +254,7 @@ fn blocks_to_markdown_with_images(
 ) -> String {
     let mut out = String::new();
     let mut footnote_queue: Vec<(String, String)> = Vec::new();
-    let mut list_counters = super::md_list::MdList::default();
+    let mut list_counters = crate::formats::md::list::MdList::default();
     let mut prev_was_list = false;
 
     for block in blocks {
