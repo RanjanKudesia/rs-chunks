@@ -250,3 +250,21 @@ fn an_image_only_heading_keeps_its_section() {
         assert!(doc["blocks"][0]["heading_level"].is_u64(), "{doc}");
     }
 }
+
+/// Markdown keeps a heading's picture after the heading line.
+#[test]
+fn a_heading_with_text_and_a_picture_keeps_both_in_markdown() {
+    let body =
+        "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr><w:r><w:t>Scope of work</w:t></w:r>\
+        <w:r><w:drawing><a:blip r:embed=\"rId9\"/></w:drawing></w:r></w:p>";
+    json_equal_to_file(body);
+    let data = package(body);
+    for md in [
+        chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap(),
+        chunks_rs::get_markdown_with_images_from_bytes(&data, "a.docx")
+            .unwrap()
+            .0,
+    ] {
+        assert_eq!(md, "# Scope of work\n\n[Image]");
+    }
+}
