@@ -752,6 +752,16 @@ mod breadcrumb_tests {
         ]
     }
 
+    #[test]
+    fn an_oversized_section_is_not_cut_inside_a_word() {
+        let text = "banana ".repeat(1000);
+        let paragraph = DocParagraph::plain(text, ParagraphType::Normal, None);
+        for chunk in build_section_chunks(vec![paragraph]) {
+            assert!(chunk.content.len() <= MAX_SECTION_CHARS);
+            assert!(chunk.content.split(' ').all(|w| w == "banana"));
+        }
+    }
+
     /// TECH_DEBT #12: every mode must carry the section trail, not just the
     /// mode that happens to track headings for its own purposes.
     #[test]
