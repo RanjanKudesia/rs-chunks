@@ -7,9 +7,9 @@ use crate::document::{Block, Cell, Row};
 
 use super::table_render::{render_table_inline, TableState};
 
-/// Pictures in a table, in reading order (a nested table's before its
-/// cell's own, as the JSON orders a cell's blocks): `(slots, count)`. The
-/// walker lists each distinct picture once but counts every placement.
+/// Pictures in a table, in reading order (the order of each cell's blocks):
+/// `(slots, count)`. The walker lists each distinct picture once but counts
+/// every placement.
 pub(super) fn table_images(rows: &[Row], out: &mut Vec<(String, Option<String>)>) -> u32 {
     let mut count = 0;
     for cell in rows.iter().flat_map(|r| &r.cells) {
@@ -66,17 +66,42 @@ pub(super) fn grid(rows: &[Row]) -> TableState {
     st
 }
 
+/// A cell as the walker reads it: its lines, with each nested table inline at
+/// the place `cell_line` names (after all the text when absent).
 fn cell_text(c: &Cell) -> String {
-    let mut s = c.text.replace('\n', " ");
-    for b in &c.blocks {
-        if let Block::Table { rows, .. } = b {
+    let lines: Vec<&str> = match c.text.as_str() {
+        "" => Vec::new(),
+        t => t.split('\n').collect(),
+    };
+    let tables: Vec<(usize, &[Row])> = c
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Table { common, rows } => {
+                let at = common.cell_line.map_or(lines.len(), |n| n as usize);
+                Some((at.min(lines.len()), rows.as_slice()))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut s = String::new();
+    let space = |s: &mut String| {
+        if !s.is_empty() && !s.ends_with(' ') {
+            s.push(' ');
+        }
+    };
+    for i in 0..=lines.len() {
+        for (_, rows) in tables.iter().filter(|(at, _)| *at == i) {
             let inline = render_table_inline(&grid(rows));
             if !inline.is_empty() {
-                if !s.is_empty() && !s.ends_with(' ') {
-                    s.push(' ');
-                }
+                space(&mut s);
                 s.push_str(&inline);
+                s.push(' ');
             }
+        }
+        if let Some(line) = lines.get(i) {
+            space(&mut s);
+            s.push_str(line);
         }
     }
     super::runs::plain(&s)

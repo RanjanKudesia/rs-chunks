@@ -56,6 +56,13 @@ pub(super) enum VMerge {
     Continue,
 }
 
+#[derive(Debug, Clone)]
+pub(super) enum CellBlock {
+    Table(RichTable),
+    /// Relationship id and alt text.
+    Image(String, Option<String>),
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct RichCell {
     pub text: String,
@@ -65,10 +72,9 @@ pub(super) struct RichCell {
     /// are matched by GRID column, and `gridBefore` / earlier spans mean a
     /// cell's index in its row is not its column.
     pub col: u32,
-    /// Tables nested inside this cell, in order.
-    pub nested: Vec<RichTable>,
-    /// Images inside this cell: `(rid, alt)`, in order.
-    pub images: Vec<(String, Option<String>)>,
+    /// Nested tables and pictures in document order, each with the number of
+    /// lines of `text` that come before it.
+    pub blocks: Vec<(u32, CellBlock)>,
 }
 
 #[derive(Debug, Clone, Default)]

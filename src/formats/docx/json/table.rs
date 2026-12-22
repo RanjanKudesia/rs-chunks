@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use crate::document::{Block, Cell, Common, Row};
 
-use super::super::rich::{RichTable, VMerge};
+use super::super::rich::{CellBlock, RichTable, VMerge};
 
 /// `header` is reported only where the source says so (`<w:tblHeader/>`), and
 /// only for the leading run of such rows: the spec defines repeating headers
@@ -42,23 +42,29 @@ pub(super) fn build(
             } else {
                 1
             };
-            // ponytail: nested tables first, then images; their relative order
-            // inside one cell is not captured. Capture positions if a fixture needs it.
-            let mut blocks: Vec<Block> = c
-                .nested
-                .iter()
-                .map(|n| build(n, next_id, image_names))
-                .collect();
-            for (rid, alt) in &c.images {
-                blocks.push(Block::Image {
-                    common: Common {
-                        id: *next_id,
-                        ..Common::default()
-                    },
-                    alt: alt.clone().filter(|a| !a.trim().is_empty()),
-                    name: image_names.get(rid).cloned(),
-                });
-                *next_id += 1;
+            let text_lines = match c.text.as_str() {
+                "" => 0,
+                t => t.split('\n').count() as u32,
+            };
+            let mut blocks = Vec::with_capacity(c.blocks.len());
+            for (lines, inner) in &c.blocks {
+                let mut b = match inner {
+                    CellBlock::Table(n) => build(n, next_id, image_names),
+                    CellBlock::Image(rid, alt) => {
+                        let id = *next_id;
+                        *next_id += 1;
+                        Block::Image {
+                            common: Common {
+                                id,
+                                ..Common::default()
+                            },
+                            alt: alt.clone().filter(|a| !a.trim().is_empty()),
+                            name: image_names.get(rid).cloned(),
+                        }
+                    }
+                };
+                b.common_mut().cell_line = (*lines < text_lines).then_some(*lines);
+                blocks.push(b);
             }
             cells.push(Cell {
                 text: c.text.clone(),
@@ -118,8 +124,7 @@ mod tests {
             colspan,
             vmerge,
             col,
-            nested: Vec::new(),
-            images: Vec::new(),
+            blocks: Vec::new(),
         }
     }
 

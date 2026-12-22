@@ -79,13 +79,6 @@ fn modes_for(name: &str) -> &'static [&'static str] {
 /// in TECH_DEBT.md. Anything not listed here fails; so does a listed check
 /// that starts passing (remove it from the list).
 const KNOWN: &[(&str, &str, &str)] = &[
-    // A table nested in a cell: the JSON keeps the cell's text and the nested
-    // table, but not where in the text the table sat.
-    (
-        "docx/poi_drawing.docx",
-        "*",
-        "nested table position in a cell",
-    ),
     // Headings carrying direct list numbering are list items to the chunkers
     // (semantic prefixes "2."); the JSON records a numbered heading only.
     (

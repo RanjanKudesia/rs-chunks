@@ -246,6 +246,10 @@ pub struct Common {
     /// the file is (`chunk_document`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paragraph: Option<usize>,
+    /// Only on a block nested in [`Cell::blocks`] that is not after all of the
+    /// cell's text: the number of lines of `Cell::text` that come before it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell_line: Option<u32>,
     /// The block as written in a Markdown or plain-text file: the file's text
     /// from where the block starts to where the next one starts. Joined in
     /// order, the sources are the file's body. When present it is what
