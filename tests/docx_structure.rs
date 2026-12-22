@@ -480,3 +480,19 @@ fn tracked_changes_are_annotations_only() {
         assert!(!out.contains("nobody") && !out.contains("ten ") && !out.contains("Ana"));
     }
 }
+
+#[test]
+fn a_line_break_in_a_heading_keeps_one_heading() {
+    let body = format!(
+        "<w:p><w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr>\
+         <w:r><w:t>Alpha section title</w:t><w:br/><w:t>continued here</w:t></w:r></w:p>{}",
+        p("Body text of the section.")
+    );
+    let json = json_equal_to_file(&body);
+    assert_eq!(json["blocks"][0]["type"], "heading");
+    let md = chunks_rs::get_markdown_from_bytes(&package(&body), "a.docx").unwrap();
+    assert_eq!(
+        md,
+        "# Alpha section title continued here\n\nBody text of the section."
+    );
+}

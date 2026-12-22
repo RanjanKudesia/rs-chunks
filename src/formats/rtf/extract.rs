@@ -484,7 +484,12 @@ fn handle_control_word(
         // ── Structure → text ──
         b"par" | b"line" | b"sect" | b"page" | b"softline" => {
             flush_raw(raw, &top, ctx);
-            if !top.skip {
+            // A line break inside a heading is a space: a heading is one line.
+            if matches!(word, b"line" | b"softline") && ctx.heading_level.is_some() {
+                if !top.skip {
+                    ctx.out.push_text(" ", Fmt::NONE);
+                }
+            } else if !top.skip {
                 // A `\par` outside a row ends the table, so a second table
                 // gets its own header. A `\par` *inside* a cell leaves
                 // `row_open` set, so a multi-paragraph cell does not.

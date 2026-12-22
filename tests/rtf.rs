@@ -421,3 +421,11 @@ fn other_field_types_stay_invisible() {
         "the bare url should stand in for an empty label: {md2:?}"
     );
 }
+
+#[test]
+fn a_line_break_in_a_heading_keeps_one_heading() {
+    let rtf =
+        br"{\rtf1\ansi{\stylesheet{\s1 heading 1;}}\pard\s1 Alpha\line Beta\par\pard Body.\par}";
+    let md = chunks_rs::formats::rtf::to_markdown_from_bytes(rtf).unwrap();
+    assert_eq!(md, "# Alpha Beta\nBody.");
+}

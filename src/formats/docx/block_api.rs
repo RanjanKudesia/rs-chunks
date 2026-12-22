@@ -301,8 +301,7 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     let blocks = resolve_alt_chunks(archive, &main_part, blocks);
     let blocks = resolve_charts(archive, &main_part, blocks);
     let styles = super::styles::read(archive);
-    let blocks = apply_styles(blocks, &styles);
-    let mut blocks = blocks;
+    let mut blocks = join_heading_lines(apply_styles(blocks, &styles));
     if numbered {
         let numbering = read_numbering(archive);
         blocks = number_paragraphs(blocks, &numbering);
@@ -411,6 +410,24 @@ fn apply_styles(mut blocks: Vec<DocxBlock>, styles: &super::styles::Styles) -> V
         b.is_list = docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_none();
     }
     blocks
+}
+
+/// A line break inside a heading does not make a second heading: its lines
+/// are one heading's text, a space between them.
+pub(super) fn join_heading_lines(blocks: Vec<DocxBlock>) -> Vec<DocxBlock> {
+    let mut out: Vec<DocxBlock> = Vec::with_capacity(blocks.len());
+    for b in blocks {
+        let heading = b.continuation
+            && docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_some();
+        match out.last_mut().filter(|_| heading) {
+            Some(head) => {
+                head.text.push(' ');
+                head.text.push_str(&b.text);
+            }
+            None => out.push(b),
+        }
+    }
+    out
 }
 
 /// The main part's folder and its `Id -> Target` relationships, which are

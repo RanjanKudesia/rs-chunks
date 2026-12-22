@@ -46,7 +46,7 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         md_header: header_line(&a.headers),
     };
     Ok(Source {
-        blocks: l.out,
+        blocks: super::block_api::join_heading_lines(l.out),
         pagination: doc.pagination.clone(),
         aux,
     })
