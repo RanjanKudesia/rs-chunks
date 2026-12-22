@@ -13,9 +13,8 @@
 use crate::document::{Block, Cell, Common, Document, ListItem, Metadata, Row, SCHEMA};
 
 use super::common::{
-    heading_level, heading_source, is_table_delimiter_row, list_items,
-    parse_markdown_blocks_unbounded, split_cells, strip_front_matter, strip_inline, MdBlock,
-    MdBlockType,
+    heading_level, heading_source, is_table_delimiter_row, list_items, read_blocks, split_cells,
+    strip_front_matter, strip_inline, MdBlock, MdBlockType,
 };
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
@@ -27,16 +26,16 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
         format: "md".into(),
         metadata,
         pagination: None,
-        blocks: blocks(body),
+        blocks: blocks(body, true),
         annotations: Default::default(),
     }
 }
 
 /// A markdown text's blocks (before size bounding), each with its `source`
 /// span: joined in order, the sources are `text`.
-pub(crate) fn blocks(text: &str) -> Vec<Block> {
+pub(crate) fn blocks(text: &str, loose_lists: bool) -> Vec<Block> {
     super::inline::with_definitions(text, || {
-        let parsed = parse_markdown_blocks_unbounded(text);
+        let parsed = read_blocks(text, loose_lists);
         let sources = sources(
             text,
             &parsed

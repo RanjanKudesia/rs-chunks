@@ -63,3 +63,45 @@ fn invalid_mode_and_extension_fail_cleanly() {
     assert!(md::chunk(&p, "nonsense", 3, 1, 3, 15).is_err());
     assert!(md::chunk("foo.pdf", "default", 3, 1, 3, 15).is_err());
 }
+
+#[test]
+fn a_blank_line_inside_a_list_does_not_end_it() {
+    use chunks_rs::document::Block;
+    let chunks = |md: &str| -> Vec<String> {
+        md::chunk_from_bytes(md.as_bytes(), "default", 3, 1, 3, 15)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.content)
+            .collect()
+    };
+    let loose = "- one\n\n  more of one\n\n- two\n\n\n  - inside two\n\nAfter.\n";
+    let doc = md::to_document_from_bytes(loose.as_bytes()).unwrap();
+    let [Block::List { items, .. }, Block::Paragraph { common, .. }] = &doc.blocks[..] else {
+        panic!("{:?}", doc.blocks);
+    };
+    let got: Vec<(u32, &str)> = items.iter().map(|i| (i.level, i.text.as_str())).collect();
+    assert_eq!(got, [(0, "one more of one"), (0, "two"), (1, "inside two")]);
+    assert_eq!(common.source.as_deref(), Some("After.\n"));
+    let from_doc = md::chunk_document(&doc, "default", 3, 1, 3, 15).unwrap();
+    assert_eq!(
+        from_doc.into_iter().map(|c| c.content).collect::<Vec<_>>(),
+        chunks(loose)
+    );
+    assert_eq!(md::markdown_from_document(&doc), loose);
+    // A change of marker, a paragraph, a fence or a rule still ends it.
+    for apart in [
+        "- a\n\n* b\n",
+        "- a\n\n1. b\n",
+        "1. a\n\n1) b\n",
+        "- a\n\n b\n",
+        "- a\n\n      code\n",
+        "- a\n\n  ```\n  x\n  ```\n",
+        "- a\n\n* * *\n\n- b\n",
+    ] {
+        let doc = md::to_document_from_bytes(apart.as_bytes()).unwrap();
+        let Block::List { items, .. } = &doc.blocks[0] else {
+            panic!("{apart:?}");
+        };
+        assert!(doc.blocks.len() > 1 && items.len() == 1, "{apart:?}");
+    }
+}

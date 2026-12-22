@@ -427,6 +427,13 @@ pub(super) fn bounded(mut unbounded: Vec<MdBlock>, first_index: usize) -> Vec<Md
 }
 
 pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
+    read_blocks(text, false)
+}
+
+/// The reader. `loose_lists`: a blank line need not end a list ([`goes_on`]).
+/// Only for a `.md` document: markdown the other formats assemble sets their
+/// records and cells apart with blank lines, which must stay apart.
+pub(crate) fn read_blocks(text: &str, loose_lists: bool) -> Vec<MdBlock> {
     let mut blocks: Vec<MdBlock> = Vec::new();
     let mut lines: Vec<&str> = text.lines().collect();
 
@@ -471,6 +478,18 @@ pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
         }
 
         if compact.is_empty() {
+            if loose_lists && !list.is_empty() {
+                let mut next = i + 1;
+                while lines.get(next).is_some_and(|l| l.trim().is_empty()) {
+                    next += 1;
+                }
+                if goes_on(&list, &lines[next.min(lines.len())..]) {
+                    i = next;
+                    continue;
+                }
+                // The blank lines are read once, however many there are.
+                i = next - 1;
+            }
             flush_text_blocks(&mut blocks, &mut paragraph, &mut list, &mut table);
             i += 1;
             continue;
@@ -574,6 +593,57 @@ pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
     }
 
     blocks
+}
+
+/// A list item line's marker (`-`, `*`, `+`, or `.` / `)` after a number)
+/// and the column its text starts in.
+fn marker(line: &str) -> Option<(char, usize)> {
+    let t = line.trim();
+    if !is_list_item_line(t) {
+        return None;
+    }
+    let digits = t.len() - t.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let kind = t[digits..].chars().next()?;
+    let rest = &t[digits + 1..];
+    let spaces = rest.len() - rest.trim_start_matches(' ').len();
+    // Five or more spaces after the marker: the text is code, one space in.
+    let gap = if (1..=4).contains(&spaces) { spaces } else { 1 };
+    Some((kind, indent_width(line) + digits + 1 + gap))
+}
+
+/// Whether `list` goes on past a blank line, to `rest`: CommonMark's loose
+/// list. An item of the same kind, an item inside the last one, or a plain
+/// paragraph indented to the last item's text.
+fn goes_on(list: &[String], rest: &[&str]) -> bool {
+    let Some(&line) = rest.first() else {
+        return false;
+    };
+    let (own, t) = (indent_width(line), line.trim());
+    let mut items = list
+        .iter()
+        .rev()
+        .filter_map(|l| marker(l).map(|m| (indent_width(l), m)));
+    let Some(last @ (_, (_, column))) = items.next() else {
+        return false;
+    };
+    if is_horizontal_rule(t) {
+        return false;
+    }
+    if let Some((kind, _)) = marker(line) {
+        // The item it would follow: the nearest one not deeper than it.
+        return own >= column
+            || std::iter::once(last)
+                .chain(items)
+                .find(|&(indent, _)| indent <= own)
+                .is_some_and(|(_, (before, _))| before == kind);
+    }
+    // Anything that is a block of its own keeps ending the list.
+    (column..column + 4).contains(&own)
+        && !t.starts_with(['>', '#', '<', '['])
+        && !t.starts_with("```")
+        && !t.starts_with("~~~")
+        && !t.contains('|')
+        && !rest.get(1).is_some_and(|l| is_setext_underline(l.trim()))
 }
 
 pub fn flush_text_blocks(

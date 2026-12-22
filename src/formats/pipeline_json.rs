@@ -25,7 +25,7 @@ use crate::formats::md::origins::BlockIds;
 use crate::formats::pipeline::Loaded;
 
 pub(crate) fn document(format: &str, loaded: &Loaded, messages: &[MboxMessageInfo]) -> Document {
-    let mut blocks = crate::formats::md::json::blocks(&loaded.markdown);
+    let mut blocks = crate::formats::md::json::blocks(&loaded.markdown, false);
     if let Some(starts) = &loaded.records {
         // `starts` index the size-bounded blocks; each block here is one or
         // more of those.
