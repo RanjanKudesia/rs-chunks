@@ -130,3 +130,14 @@ fn invalid_args_fail_cleanly() {
     // wrong extension
     assert!(csv::chunk("foo.pdf", "row", 10, 5, 1, true, None, "utf-8", true).is_err());
 }
+
+#[test]
+fn ebcdic_can_be_named() {
+    // "a,b!" then NEL then "1,2" in cp037 (`!` is 0x5A) and cp500 (0x4F).
+    for (encoding, bang) in [("cp037", 0x5A), ("cp500", 0x4F)] {
+        let bytes = [0x81, 0x6B, 0x82, bang, 0x15, 0xF1, 0x6B, 0xF2, 0x15];
+        let chunks =
+            csv::chunk_from_bytes(&bytes, "row", 10, 5, 1, true, None, encoding, true).unwrap();
+        assert_eq!(chunks[0].content, "a: 1 | b!: 2", "{encoding}");
+    }
+}
