@@ -14,19 +14,21 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
 ### Added
 - **`get_json(path)` / `get_json_from_bytes(data, filename)`** — the structured
   document (`chunk-engine/document@1`) as compact JSON; types in
   `chunks_rs::document`, supported extensions in `JSON_FORMATS`. Typed blocks
   in reading order, table cells with spans, formatting, list markers, comments,
-  notes, headers, footers and properties. DOCX family; anything else is
-  `ChunkError::Unsupported`. Schema: `schema/document-1.schema.json`.
+  notes, headers, footers and properties. Every format the engine reads.
+  Schema: `schema/document-1.schema.json`.
 
 - **`chunk_document(json, mode, …)` / `render_markdown(json)`** — chunks and
   markdown from a structured document (`get_json` output, edited or not), with
-  the modes and parameters of `get_chunks`. For an unedited Word document the
-  output equals `get_chunks` / `get_markdown` on the file, except three
-  documented cases (nested-table position in a cell, headings with direct list
+  the modes and parameters of `get_chunks`. For an unedited document the output
+  equals `get_chunks` / `get_markdown` on the file, except the cases listed per
+  format below and, in Word, three documented ones (nested-table position in a cell, headings with direct list
   numbering, chart-only list paragraphs). `Document::from_json` reads a
   document back and refuses any other schema or an unknown block type.
 - **JSON: `drawing` blocks and `paragraph` links.** A chart, shape or SmartArt
@@ -116,7 +118,7 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
 - **JSON positions.** `.doc` documents say `pagination.basis: "breaks"`,
   `.mbox` blocks carry `location.message` and `.odp` blocks `location.slide`.
 
-### Changed — chunk output (0.7.0)
+### Changed — chunk output
 
 Measured against 0.6.4 on every test file, in every mode and markdown. Every
 text chunk gains `metadata.blocks`. Beyond that, output changed in Word and
