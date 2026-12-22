@@ -48,18 +48,6 @@ pub fn build_sliding_window_chunks(
         return Err("overlap must be less than window_size".to_string());
     }
 
-    let workbook_sheet_names = book.sheet_names();
-    let selected_sheets = if sheet_names.is_empty() {
-        workbook_sheet_names.clone()
-    } else {
-        for sheet_name in &sheet_names {
-            if !workbook_sheet_names.iter().any(|name| name == sheet_name) {
-                return Err(format!("Sheet '{sheet_name}' not found"));
-            }
-        }
-        sheet_names
-    };
-
     let mut chunks = Vec::new();
     let mut chunk_index = 0usize;
     let step = window_size - overlap;
@@ -67,15 +55,13 @@ pub fn build_sliding_window_chunks(
     let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     let mut skipped_sheets: Vec<String> = Vec::new();
-    for sheet_name in selected_sheets {
-        let sheet_index = workbook_sheet_names
-            .iter()
-            .position(|name| name == &sheet_name)
-            .unwrap_or(0);
+    for sheet in book.select(&sheet_names)? {
+        let sheet_name = sheet.name.clone();
+        let sheet_index = sheet.index;
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match book.range(&sheet_name) {
+        let range = match sheet.range() {
             Ok(range) => {
                 readable_sheets += 1;
                 range
@@ -146,6 +132,7 @@ pub fn build_sliding_window_chunks(
                 metadata: json!({
                     "sheet_name": sheet_name,
                     "sheet_index": sheet_index,
+                    "blocks": [sheet.table_id],
                     "window_size": window_size,
                     "overlap": overlap,
                     "actual_row_count": window.len(),

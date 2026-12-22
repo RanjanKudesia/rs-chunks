@@ -130,3 +130,51 @@ fn invalid_args_fail_cleanly() {
     // wrong extension
     assert!(csv::chunk("foo.pdf", "row", 10, 5, 1, true, None, "utf-8", true).is_err());
 }
+
+/// `encoding="auto"` streams what the batch path reads, whatever the file is
+/// encoded in.
+#[test]
+fn streaming_with_auto_equals_batch() {
+    // Long enough that a two-byte character straddles a read.
+    let text: String = std::iter::once("name,city\n".to_string())
+        .chain((0..900).map(|i| format!("José {i},Zürich\n")))
+        .collect();
+    let utf16: Vec<u8> = [0xFF, 0xFE]
+        .into_iter()
+        .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+        .collect();
+    let cp1252: Vec<u8> = text.chars().map(|c| c as u8).collect();
+    for (name, bytes) in [
+        ("utf8", text.into_bytes()),
+        ("utf16", utf16),
+        ("cp1252", cp1252),
+    ] {
+        let path = std::env::temp_dir().join(format!("auto_{name}_{}.csv", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        let p = path.to_str().unwrap();
+        let batch = csv::chunk(p, "row", 100, 5, 1, true, None, "auto", true).unwrap();
+        let streamed: Vec<_> = csv::stream(p, "row", 100, 5, 1, true, None, "auto", true)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(batch[0].content.contains("Zürich"), "{name}");
+        let pairs = |c: &[chunks_rs::Chunk]| -> Vec<_> {
+            c.iter()
+                .map(|c| (c.content.clone(), c.metadata.clone()))
+                .collect()
+        };
+        assert_eq!(pairs(&streamed), pairs(&batch), "{name}");
+    }
+}
+
+#[test]
+fn ebcdic_can_be_named() {
+    // "a,b!" then NEL then "1,2" in cp037 (`!` is 0x5A) and cp500 (0x4F).
+    for (encoding, bang) in [("cp037", 0x5A), ("cp500", 0x4F)] {
+        let bytes = [0x81, 0x6B, 0x82, bang, 0x15, 0xF1, 0x6B, 0xF2, 0x15];
+        let chunks =
+            csv::chunk_from_bytes(&bytes, "row", 10, 5, 1, true, None, encoding, true).unwrap();
+        assert_eq!(chunks[0].content, "a: 1 | b!: 2", "{encoding}");
+    }
+}

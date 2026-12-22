@@ -131,8 +131,10 @@ pub fn chunk_document(
     overlap: usize,
 ) -> Result<Vec<Chunk>> {
     check_args(mode, rows_per_chunk, window_size, overlap)?;
+    let table = lower::table(doc);
+    let ids = data_row_blocks(doc, &table);
     let records = records(
-        lower::table(doc),
+        table,
         mode,
         rows_per_chunk,
         window_size,
@@ -142,18 +144,38 @@ pub fn chunk_document(
     )
     .map_err(ChunkError::Parse)?;
     let mut chunks = to_chunks(records);
-    // ponytail: a file is one table, so a document edited to hold several
-    // names them all on every chunk; split by row range if that matters.
-    let ids: Vec<usize> = doc
-        .blocks
-        .iter()
-        .filter(|b| matches!(b, crate::document::Block::Table { .. }))
-        .map(|b| b.common().id)
-        .collect();
+    // A document may be edited to hold several tables: name those whose rows
+    // the chunk shows.
     for c in &mut chunks {
-        crate::shared::put_blocks(&mut c.metadata, ids.clone());
+        let row = |key: &str| c.metadata.get(key).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let (first, last) = (row("row_start").max(1), row("row_end").min(ids.len()));
+        let blocks = ids.get(first - 1..last).unwrap_or_default().to_vec();
+        crate::shared::put_blocks(&mut c.metadata, blocks);
     }
     Ok(chunks)
+}
+
+/// The block id of each data row the chunk builders number: every table's rows
+/// in order, less the header row and the empty rows they skip.
+fn data_row_blocks(doc: &crate::document::Document, table: &table::Table) -> Vec<usize> {
+    let has_header = chunker::parse_csv_to_rows(table.clone(), true).3;
+    doc.blocks
+        .iter()
+        .filter_map(|b| match b {
+            crate::document::Block::Table { common, rows } => {
+                Some(rows.iter().map(move |_| common.id))
+            }
+            _ => None,
+        })
+        .flatten()
+        .zip(&table.records)
+        .enumerate()
+        .filter(|(i, (_, record))| match i {
+            0 => !has_header,
+            _ => !chunker::is_empty_row(record),
+        })
+        .map(|(_, (id, _))| id)
+        .collect()
 }
 
 /// Markdown for a CSV/TSV structured document.

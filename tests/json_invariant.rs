@@ -559,6 +559,89 @@ fn a_pptx_edit_is_chunked_as_edited() {
         .all(|c| c.metadata["section_heading"] != "Main Body"));
 }
 
+/// A spreadsheet edited to hold two tables on one sheet keeps both, in
+/// order, and the rows added below a table's range.
+#[test]
+fn an_xlsx_edit_is_chunked_as_edited() {
+    let table = |id: usize, range: &str, rows: &[[&str; 2]]| {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|r| serde_json::json!({"cells": [{"text": r[0]}, {"text": r[1]}]}))
+            .collect();
+        serde_json::json!({"type": "table", "id": id,
+            "location": {"sheet": "S", "range": range}, "rows": rows})
+    };
+    let doc = serde_json::json!({
+        "schema": "chunk-engine/document@1", "format": "xlsx", "metadata": {},
+        "blocks": [
+            table(0, "A1:B2", &[["city", "country"], ["Paris", "France"], ["Lima", "Peru"]]),
+            table(1, "A5:B6", &[["fruit", "colour"], ["plum", "purple"]]),
+        ],
+        "annotations": {"sheets": [{"name": "S",
+            "tables": [{"name": "Cities", "range": "A1:B2", "columns": ["city", "country"]}]}]},
+    })
+    .to_string();
+    for mode in [
+        "default",
+        "table",
+        "sheet",
+        "semantic",
+        "page_aware",
+        "sliding_window",
+    ] {
+        let chunks = chunks_rs::chunk_document(&doc, mode, 3, 1, 3, 15).unwrap();
+        let with = |word: &str| -> Vec<serde_json::Value> {
+            chunks
+                .iter()
+                .filter(|c| c.content.contains(word))
+                .map(|c| c.metadata["blocks"].clone())
+                .collect()
+        };
+        for (word, block) in [("Paris", 0), ("Lima", 0), ("plum", 1)] {
+            let found = with(word);
+            assert!(!found.is_empty(), "{mode}: {word} {chunks:?}");
+            assert!(
+                found.iter().all(|b| *b == serde_json::json!([block])),
+                "{mode}: {word} {found:?}"
+            );
+        }
+    }
+    let md = chunks_rs::render_markdown(&doc).unwrap();
+    let at = |w: &str| md.find(w).unwrap_or_else(|| panic!("{w} in {md}"));
+    assert!(at("Paris") < at("Lima") && at("Lima") < at("plum"), "{md}");
+}
+
+/// A CSV document edited to hold two tables: each chunk names the one its
+/// rows came from.
+#[test]
+fn a_csv_edit_is_chunked_as_edited() {
+    let table = |id: usize, rows: &[&str]| {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|r| serde_json::json!({"cells": [{"text": r}]}))
+            .collect();
+        serde_json::json!({"type": "table", "id": id, "location": {}, "rows": rows})
+    };
+    let doc = serde_json::json!({
+        "schema": "chunk-engine/document@1", "format": "csv", "metadata": {},
+        "blocks": [table(4, &["name", "", "Paris", "Lima"]), table(7, &["Cairo", "Quito"])],
+    })
+    .to_string();
+    for (mode, expected) in [
+        ("default", [vec![4], vec![4], vec![7], vec![7]]),
+        ("sliding_window", [vec![4], vec![4], vec![7], vec![7]]),
+    ] {
+        let chunks = chunks_rs::chunk_document(&doc, mode, 1, 0, 1, 15).unwrap();
+        let got: Vec<_> = chunks
+            .iter()
+            .map(|c| c.metadata["blocks"].clone())
+            .collect();
+        assert_eq!(got, expected.map(|b| serde_json::json!(b)), "{mode}");
+    }
+    let chunks = chunks_rs::chunk_document(&doc, "default", 3, 1, 10, 15).unwrap();
+    assert_eq!(chunks[0].metadata["blocks"], serde_json::json!([4, 7]));
+}
+
 /// Markdown and text: a block keeps its source as written; once a block is
 /// edited and its `source` removed, it is rendered from its fields.
 #[test]
@@ -669,7 +752,6 @@ fn edits(
 /// of it: the block's end opens the chunk, its start closes it, or one is
 /// inside the other (`_.`, `*/*`, half a word cut at a size limit).
 fn edges_meet(block: &str, chunk: &str) -> bool {
-    let block = bare(block);
     let meet = |a: &str, z: &str| {
         z.char_indices()
             .map(|(i, ch)| i + ch.len_utf8())
@@ -678,9 +760,9 @@ fn edges_meet(block: &str, chunk: &str) -> bool {
     };
     !block.is_empty()
         && (block.contains(chunk)
-            || chunk.contains(&block)
-            || meet(&block, chunk)
-            || meet(chunk, &block))
+            || chunk.contains(block)
+            || meet(block, chunk)
+            || meet(chunk, block))
 }
 
 /// Text without whitespace or the marks markdown adds.
@@ -696,6 +778,28 @@ fn only_labels(content: &str) -> bool {
     content.split(" | ").all(|cell| {
         cell.trim_start_matches(['|', ' ']).starts_with("Column ") && cell.trim_end().ends_with(':')
     })
+}
+
+/// The same of a block, and of its source.
+struct BlockText {
+    words: std::collections::HashSet<String>,
+    all: std::collections::HashSet<String>,
+    bare: String,
+    source: String,
+    blank: bool,
+}
+
+impl BlockText {
+    fn of(b: &serde_json::Value) -> BlockText {
+        let text = block_text(b, true);
+        BlockText {
+            words: words(&text),
+            all: all_words(&text),
+            bare: bare(&text),
+            source: bare(b["source"].as_str().unwrap_or("")),
+            blank: text.trim().is_empty(),
+        }
+    }
 }
 
 /// A chunk's text, read once however many blocks it names.
@@ -810,32 +914,25 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
             .map(|b| (b["id"].as_u64().unwrap(), b))
             .collect();
         // Once per block: a sheet's table is named by thousands of chunks.
-        let text_of: std::collections::HashMap<
-            u64,
-            (
-                std::collections::HashSet<String>,
-                std::collections::HashSet<String>,
-            ),
-        > = by_id
+        let text_of: std::collections::HashMap<u64, BlockText> = by_id
             .iter()
-            .map(|(id, b)| {
-                let t = block_text(b, true);
-                (*id, (words(&t), all_words(&t)))
-            })
+            .map(|(id, b)| (*id, BlockText::of(b)))
             .collect();
         // No word in common, long or short; nothing to compare is not a miss.
         let strangers = |id: u64, chunk: &Seen| {
-            let (want, any) = &text_of[&id];
-            !want.is_empty()
+            let block = &text_of[&id];
+            !block.words.is_empty()
                 && !chunk.words.is_empty()
-                && want.is_disjoint(&chunk.words)
-                && any.is_disjoint(&chunk.all)
-                && !edges_meet(&block_text(by_id[&id], true), &chunk.bare)
-                && !edges_meet(by_id[&id]["source"].as_str().unwrap_or(""), &chunk.bare)
+                && block.words.is_disjoint(&chunk.words)
+                && block.all.is_disjoint(&chunk.all)
+                && !edges_meet(&block.bare, &chunk.bare)
+                && !edges_meet(&block.source, &chunk.bare)
         };
-        for m in modes_for(&name) {
+        let check_mode = |m: &&str| {
+            let mut failures = Vec::new();
+            let mut without = None;
             let Ok(chunks) = chunks_rs::get_chunks(p, m, 3, 1, 3, 15) else {
-                continue;
+                return (failures, without);
             };
             let mut covered = std::collections::HashSet::new();
             // These modes read straight through, so chunks' blocks do too.
@@ -876,7 +973,7 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
                             if matches!(
                                 b["type"].as_str(),
                                 Some("heading" | "paragraph" | "list")
-                            ) && block_text(b, true).trim().is_empty() =>
+                            ) && text_of[&id].blank =>
                         {
                             failures.push(format!("{name} {m} #{i}: block {id} has no text"));
                         }
@@ -906,7 +1003,21 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
             if *m == "default" {
                 edits(&name, &doc, &by_id, &strangers, &mut failures);
             }
-        }
+            (failures, without)
+        };
+        // A thread per mode: each re-reads the file, which takes the engine
+        // half a minute on the largest.
+        std::thread::scope(|s| {
+            let running: Vec<_> = modes_for(&name)
+                .iter()
+                .map(|m| s.spawn(|| check_mode(m)))
+                .collect();
+            for mode in running {
+                let (found, none) = mode.join().unwrap();
+                failures.extend(found);
+                without = none.or(without.take());
+            }
+        });
     }
     (failures, without)
 }

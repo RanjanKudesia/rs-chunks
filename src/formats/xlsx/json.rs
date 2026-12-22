@@ -121,9 +121,9 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                         .collect()
                 })
                 .unwrap_or_default(),
-            print_areas: book
+            print_areas: s
                 .print_areas
-                .get(&i)
+                .as_ref()
                 .map(|a| {
                     a.iter()
                         .map(|&(r0, c0, r1, c1)| range_ref_from_indices(r0, c0, r1, c1))
