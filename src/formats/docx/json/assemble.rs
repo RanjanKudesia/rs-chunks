@@ -47,6 +47,7 @@ fn span_of(s: &RichSpan, ctx: &Ctx) -> Span {
         code: false,
         link,
         field: s.field.clone(),
+        ruby: s.ruby.clone(),
     }
 }
 

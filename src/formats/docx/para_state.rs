@@ -58,6 +58,9 @@ pub(super) struct ParaState {
     pub bookmarks: Vec<String>,
     pub comments: Vec<String>,
     pub control: Option<super::rich::RichControl>,
+    /// The open `<w:ruby>`'s reading, and where its base's spans start.
+    pub ruby: String,
+    pub ruby_from: usize,
     /// Page of the paragraph's first content (text or drawing), when seen.
     pub page: Option<u32>,
 }

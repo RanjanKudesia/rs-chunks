@@ -184,6 +184,10 @@ pub struct Span {
     /// Field this run is the displayed result of (PAGE, TOC, REF, DATE, …).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
+    /// The phonetic reading printed above `text` (Japanese furigana, Chinese
+    /// pinyin). Not part of the block's text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ruby: Option<String>,
 }
 
 impl Span {

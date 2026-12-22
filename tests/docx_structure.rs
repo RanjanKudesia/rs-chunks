@@ -269,3 +269,26 @@ fn a_drawing_with_no_words_survives_list_numbering() {
         assert_eq!(c.concat().matches("[Image]").count(), 2, "{mode}: {c:?}");
     }
 }
+
+/// A ruby reading is on the base text's span, and in no text.
+#[test]
+fn a_ruby_reading_is_kept_on_its_base_span() {
+    let ruby = |rt: &str, base: &str| {
+        format!(
+            "<w:r><w:ruby><w:rt><w:r><w:t>{rt}</w:t></w:r></w:rt>\
+             <w:rubyBase><w:r><w:t>{base}</w:t></w:r></w:rubyBase></w:ruby></w:r>"
+        )
+    };
+    let body = format!(
+        "<w:p><w:r><w:t>Before </w:t></w:r>{}{}<w:r><w:t> after</w:t></w:r></w:p>",
+        ruby("かん", "漢"),
+        ruby("かん", "字"),
+    );
+    let (json, md, chunks) = read(&build(&body, None));
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let spans = &doc["blocks"][0]["spans"];
+    assert_eq!(spans[1], serde_json::json!({"text": "漢", "ruby": "かん"}));
+    assert_eq!(spans[2], serde_json::json!({"text": "字", "ruby": "かん"}));
+    assert_eq!(md, "Before 漢字 after");
+    assert!(!chunks.concat().concat().contains('か'));
+}

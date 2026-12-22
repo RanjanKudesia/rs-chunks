@@ -376,6 +376,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.charts.clear();
                         ps.object = None;
                         ps.drawings = 0;
+                        ps.ruby.clear();
                     }
                 } else if qname_eq(name, b"numPr") && in_paragraph {
                     ps.is_list = true;
@@ -552,6 +553,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"rt") {
                     ruby_rt_depth += 1;
+                    ps.ruby.clear();
+                } else if RICH && qname_eq(name, b"rubyBase") {
+                    ps.ruby_from = ps.spans.len();
                 } else if qname_eq(name, b"t") {
                     in_text = true;
                     wt_buf.clear();
@@ -968,6 +972,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     // and let quick-xml's buffer grow for the whole document.)
                     let txt = std::mem::take(&mut wt_buf);
                     let txt = if ruby_rt_depth > 0 {
+                        if RICH && in_paragraph && table_stack.is_empty() {
+                            ps.ruby.push_str(&txt);
+                        }
                         String::new()
                     } else {
                         txt
@@ -1003,6 +1010,15 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.hyperlink_text.push_str(&txt);
                         }
                     }
+                } else if RICH && qname_eq(name, b"rubyBase") && !ps.ruby.is_empty() {
+                    // ponytail: a base of differently formatted runs carries
+                    // the reading on its first one.
+                    let from = ps.ruby_from.min(ps.spans.len());
+                    let mut base = coalesce(ps.spans.split_off(from));
+                    if let Some(first) = base.first_mut() {
+                        first.ruby = Some(std::mem::take(&mut ps.ruby));
+                    }
+                    ps.spans.append(&mut base);
                 } else if qname_eq(name, b"drawing") {
                     ps.drawing_depth = ps.drawing_depth.saturating_sub(1);
                     // Only unwind the table counter for drawings that actually
@@ -1045,6 +1061,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             link_anchor,
                             field: field_type(&fields),
                             link_url: field_link(&fields),
+                            ruby: None,
                         });
                     }
                     // Emphasis is applied when the paragraph is rendered

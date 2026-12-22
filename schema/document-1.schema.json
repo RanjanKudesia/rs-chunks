@@ -177,6 +177,10 @@
         "field": {
           "type": "string",
           "description": "Field this run displays the result of (PAGE, TOC, REF, DATE, ...)."
+        },
+        "ruby": {
+          "type": "string",
+          "description": "The phonetic reading printed above text (furigana, pinyin). Not part of the block's text."
         }
       },
       "required": [
