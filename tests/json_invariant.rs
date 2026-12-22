@@ -382,7 +382,7 @@ fn edits(
     name: &str,
     doc: &serde_json::Value,
     by_id: &std::collections::HashMap<u64, &serde_json::Value>,
-    strangers: &dyn Fn(u64, &str) -> bool,
+    strangers: &dyn Fn(u64, &Seen) -> bool,
     failures: &mut Vec<String>,
 ) {
     let total = doc["blocks"].as_array().unwrap().len();
@@ -402,10 +402,11 @@ fn edits(
         for m in modes_for(name) {
             let Ok(chunks) = chunks_rs::chunk_document(&json, m, 3, 1, 3, 15) else { continue };
             for (i, c) in chunks.iter().enumerate() {
+                let seen = Seen::of(&c.content);
                 for id in c.metadata.get("blocks").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_u64()) {
                     if !left.contains(&id) {
                         failures.push(format!("{name} edited ({what}) {m} #{i}: id {id} is not a block of the edited document"));
-                    } else if by_id.contains_key(&id) && strangers(id, &c.content) && !(*m == "sentence" && c.metadata["blocks"].as_array().unwrap().len() > 1) && !(by_id[&id]["type"] == "table" && c.content.contains('|')) {
+                    } else if by_id.contains_key(&id) && strangers(id, &seen) && !(*m == "sentence" && c.metadata["blocks"].as_array().unwrap().len() > 1) && !(by_id[&id]["type"] == "table" && c.content.contains('|')) {
                         // (Or a table's part that holds only empty cells.)
                         // (Paragraphs an edit runs together are one to the
                         // sentence mode, which then names them all.)
@@ -421,11 +422,29 @@ fn edits(
 /// of it: the block's end opens the chunk, its start closes it, or one is
 /// inside the other (`_.`, `*/*`, half a word cut at a size limit).
 fn edges_meet(block: &str, chunk: &str) -> bool {
-    let bare = |s: &str| s.chars().filter(|c| !c.is_whitespace() && !matches!(c, '*' | '|' | '\\')).collect::<String>();
-    let (b, c) = (bare(block), bare(chunk));
+    let block = bare(block);
     let meet = |a: &str, z: &str| z.char_indices().map(|(i, ch)| i + ch.len_utf8()).take(200).any(|n| a.ends_with(&z[..n]));
-    !b.is_empty() && (b.contains(&c) || c.contains(&b) || meet(&b, &c) || meet(&c, &b))
+    !block.is_empty() && (block.contains(chunk) || chunk.contains(&block) || meet(&block, chunk) || meet(chunk, &block))
 }
+
+/// Text without whitespace or the marks markdown adds.
+fn bare(s: &str) -> String {
+    s.chars().filter(|c| !c.is_whitespace() && !matches!(c, '*' | '|' | '\\')).collect()
+}
+
+/// A chunk's text, read once however many blocks it names.
+struct Seen {
+    words: std::collections::HashSet<String>,
+    all: std::collections::HashSet<String>,
+    bare: String,
+}
+
+impl Seen {
+    fn of(content: &str) -> Seen {
+        Seen { words: words(content), all: all_words(content), bare: bare(content) }
+    }
+}
+
 
 /// All the text a top-level block holds, its items, cells and children
 /// included; with `marks`, also what chunks write for a picture or drawing.
@@ -502,10 +521,14 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
         let text_of: std::collections::HashMap<u64, (std::collections::HashSet<String>, std::collections::HashSet<String>)> =
             by_id.iter().map(|(id, b)| { let t = block_text(b, true); (*id, (words(&t), all_words(&t))) }).collect();
         // No word in common, long or short; nothing to compare is not a miss.
-        let strangers = |id: u64, content: &str| {
+        let strangers = |id: u64, chunk: &Seen| {
             let (want, any) = &text_of[&id];
-            let have = words(content);
-            !want.is_empty() && !have.is_empty() && want.is_disjoint(&have) && any.is_disjoint(&all_words(content)) && !edges_meet(&block_text(by_id[&id], true), content) && !edges_meet(by_id[&id]["source"].as_str().unwrap_or(""), content)
+            !want.is_empty()
+                && !chunk.words.is_empty()
+                && want.is_disjoint(&chunk.words)
+                && any.is_disjoint(&chunk.all)
+                && !edges_meet(&block_text(by_id[&id], true), &chunk.bare)
+                && !edges_meet(by_id[&id]["source"].as_str().unwrap_or(""), &chunk.bare)
         };
         for m in modes_for(&name) {
             let Ok(chunks) = chunks_rs::get_chunks(p, m, 3, 1, 3, 15) else { continue };
@@ -529,6 +552,7 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
                 if ids.is_empty() && !no_block && c.content.chars().any(char::is_alphanumeric) {
                     failures.push(format!("{name} {m} #{i}: names no block: {:?}", c.content.chars().take(60).collect::<String>()));
                 }
+                let seen = Seen::of(&c.content);
                 for id in ids.iter().filter_map(|v| v.as_u64()) {
                     covered.insert(id);
                     match by_id.get(&id) {
@@ -537,7 +561,7 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
                             failures.push(format!("{name} {m} #{i}: block {id} has no text"));
                         }
                         Some(_) => {
-                            if strangers(id, &c.content) {
+                            if strangers(id, &seen) {
                                 failures.push(format!("{name} {m} #{i}: block {id} shares no word with the chunk"));
                             }
                         }
