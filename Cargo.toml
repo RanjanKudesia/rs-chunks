@@ -32,7 +32,8 @@ default = ["pdf-native"]
 pdf-native = ["dep:liteparse", "dep:liteparse-pdfium", "dep:liteparse-pdfium-sys", "dep:tokio"]
 
 [package.metadata.docs.rs]
-all-features = true
+# docs.rs builds offline, and pdf-native downloads PDFium at build time.
+no-default-features = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

@@ -22,6 +22,7 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
   release of the `liteparse-pdfium` dependency does not compile with the
   `liteparse` version we use. Its version is now fixed. 0.6.4 and 0.7.0 are
   affected; `default-features = false` avoids it there.
+- The API documentation on docs.rs builds again.
 
 ## [0.7.0] - 2026-12-22
 
