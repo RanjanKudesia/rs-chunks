@@ -202,3 +202,51 @@ fn binary_office_and_ods_report_document_properties() {
         }
     }
 }
+
+fn creators(chunks: &[chunks_rs::Chunk]) -> Vec<Value> {
+    assert!(!chunks.is_empty());
+    chunks
+        .iter()
+        .map(|c| c.metadata["document_metadata"]["creator"].clone())
+        .collect()
+}
+
+/// The chunks of a `get_json` document after `edit`, as `creator` values.
+fn creators_from_json(d: &Value) -> Vec<Value> {
+    let json = d.to_string();
+    creators(&chunks_rs::chunk_document(&json, "default", 3, 1, 3, 15).unwrap())
+}
+
+#[test]
+fn odt_author_is_the_initial_creator_and_chunks_keep_the_last_one() {
+    let name = "odftoolkit_BigTable.odt";
+    let d = doc("odt", name);
+    assert_eq!(d["metadata"]["author"], "st");
+    assert_eq!(d["metadata"]["last_modified_by"], "Svante Schubert");
+
+    let path = fixture("odt", name);
+    let file = chunks_rs::get_chunks(path.to_str().unwrap(), "default", 3, 1, 3, 15).unwrap();
+    for c in creators(&file).into_iter().chain(creators_from_json(&d)) {
+        assert_eq!(c, "Svante Schubert");
+    }
+
+    // A file that never says who saved it has no creator, whoever wrote it.
+    let d = doc("odp", "odftoolkit_LibCon_Tokyo_with_Notes.odp");
+    assert_eq!(d["metadata"]["author"], "Svante Schubert");
+    assert!(creators_from_json(&d).iter().all(Value::is_null));
+}
+
+#[test]
+fn odt_json_from_0_7_still_names_its_creator() {
+    let mut d = doc("odt", "odftoolkit_BigTable.odt");
+    d["metadata"] = serde_json::json!({
+        "author": "Svante Schubert",
+        "custom": {"source_type": "odt", "title": null, "creator": "Svante Schubert"},
+    });
+    assert!(creators_from_json(&d)
+        .iter()
+        .all(|c| c == "Svante Schubert"));
+    // There `author` is the only typed name, so an edit to it is honoured.
+    d["metadata"]["author"] = "Edited".into();
+    assert!(creators_from_json(&d).iter().all(|c| c == "Edited"));
+}

@@ -276,11 +276,14 @@ pub fn stream(
 
 /// The structured document (`get_json`): see `formats::pipeline_json`.
 pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::document::Document> {
-    Ok(crate::formats::pipeline_json::document(
-        "odt",
-        &load_bytes(data, filename)?,
-        &[],
-    ))
+    let mut doc = crate::formats::pipeline_json::document("odt", &load_bytes(data, filename)?, &[]);
+    // The typed fields come from `meta.xml`; what chunk metadata reports stays
+    // in `custom`, and outranks a user-defined property of the same name.
+    let mut meta = container::properties(data);
+    meta.custom.remove("slide_count");
+    meta.custom.append(&mut doc.metadata.custom);
+    doc.metadata = meta;
+    Ok(doc)
 }
 
 /// Chunk a structured document as the file it came from is chunked.
@@ -292,8 +295,30 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
+    let mut loaded = crate::formats::pipeline_json::loaded(doc).0;
+    if let Some(map) = loaded.metadata.as_object_mut() {
+        // Only what the file route reports: user-defined properties are not
+        // part of chunk metadata.
+        map.retain(|k, _| {
+            matches!(
+                k.as_str(),
+                "source_type" | "title" | "creator" | "slide_count"
+            )
+        });
+        // `creator` is whoever saved last. Documents from 0.7 have that only as
+        // `author`; a null `creator` says the file named nobody.
+        let nobody = map.get("creator").is_some_and(|v| v.is_null());
+        let creator = doc.metadata.last_modified_by.as_ref().or(doc
+            .metadata
+            .author
+            .as_ref()
+            .filter(|_| !nobody));
+        if creator.is_some() || map.contains_key("creator") {
+            map.insert("creator".into(), serde_json::json!(creator));
+        }
+    }
     chunk_odp(
-        &crate::formats::pipeline_json::loaded(doc).0,
+        &loaded,
         mode,
         window_size,
         overlap,
