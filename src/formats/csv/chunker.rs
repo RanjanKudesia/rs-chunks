@@ -3,6 +3,8 @@
 
 use serde_json::json;
 
+use crate::formats::xlsx::common::TITLE_SEARCH_ROWS;
+
 use super::common::{serialize_row_kv, serialize_row_values, CsvChunkRecord, CT_ROW_GROUP};
 
 pub(crate) fn normalize_headers(mut headers: Vec<String>, width: usize) -> Vec<String> {
@@ -81,6 +83,22 @@ pub(crate) fn is_empty_row(row: &[String]) -> bool {
     row.iter().all(|value| value.trim().is_empty())
 }
 
+/// The title above the table (see the spreadsheet `Title`): its text, and the
+/// number of records before the table.
+pub(crate) fn split_title(records: &[Vec<String>]) -> (String, usize) {
+    let mut text: Vec<&str> = Vec::new();
+    for (i, record) in records.iter().take(TITLE_SEARCH_ROWS + 1).enumerate() {
+        let mut filled = record.iter().filter(|v| !v.trim().is_empty());
+        match (filled.next(), filled.next()) {
+            (None, _) => {}
+            (Some(value), None) => text.push(value),
+            (Some(_), Some(_)) if text.is_empty() => break,
+            (Some(_), Some(_)) => return (text.join("\n"), i),
+        }
+    }
+    (String::new(), 0)
+}
+
 /// Read the first record plus a short lookahead, then decide whether that first
 /// record was a header or the first row of data.
 ///
@@ -92,53 +110,69 @@ pub(crate) fn is_empty_row(row: &[String]) -> bool {
 /// Returns the headers to use, whether they came from the file, and the rows
 /// that must be processed before the rest of the reader. `None` means the file
 /// held no records at all.
-pub(crate) type HeaderDecision = (Vec<String>, bool, Vec<Vec<String>>);
+pub(crate) type HeaderDecision = (Vec<String>, bool, Vec<Vec<String>>, String);
 
 pub(crate) fn read_header_with_lookahead<R: std::io::Read>(
     records: &mut csv::StringRecordsIter<'_, R>,
     skip_empty_rows: bool,
 ) -> Result<Option<HeaderDecision>, String> {
-    let first = match records.next() {
-        Some(Ok(record)) => record,
-        Some(Err(err)) => return Err(format!("Failed to read CSV header: {err}")),
-        None => return Ok(None),
+    let strings = |record: csv::StringRecord| record.iter().map(str::to_string).collect();
+    let mut head: Vec<Vec<String>> = Vec::new();
+    for record in records.by_ref().take(TITLE_SEARCH_ROWS + 1) {
+        let what = if head.is_empty() { "header" } else { "row" };
+        head.push(strings(
+            record.map_err(|err| format!("Failed to read CSV {what}: {err}"))?,
+        ));
+    }
+    let (title, skip) = split_title(&head);
+    let mut head = head.into_iter().skip(skip);
+    let Some(mut headers): Option<Vec<String>> = head.next() else {
+        return Ok(None);
     };
-    let mut headers: Vec<String> = first.iter().map(|v| v.to_string()).collect();
 
     let mut lookahead: Vec<Vec<String>> = Vec::new();
-    for record in records.by_ref() {
-        let record = record.map_err(|err| format!("Failed to read CSV row: {err}"))?;
-        let row: Vec<String> = record.iter().map(|v| v.to_string()).collect();
+    // Not `chain`: every record already read must reach the caller, even the
+    // ones past a full lookahead.
+    let mut head = head.peekable();
+    while head.peek().is_some() || lookahead.len() < HEADER_SNIFF_ROWS {
+        let row: Vec<String> = match head.next() {
+            Some(row) => row,
+            None => match records.next() {
+                Some(record) => {
+                    strings(record.map_err(|err| format!("Failed to read CSV row: {err}"))?)
+                }
+                None => break,
+            },
+        };
         if skip_empty_rows && is_empty_row(&row) {
             continue;
         }
         lookahead.push(row);
-        if lookahead.len() >= HEADER_SNIFF_ROWS {
-            break;
-        }
     }
 
-    let has_header = first_row_is_header(&headers, &lookahead);
+    let sniff = &lookahead[..lookahead.len().min(HEADER_SNIFF_ROWS)];
+    let has_header = first_row_is_header(&headers, sniff);
     if !has_header {
         let width = headers
             .len()
-            .max(lookahead.iter().map(Vec::len).max().unwrap_or(0));
+            .max(sniff.iter().map(Vec::len).max().unwrap_or(0));
         lookahead.insert(0, std::mem::take(&mut headers));
         headers = synthetic_headers(width);
     }
-    Ok(Some((headers, has_header, lookahead)))
+    Ok(Some((headers, has_header, lookahead, title)))
 }
 
 /// A parsed delimited file: the header cells, the data rows, the delimiter byte
 /// actually used (which may have been sniffed), and whether the first record was
-/// treated as a header.
-pub(crate) type ParsedCsv = (Vec<String>, Vec<Vec<String>>, u8, bool);
+/// treated as a header, and any title above it.
+pub(crate) type ParsedCsv = (Vec<String>, Vec<Vec<String>>, u8, bool, String);
 
 pub(crate) fn parse_csv_to_rows(table: super::table::Table, skip_empty_rows: bool) -> ParsedCsv {
     let delimiter = table.delimiter;
-    let mut records = table.records.into_iter();
+    let (title, skip) = split_title(&table.records);
+    let mut records = table.records.into_iter().skip(skip);
     let Some(header_record) = records.next() else {
-        return (Vec::new(), Vec::new(), delimiter, false);
+        return (Vec::new(), Vec::new(), delimiter, false, title);
     };
     let mut headers: Vec<String> = header_record;
     let mut data_rows: Vec<Vec<String>> = Vec::new();
@@ -167,7 +201,15 @@ pub(crate) fn parse_csv_to_rows(table: super::table::Table, skip_empty_rows: boo
         data_rows.insert(0, std::mem::take(&mut headers));
         headers = synthetic_headers(width);
     }
-    (headers, data_rows, delimiter, has_header)
+    (headers, data_rows, delimiter, has_header, title)
+}
+
+/// Put the title before the first chunk's rows, once.
+pub(crate) fn prefix_title(title: &mut String, content: &mut String) {
+    let text = std::mem::take(title);
+    if !text.is_empty() {
+        *content = format!("{text}\n{content}");
+    }
 }
 
 fn build_content(headers: &[String], rows: &[Vec<String>], include_headers: bool) -> String {
@@ -199,7 +241,8 @@ pub(crate) fn build_row_chunks(
 
     let encoding = table.encoding.clone();
     let encoding = encoding.as_str();
-    let (headers, data_rows, delimiter, has_header) = parse_csv_to_rows(table, skip_empty_rows);
+    let (headers, data_rows, delimiter, has_header, mut title) =
+        parse_csv_to_rows(table, skip_empty_rows);
 
     let mut chunks = Vec::new();
     let mut row_start = 1usize;
@@ -214,8 +257,10 @@ pub(crate) fn build_row_chunks(
         if widest > headers.len() {
             headers = normalize_headers(headers, widest);
         }
+        let mut content = build_content(&headers, group, include_headers);
+        prefix_title(&mut title, &mut content);
         chunks.push(CsvChunkRecord {
-            content: build_content(&headers, group, include_headers),
+            content,
             content_type: CT_ROW_GROUP.to_string(),
             metadata: json!({
                 "row_start": row_start,

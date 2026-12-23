@@ -33,7 +33,8 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
     if table.no_data_line {
         return String::new();
     }
-    let mut records = table.records.into_iter();
+    let (title, skip) = super::chunker::split_title(&table.records);
+    let mut records = table.records.into_iter().skip(skip);
     let Some(header_record) = records.next() else {
         return String::new();
     };
@@ -97,5 +98,9 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
         lines.push(cell_line);
     }
 
-    lines.join("\n")
+    if title.is_empty() {
+        lines.join("\n")
+    } else {
+        format!("{title}\n\n{}", lines.join("\n"))
+    }
 }

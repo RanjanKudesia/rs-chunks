@@ -3,7 +3,7 @@
 //! receiver as a native `Iterator`. Ported from the Python engine's streaming
 //! path minus the `#[pyclass]` boundary.
 
-use super::chunker::read_header_with_lookahead;
+use super::chunker::{prefix_title, read_header_with_lookahead};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
@@ -209,6 +209,11 @@ impl<R: Read> Read for DecodingReader<R> {
     }
 }
 
+fn titled(mut chunk: RawCsvChunk, title: &mut String) -> RawCsvChunk {
+    prefix_title(title, &mut chunk.content);
+    chunk
+}
+
 fn normalize_headers(mut headers: Vec<String>, width: usize) -> Vec<String> {
     if headers.len() < width {
         headers.extend((headers.len()..width).map(|idx| format!("Column {}", idx + 1)));
@@ -331,7 +336,7 @@ fn build_row_streaming(
 
     let (mut reader, used_delimiter) = open_csv_reader(file_path, delimiter, encoding)?;
     let mut records = reader.records();
-    let Some((mut headers, has_header, prelude)) =
+    let Some((mut headers, has_header, prelude, mut title)) =
         read_header_with_lookahead(&mut records, skip_empty_rows)?
     else {
         // Empty input is not a failure (TECH_DEBT T6). Send nothing and return
@@ -370,7 +375,9 @@ fn build_row_streaming(
                 chunk_index,
                 row_start,
             );
-            sender.send(Ok(chunk)).map_err(|err| err.to_string())?;
+            sender
+                .send(Ok(titled(chunk, &mut title)))
+                .map_err(|err| err.to_string())?;
             row_start += buffer.len();
             buffer.clear();
             chunk_index += 1;
@@ -388,7 +395,9 @@ fn build_row_streaming(
             chunk_index,
             row_start,
         );
-        sender.send(Ok(chunk)).map_err(|err| err.to_string())?;
+        sender
+            .send(Ok(titled(chunk, &mut title)))
+            .map_err(|err| err.to_string())?;
     }
 
     Ok(())
@@ -416,7 +425,7 @@ fn build_sliding_window_streaming(
 
     let (mut reader, used_delimiter) = open_csv_reader(file_path, delimiter, encoding)?;
     let mut records = reader.records();
-    let Some((mut headers, has_header, prelude)) =
+    let Some((mut headers, has_header, prelude, mut title)) =
         read_header_with_lookahead(&mut records, skip_empty_rows)?
     else {
         // Empty input is not a failure (TECH_DEBT T6). Send nothing and return
@@ -460,6 +469,8 @@ fn build_sliding_window_streaming(
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
+            let mut content = content;
+            prefix_title(&mut title, &mut content);
 
             sender
                 .send(Ok(RawCsvChunk {
@@ -507,6 +518,8 @@ fn build_sliding_window_streaming(
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let mut content = content;
+        prefix_title(&mut title, &mut content);
 
         sender
             .send(Ok(RawCsvChunk {

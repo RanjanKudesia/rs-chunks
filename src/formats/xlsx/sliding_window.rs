@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::common::{
     cell_to_string, detect_header_row, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, XlsxChunkRecord, CT_SLIDING_WINDOW,
+    serialize_row_values_public, Title, XlsxChunkRecord, CT_SLIDING_WINDOW,
 };
 
 fn row_slice_with_fill(row: &[Data], col_count: usize) -> Vec<Data> {
@@ -84,13 +84,13 @@ pub fn build_sliding_window_chunks(
             continue;
         }
 
-        let header_row_index = detect_header_row(&rows);
-        let headers = build_headers(&rows, header_row_index, col_count);
-        let data_start_row = super::common::data_start_with_header_fallback(
-            &rows,
-            header_row_index,
-            skip_empty_rows,
-        );
+        let mut title = Title::of(&rows, base_row_index);
+        let base_row_index = base_row_index + title.skip;
+        let rows = &rows[title.skip..];
+        let header_row_index = detect_header_row(rows);
+        let headers = build_headers(rows, header_row_index, col_count);
+        let data_start_row =
+            super::common::data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
 
         let mut data_rows: Vec<(usize, Vec<Data>)> = Vec::new();
         for (row_index, row) in rows.iter().enumerate().skip(data_start_row) {
@@ -111,7 +111,7 @@ pub fn build_sliding_window_chunks(
             let end = (start + window_size).min(data_rows.len());
             let window = &data_rows[start..end];
 
-            let content = window
+            let mut content = window
                 .iter()
                 .map(|(_, cells)| {
                     if include_headers {
@@ -122,6 +122,8 @@ pub fn build_sliding_window_chunks(
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
+
+            title.prefix(&mut content);
 
             let start_row = window.first().map(|(idx, _)| *idx).unwrap_or(0);
             let end_row = window.last().map(|(idx, _)| *idx).unwrap_or(start_row);

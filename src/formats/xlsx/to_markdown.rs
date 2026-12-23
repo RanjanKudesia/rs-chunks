@@ -4,7 +4,12 @@ fn escape_md_cell(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
-fn render_sheet_markdown(sheet_name: &str, rows: &[Vec<String>], has_header: bool) -> String {
+fn render_sheet_markdown(
+    sheet_name: &str,
+    title: &str,
+    rows: &[Vec<String>],
+    has_header: bool,
+) -> String {
     if rows.is_empty() {
         return String::new();
     }
@@ -14,6 +19,10 @@ fn render_sheet_markdown(sheet_name: &str, rows: &[Vec<String>], has_header: boo
     }
 
     let mut out = format!("## {}\n\n", sheet_name);
+    if !title.is_empty() {
+        out.push_str(title);
+        out.push_str("\n\n");
+    }
     out.push('|');
     for col in 0..max_cols {
         let cell = rows[0].get(col).map(String::as_str).unwrap_or("");
@@ -55,7 +64,7 @@ pub(super) fn to_markdown(data: &[u8], ext: &str) -> Result<String, String> {
 }
 
 pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, String> {
-    use super::common::{detect_header_row, row_is_empty_public};
+    use super::common::{detect_header_row, row_is_empty_public, Title};
     let mut parts: Vec<String> = Vec::new();
 
     let mut readable_sheets = 0usize;
@@ -94,7 +103,10 @@ pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, Str
                     .collect()
             })
             .collect();
-        let header_idx = detect_header_row(&raw_rows);
+        let title = Title::of(&raw_rows, 0);
+        let string_rows = string_rows[title.skip..].to_vec();
+        let raw_rows = &raw_rows[title.skip..];
+        let header_idx = detect_header_row(raw_rows);
         let has_header = header_idx.map_or(raw_rows.len() > 1, |_| true);
         let ordered_rows: Vec<Vec<String>> = if let Some(h) = header_idx {
             let mut r = vec![string_rows[h].clone()];
@@ -103,7 +115,7 @@ pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, Str
         } else {
             string_rows
         };
-        let rendered = render_sheet_markdown(sheet_name, &ordered_rows, has_header);
+        let rendered = render_sheet_markdown(sheet_name, &title.text, &ordered_rows, has_header);
         if !rendered.is_empty() {
             parts.push(rendered);
         }
@@ -123,7 +135,7 @@ pub(super) fn to_markdown_with_images(
     data: &[u8],
     ext: &str,
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
-    use super::common::{detect_header_row, row_is_empty_public};
+    use super::common::{detect_header_row, row_is_empty_public, Title};
     let book = super::book::Book::from_bytes(data, ext, Default::default())?;
     let sheet_names = book.sheet_names();
 
@@ -185,7 +197,10 @@ pub(super) fn to_markdown_with_images(
                     .collect()
             })
             .collect();
-        let header_idx = detect_header_row(&raw_rows);
+        let title = Title::of(&raw_rows, 0);
+        let string_rows = string_rows[title.skip..].to_vec();
+        let raw_rows = &raw_rows[title.skip..];
+        let header_idx = detect_header_row(raw_rows);
         let has_header = header_idx.map_or(raw_rows.len() > 1, |_| true);
         let ordered_rows: Vec<Vec<String>> = if let Some(h) = header_idx {
             let mut r = vec![string_rows[h].clone()];
@@ -194,7 +209,7 @@ pub(super) fn to_markdown_with_images(
         } else {
             string_rows
         };
-        let rendered = render_sheet_markdown(sheet_name, &ordered_rows, has_header);
+        let rendered = render_sheet_markdown(sheet_name, &title.text, &ordered_rows, has_header);
         if rendered.is_empty() {
             continue;
         }

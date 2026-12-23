@@ -11,6 +11,7 @@ pub(crate) fn document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<
     let table = Table::from_bytes(data, delimiter, "auto")?;
     // The dispatch chunks with `skip_empty_rows = true`; the sniff sees what it sees.
     let has_header = super::chunker::parse_csv_to_rows(table.clone(), true).3;
+    let header_at = super::chunker::split_title(&table.records).1;
     let mut blocks = Vec::new();
     if !table.records.is_empty() {
         let rows = table
@@ -28,7 +29,7 @@ pub(crate) fn document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<
                         blocks: Vec::new(),
                     })
                     .collect(),
-                header: i == 0 && has_header,
+                header: i == header_at && has_header,
             })
             .collect();
         blocks.push(Block::Table {

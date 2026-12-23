@@ -193,6 +193,40 @@ fn ebcdic_can_be_named() {
     }
 }
 
+#[test]
+fn a_title_above_the_table_is_not_its_header() {
+    let data = b"Pump test 2026,,\n,,\nPressure,Flow,Unit\n4.1,12,bar\n4.3,13,bar\n";
+    let path = std::env::temp_dir().join(format!("title-{}.csv", std::process::id()));
+    std::fs::write(&path, data).unwrap();
+    let p = path.to_str().unwrap();
+    for mode in ["row", "sliding_window", "page_aware"] {
+        let chunks = csv::chunk(p, mode, 1, 2, 1, true, None, "auto", true).unwrap();
+        assert!(
+            chunks[0]
+                .content
+                .starts_with("Pump test 2026\nPressure: 4.1 | Flow: 12"),
+            "{mode}: {:?}",
+            chunks[0].content
+        );
+        assert_eq!(chunks[0].metadata["row_start"], 1, "{mode}");
+        assert!(!chunks[1].content.contains("Pump"), "{mode}");
+        if mode != "page_aware" {
+            let streamed: Vec<String> = csv::stream(p, mode, 1, 2, 1, true, None, "auto", true)
+                .unwrap()
+                .map(|c| c.unwrap().content)
+                .collect();
+            let batch: Vec<String> = chunks.into_iter().map(|c| c.content).collect();
+            assert_eq!(streamed, batch, "{mode}");
+        }
+    }
+    let md = csv::csv_to_markdown(p, None, "auto").unwrap();
+    assert!(
+        md.starts_with("Pump test 2026\n\n| Pressure | Flow | Unit |"),
+        "{md}"
+    );
+    std::fs::remove_file(path).ok();
+}
+
 /// `latin-1` is windows-1252 (bytes 0x80-0x9F are punctuation), and a
 /// byte-order mark counts for the same in both paths.
 #[test]

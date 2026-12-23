@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::common::{
     cell_to_string, detect_header_row, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, XlsxChunkRecord, CT_SEMANTIC,
+    serialize_row_values_public, Title, XlsxChunkRecord, CT_SEMANTIC,
 };
 use crate::shared::MAX_SEMANTIC_CHARS;
 
@@ -103,10 +103,10 @@ fn serialize_rows(
 /// single chunk with no upper bound at all (224,718 chars observed on
 /// `xlsm/mv-calculator-final-2-20-2013.xlsm`), which no embedding model can
 /// accept.
-fn split_runs(rows: &[(usize, String)]) -> Vec<(usize, usize)> {
+fn split_runs(rows: &[(usize, String)], reserved: usize) -> Vec<(usize, usize)> {
     let mut runs = Vec::new();
     let mut start = 0usize;
-    let mut accum = 0usize;
+    let mut accum = reserved;
 
     for (idx, (_, text)) in rows.iter().enumerate() {
         let len = text.chars().count();
@@ -120,7 +120,7 @@ fn split_runs(rows: &[(usize, String)]) -> Vec<(usize, usize)> {
             }
             accum += 1 + len;
         } else {
-            accum = len;
+            accum += len;
         }
     }
 
@@ -183,13 +183,13 @@ pub fn build_semantic_chunks(
             continue;
         }
 
-        let header_row_index = detect_header_row(&rows);
-        let headers = build_headers(&rows, header_row_index, col_count);
-        let data_start_row = super::common::data_start_with_header_fallback(
-            &rows,
-            header_row_index,
-            skip_empty_rows,
-        );
+        let mut title = Title::of(&rows, base_row_index);
+        let base_row_index = base_row_index + title.skip;
+        let rows = &rows[title.skip..];
+        let header_row_index = detect_header_row(rows);
+        let headers = build_headers(rows, header_row_index, col_count);
+        let data_start_row =
+            super::common::data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
 
         let mut data_rows: Vec<(usize, Vec<Data>)> = Vec::new();
         for (row_index, row) in rows.iter().enumerate().skip(data_start_row) {
@@ -256,13 +256,15 @@ pub fn build_semantic_chunks(
                 // that all keep the same `group_index` — they are still one
                 // semantic group, split only for size. Splitting never crosses a
                 // category boundary.
-                for (run_start, run_end) in split_runs(&rows_out) {
+                for (run_start, run_end) in split_runs(&rows_out, title.reserved()) {
                     let run = &rows_out[run_start..run_end];
                     let start_row = run.first().map(|(i, _)| *i).unwrap_or(0);
                     let end_row = run.last().map(|(i, _)| *i).unwrap_or(start_row);
 
+                    let mut content = join_run(run);
+                    title.prefix(&mut content);
                     chunks.push(XlsxChunkRecord {
-                        content: join_run(run),
+                        content,
                         content_type: CT_SEMANTIC.to_string(),
                         metadata: json!({
                             "sheet_name": sheet_name,
@@ -296,13 +298,15 @@ pub fn build_semantic_chunks(
                 // The same bound applies here: `rows_per_chunk` caps the row
                 // count, not the character count, so a wide sheet could still
                 // produce an unbounded chunk without this split.
-                for (run_start, run_end) in split_runs(&rows_out) {
+                for (run_start, run_end) in split_runs(&rows_out, title.reserved()) {
                     let run = &rows_out[run_start..run_end];
                     let start_row = run.first().map(|(row, _)| *row).unwrap_or(0);
                     let end_row = run.last().map(|(row, _)| *row).unwrap_or(start_row);
 
+                    let mut content = join_run(run);
+                    title.prefix(&mut content);
                     chunks.push(XlsxChunkRecord {
-                        content: join_run(run),
+                        content,
                         content_type: CT_SEMANTIC.to_string(),
                         metadata: json!({
                             "sheet_name": sheet_name,

@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::chunker::{normalize_headers, parse_csv_to_rows};
+use super::chunker::{normalize_headers, parse_csv_to_rows, prefix_title};
 use super::common::{serialize_row_kv, serialize_row_values, CsvChunkRecord, CT_ROW_WINDOW};
 
 fn build_chunk_content(headers: &[String], rows: &[Vec<String>], include_headers: bool) -> String {
@@ -38,7 +38,8 @@ pub(crate) fn build_sliding_window_chunks(
 
     let encoding = table.encoding.clone();
     let encoding = encoding.as_str();
-    let (headers, data_rows, delimiter, has_header) = parse_csv_to_rows(table, skip_empty_rows);
+    let (headers, data_rows, delimiter, has_header, mut title) =
+        parse_csv_to_rows(table, skip_empty_rows);
 
     let mut chunks = Vec::new();
     let mut row_start = 1usize;
@@ -57,8 +58,10 @@ pub(crate) fn build_sliding_window_chunks(
         if widest > headers.len() {
             headers = normalize_headers(headers, widest);
         }
+        let mut content = build_chunk_content(&headers, window, include_headers);
+        prefix_title(&mut title, &mut content);
         chunks.push(CsvChunkRecord {
-            content: build_chunk_content(&headers, window, include_headers),
+            content,
             content_type: CT_ROW_WINDOW.to_string(),
             metadata: json!({
                 "window_index": window_index,

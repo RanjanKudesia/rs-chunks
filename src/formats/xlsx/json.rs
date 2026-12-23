@@ -19,7 +19,7 @@ use crate::document::{
 };
 
 use super::book::{Book, Needs};
-use super::common::{cell_to_string, detect_header_row};
+use super::common::{cell_to_string, header_below_title, Title};
 use super::page_aware::range_ref_from_indices;
 
 pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, String> {
@@ -56,7 +56,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
         if let Ok(range) = &s.range {
             if let (Some((r0, c0)), Some((r1, c1))) = (range.start(), range.end()) {
                 let rows: Vec<&[Data]> = range.rows().collect();
-                let header = detect_header_row(&rows);
+                let header = header_below_title(&rows, Title::of(&rows, 0).skip);
                 let rows = rows
                     .iter()
                     .enumerate()

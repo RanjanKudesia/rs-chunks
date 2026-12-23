@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::common::{
     cell_to_string, detect_header_row, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, split_content_lines, XlsxChunkRecord, CT_SHEET,
+    serialize_row_values_public, split_lines_below, Title, XlsxChunkRecord, CT_SHEET,
 };
 
 fn row_slice_with_fill(row: &[Data], col_count: usize) -> Vec<Data> {
@@ -81,8 +81,11 @@ pub fn build_sheet_chunks(
             continue;
         }
 
-        let header_row_index = detect_header_row(&rows);
-        let headers = build_headers(&rows, header_row_index, col_count);
+        let base_row = range.start().map_or(0, |(r, _)| r as usize);
+        let mut title = Title::of(&rows, base_row);
+        let rows = &rows[title.skip..];
+        let header_row_index = detect_header_row(rows);
+        let headers = build_headers(rows, header_row_index, col_count);
         let data_start_row = header_row_index.map_or(0, |idx| idx + 1);
 
         let mut data_lines: Vec<String> = Vec::new();
@@ -111,7 +114,7 @@ pub fn build_sheet_chunks(
         }
 
         let table_names = sheet.table_names.clone()?;
-        let split_parts = split_content_lines(data_lines, max_chunk_chars);
+        let split_parts = split_lines_below(data_lines, max_chunk_chars, title.reserved());
         let is_split = split_parts.len() > 1;
 
         for (split_part, part) in split_parts.into_iter().enumerate() {
@@ -119,7 +122,8 @@ pub fn build_sheet_chunks(
                 continue;
             }
             let row_count = part.len();
-            let content = part.join("\n");
+            let mut content = part.join("\n");
+            title.prefix(&mut content);
 
             chunks.push(XlsxChunkRecord {
                 content,

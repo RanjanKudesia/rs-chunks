@@ -159,6 +159,7 @@ pub fn chunk_document(
 /// in order, less the header row and the empty rows they skip.
 fn data_row_blocks(doc: &crate::document::Document, table: &table::Table) -> Vec<usize> {
     let has_header = chunker::parse_csv_to_rows(table.clone(), true).3;
+    let skip = chunker::split_title(&table.records).1;
     doc.blocks
         .iter()
         .filter_map(|b| match b {
@@ -170,7 +171,8 @@ fn data_row_blocks(doc: &crate::document::Document, table: &table::Table) -> Vec
         .flatten()
         .zip(&table.records)
         .enumerate()
-        .filter(|(i, (_, record))| match i {
+        .skip(skip)
+        .filter(|(i, (_, record))| match i - skip {
             0 => !has_header,
             _ => !chunker::is_empty_row(record),
         })

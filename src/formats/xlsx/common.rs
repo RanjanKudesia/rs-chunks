@@ -226,12 +226,22 @@ pub struct XlsxChunkRecord {
 /// A single line that already exceeds the limit is kept as its own group rather than
 /// being silently truncated.
 pub fn split_content_lines(lines: Vec<String>, max_chunk_chars: usize) -> Vec<Vec<String>> {
+    split_lines_below(lines, max_chunk_chars, 0)
+}
+
+/// [`split_content_lines`] with `reserved` characters of the first group
+/// already taken, by a title.
+pub(crate) fn split_lines_below(
+    lines: Vec<String>,
+    max_chunk_chars: usize,
+    reserved: usize,
+) -> Vec<Vec<String>> {
     if lines.is_empty() {
         return Vec::new();
     }
     let mut parts: Vec<Vec<String>> = Vec::new();
     let mut current: Vec<String> = Vec::new();
-    let mut current_len = 0usize;
+    let mut current_len = reserved;
 
     for line in lines {
         let sep = if current.is_empty() { 0 } else { 1 };
@@ -339,6 +349,75 @@ pub fn detect_header_row(rows: &[&[Data]]) -> Option<usize> {
         return None;
     }
     None
+}
+
+/// How far down a sheet or a delimited file a title can push the table.
+pub(crate) const TITLE_SEARCH_ROWS: usize = 20;
+
+/// The title above a table: rows with exactly one filled cell, followed by a
+/// row with at least two. The table starts at `skip`; a grid with no such row
+/// near its top (a one-column list) has no title.
+#[derive(Default)]
+pub(crate) struct Title {
+    pub skip: usize,
+    pub text: String,
+    /// The sheet rows the text came from.
+    pub rows: Vec<usize>,
+}
+
+impl Title {
+    /// `first_row` is the sheet row of `rows[0]`.
+    pub fn of(rows: &[&[Data]], first_row: usize) -> Title {
+        let mut title = Title::default();
+        for (i, row) in rows.iter().take(TITLE_SEARCH_ROWS + 1).enumerate() {
+            let mut filled = row.iter().filter(|c| !matches!(c, Data::Empty));
+            match (filled.next(), filled.next()) {
+                (None, _) => {}
+                (Some(_), None) => title.rows.push(first_row + i),
+                (Some(_), Some(_)) if title.rows.is_empty() => break,
+                (Some(_), Some(_)) => {
+                    title.skip = i;
+                    let texts: Vec<String> = title
+                        .rows
+                        .iter()
+                        .filter_map(|&r| {
+                            rows[r - first_row]
+                                .iter()
+                                .find(|c| !matches!(c, Data::Empty))
+                        })
+                        .map(cell_to_string)
+                        .collect();
+                    title.text = texts.join("\n");
+                    return title;
+                }
+            }
+        }
+        Title::default()
+    }
+
+    /// What the title takes of the first chunk, its newline included.
+    pub fn reserved(&self) -> usize {
+        match self.text.len() {
+            0 => 0,
+            n => n + 1,
+        }
+    }
+
+    /// Put the title before the first chunk's rows, once. Returns the sheet
+    /// rows that chunk now shows from it.
+    pub fn prefix(&mut self, content: &mut String) -> Vec<usize> {
+        let text = std::mem::take(&mut self.text);
+        if text.is_empty() {
+            return Vec::new();
+        }
+        *content = format!("{text}\n{content}");
+        std::mem::take(&mut self.rows)
+    }
+}
+
+/// [`detect_header_row`] for the table below any [`Title`].
+pub(crate) fn header_below_title(rows: &[&[Data]], skip: usize) -> Option<usize> {
+    detect_header_row(&rows[skip..]).map(|i| i + skip)
 }
 
 /// Excel's own grid limits. A `ref=` attribute or `_xlnm.Print_Area` string is
@@ -1058,14 +1137,17 @@ pub(crate) fn build_row_chunks(
             continue;
         }
 
-        let header_row_index = detect_header_row(&rows);
+        let mut title = Title::of(&rows, base_row_index);
+        let base_row_index = base_row_index + title.skip;
+        let rows = &rows[title.skip..];
+        let header_row_index = detect_header_row(rows);
         let col_count = rows.iter().map(|row| row.len()).max().unwrap_or(0);
         if col_count == 0 {
             continue;
         }
         let start_row_index =
-            data_start_with_header_fallback(&rows, header_row_index, skip_empty_rows);
-        let headers = build_headers(&rows, header_row_index, col_count);
+            data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
+        let headers = build_headers(rows, header_row_index, col_count);
 
         let mut pending_rows: Vec<(usize, &[Data])> = Vec::new();
         let mut chunk_index = continued_index(&chunks, sheet);
@@ -1081,6 +1163,8 @@ pub(crate) fn build_row_chunks(
                     build_chunk_content(&pending_rows, &headers, include_headers, col_count);
                 let first_row_index = pending_rows[0].0;
                 let actual_row_count = pending_rows.len();
+                let mut content = content;
+                title.prefix(&mut content);
                 chunks.push(XlsxChunkRecord {
                     content,
                     content_type: CT_ROW.to_string(),
@@ -1105,6 +1189,8 @@ pub(crate) fn build_row_chunks(
             let content = build_chunk_content(&pending_rows, &headers, include_headers, col_count);
             let first_row_index = pending_rows[0].0;
             let actual_row_count = pending_rows.len();
+            let mut content = content;
+            title.prefix(&mut content);
             chunks.push(XlsxChunkRecord {
                 content,
                 content_type: CT_ROW.to_string(),

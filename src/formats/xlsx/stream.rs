@@ -26,7 +26,7 @@ use crate::error::{ChunkError, Result};
 use super::common::{
     cell_to_string, data_start_with_header_fallback, detect_header_row,
     open_spreadsheet_from_bytes, read_worksheet_range, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, XlsxChunkRecord, CT_ROW, CT_SLIDING_WINDOW,
+    serialize_row_values_public, Title, XlsxChunkRecord, CT_ROW, CT_SLIDING_WINDOW,
 };
 
 // ── Pre-parsed sheet data (row / sliding_window state machines) ───────────────
@@ -38,6 +38,8 @@ struct SheetData {
     col_count: usize,
     /// (absolute_row_index, owned_cells_padded_to_col_count)
     data_rows: Vec<(usize, Vec<Data>)>,
+    /// Text above the table, put before the first chunk's rows.
+    title: Title,
 }
 
 fn row_slice_owned(row: &[Data], col_count: usize) -> Vec<Data> {
@@ -127,11 +129,14 @@ fn parse_sheets_for_streaming(
             continue;
         }
 
-        let header_row_index = detect_header_row(&rows);
-        let headers = build_headers_from_rows(&rows, header_row_index, col_count);
+        let title = Title::of(&rows, base_row_index);
+        let base_row_index = base_row_index + title.skip;
+        let rows = &rows[title.skip..];
+        let header_row_index = detect_header_row(rows);
+        let headers = build_headers_from_rows(rows, header_row_index, col_count);
         // Shared with every batch builder, so the two paths cannot drift — they
         // did, and that was TECH_DEBT #80.
-        let data_start = data_start_with_header_fallback(&rows, header_row_index, skip_empty_rows);
+        let data_start = data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
 
         let mut data_rows: Vec<(usize, Vec<Data>)> = Vec::new();
         for (row_index, row) in rows.iter().enumerate().skip(data_start) {
@@ -152,6 +157,7 @@ fn parse_sheets_for_streaming(
             headers,
             col_count,
             data_rows,
+            title,
         });
     }
 
@@ -237,10 +243,9 @@ impl RowStreamState {
             self.row_cursor = end;
             self.chunk_index += 1;
 
-            return Some(XlsxChunkRecord {
-                content,
-                content_type: CT_ROW.to_string(),
-                metadata: json!({
+            let mut content = content;
+            self.sheets[self.sheet_idx].title.prefix(&mut content);
+            let mut metadata = json!({
                     "sheet_name": sheet_name,
                     "sheet_index": sheet_index,
                     "row_index": first_row_index,
@@ -249,10 +254,15 @@ impl RowStreamState {
                     "rows_per_chunk": rows_per_chunk,
                     "actual_row_count": actual_row_count,
                     "chunk_index": chunk_index,
-                    "skipped_sheets": self.skipped_sheets.clone(),
-                    // A sheet's table block is numbered by the sheet (`json`).
-                    "blocks": [sheet_index],
-                }),
+            });
+            metadata["skipped_sheets"] = json!(self.skipped_sheets);
+            // A sheet's table block is numbered by the sheet (`json`).
+            metadata["blocks"] = json!([sheet_index]);
+
+            return Some(XlsxChunkRecord {
+                content,
+                content_type: CT_ROW.to_string(),
+                metadata,
             });
         }
     }
@@ -337,10 +347,9 @@ impl SlidingWindowStreamState {
             self.window_index += 1;
             self.chunk_index += 1;
 
-            return Some(XlsxChunkRecord {
-                content,
-                content_type: CT_SLIDING_WINDOW.to_string(),
-                metadata: json!({
+            let mut content = content;
+            self.sheets[self.sheet_idx].title.prefix(&mut content);
+            let mut metadata = json!({
                     "sheet_name": sheet_name,
                     "sheet_index": sheet_index,
                     "window_size": window_size,
@@ -352,10 +361,15 @@ impl SlidingWindowStreamState {
                     "header_row": headers,
                     "col_count": col_count,
                     "chunk_index": chunk_index,
-                    "skipped_sheets": self.skipped_sheets.clone(),
-                    // A sheet's table block is numbered by the sheet (`json`).
-                    "blocks": [sheet_index],
-                }),
+            });
+            metadata["skipped_sheets"] = json!(self.skipped_sheets);
+            // A sheet's table block is numbered by the sheet (`json`).
+            metadata["blocks"] = json!([sheet_index]);
+
+            return Some(XlsxChunkRecord {
+                content,
+                content_type: CT_SLIDING_WINDOW.to_string(),
+                metadata,
             });
         }
     }
