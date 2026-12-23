@@ -338,12 +338,14 @@ pub fn chunk_with_options(file_path: &str, opts: &ChunkOptions) -> Result<Vec<Ch
             )))
         }
     };
-    // Same rule as the dispatch arms: ignored, but not unvalidated.
-    if mode == "page_aware" && opts.paragraphs_per_page == 0 {
-        return Err(ChunkError::InvalidArg(
-            "paragraphs_per_page must be greater than 0".to_string(),
-        ));
-    }
+    // Same rules as the dispatch arms.
+    crate::dispatch::check_table_args(
+        mode,
+        opts.window_size,
+        opts.overlap,
+        opts.sentences_per_chunk,
+        opts.paragraphs_per_page,
+    )?;
     let rows_per_chunk = if opts.sentences_per_chunk == 3 {
         1
     } else {
