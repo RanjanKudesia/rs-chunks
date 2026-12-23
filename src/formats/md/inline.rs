@@ -563,6 +563,84 @@ pub(crate) fn literal(s: &str) -> String {
     }
 }
 
+/// Text that starts a line, kept from opening a block there: what would read
+/// as a heading, quote, list, table, fence or rule gets a backslash. Works on
+/// [`mark`]ed text too.
+pub(crate) fn escape_block_start(text: &str) -> Cow<'_, str> {
+    let mut first = true;
+    let starts: Vec<_> = text
+        .split('\n')
+        .map(|line| block_start(line, std::mem::take(&mut first)))
+        .collect();
+    if starts.iter().all(Option::is_none) {
+        return Cow::Borrowed(text);
+    }
+    let lines: Vec<String> = text
+        .split('\n')
+        .zip(starts)
+        .map(|(line, start)| {
+            let mut out = line.to_string();
+            if let Some(at) = start {
+                if let Some(c) = line[at..].chars().next() {
+                    out.replace_range(at..at + c.len_utf8(), &format!("\\{}", unmark(c)));
+                }
+            }
+            out
+        })
+        .collect();
+    lines.join("\n").into()
+}
+
+fn unmark(c: char) -> char {
+    LITERALS.iter().find(|l| l.1 == c).map_or(c, |l| l.0)
+}
+
+/// The byte of `line` to escape, if the line would open a block. `first` is
+/// whether no line of the same text is above it: under one, any run of `-` or
+/// `=` makes that one a heading.
+fn block_start(line: &str, first_line: bool) -> Option<usize> {
+    let rest = line.trim_start_matches([' ', '\t']);
+    let at = line.len() - rest.len();
+    let mut chars = rest.chars().map(unmark).peekable();
+    let first = chars.next()?;
+    let gap = |c: Option<char>| c.is_none_or(|c| matches!(c, ' ' | '\t' | '\r'));
+    // The line is nothing but `first`, `min` times or more, and spaces.
+    let rule = |min: usize| {
+        let mut n = 0;
+        rest.chars().map(unmark).all(|c| {
+            n += usize::from(c == first);
+            c == first || c.is_whitespace()
+        }) && n >= min
+    };
+    let opens = match first {
+        '>' | '|' => true,
+        '#' => {
+            let hashes = 1 + std::iter::from_fn(|| chars.next_if_eq(&'#')).count();
+            hashes <= 6 && gap(chars.next())
+        }
+        '-' => gap(chars.next()) || rule(if first_line { 3 } else { 1 }),
+        '+' => gap(chars.next()),
+        '*' => gap(chars.next()) || rule(3),
+        '_' => rule(3),
+        '=' => rule(if first_line { 3 } else { 1 }),
+        '~' => rest.chars().map(unmark).take(3).eq("~~~".chars()),
+        // A backtick later in the line makes it inline code, not a fence.
+        '`' => {
+            let after = rest.chars().map(unmark).skip_while(|&c| c == '`');
+            let run = rest.chars().map(unmark).take_while(|&c| c == '`').count();
+            run >= 3 && !after.into_iter().any(|c| c == '`')
+        }
+        '0'..='9' => {
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            let mut after = rest[digits..].chars();
+            let numbered = digits <= 9 && matches!(after.next(), Some('.' | ')'));
+            return (numbered && gap(after.next())).then_some(at + digits);
+        }
+        _ => false,
+    };
+    opens.then_some(at)
+}
+
 /// [`literal`] for an address header: `Name <a@b.c>` keeps its brackets,
 /// where a Markdown reader would take them for an autolink's.
 pub(crate) fn literal_address(s: &str) -> String {
@@ -688,6 +766,62 @@ mod tests {
             "a & b!",
         ] {
             assert_eq!(literal(s), s);
+        }
+    }
+
+    #[test]
+    fn a_line_start_that_would_open_a_block_is_escaped() {
+        for s in [
+            "# a",
+            "## a",
+            "#",
+            "1. a",
+            "12) a",
+            "> a",
+            ">5",
+            "- a",
+            "-",
+            "+ a",
+            "* a",
+            "| a | b",
+            "```rust",
+            "~~~",
+            "---",
+            "- - -",
+            "===",
+            "***",
+            "___",
+            "  - a",
+            "text\n- a",
+            "text\n--",
+            "text\n=",
+        ] {
+            let out = escape_block_start(&literal(s)).into_owned();
+            assert!(
+                out.contains('\\') && block_start(&out, true).is_none(),
+                "{out}"
+            );
+            assert_eq!(strip_inline(&out), s, "{out}");
+            let md = settle(&escape_block_start(&mark(s)));
+            assert_eq!(strip_inline(&md), s, "{md}");
+        }
+        for s in [
+            "-5 degrees",
+            "#hashtag",
+            "3.5 kg",
+            "1.a",
+            "####### a",
+            "a - b",
+            "-- flags",
+            "= x",
+            "+1",
+            "*word*",
+            "2024 was a year",
+            "--",
+            "==",
+            "```a``` b",
+        ] {
+            assert_eq!(escape_block_start(s), s);
         }
     }
 

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use super::notes::{Noted, NOTE};
 use super::source::{Aux, Needs, Source};
+use crate::formats::md::inline::escape_block_start;
 use std::io::Cursor;
 
 use quick_xml::events::Event as XmlEvent;
@@ -126,7 +127,8 @@ impl Notes {
                 let label = format!("[^{e}{}]", self.counts[usize::from(*end)]);
                 // A note's further lines are indented, to stay part of it.
                 let text = text.replace('\n', "\n    ");
-                self.defs.push(format!("{label}: {text}"));
+                self.defs
+                    .push(format!("{label}: {}", escape_block_start(&text)));
                 label
             });
             out.push_str(label);
@@ -173,6 +175,7 @@ fn blocks_to_markdown(
                     continue;
                 }
 
+                let raw_text = raw;
                 // Each reference becomes its mark, `[^1]` / `[^e1]`.
                 let noted = block.notes.as_deref();
                 let raw = noted
@@ -197,6 +200,11 @@ fn blocks_to_markdown(
 
                 let heading_level =
                     docx_heading_level(block.heading_style.as_deref(), block.outline_level);
+                // Outside a heading, text that would open a block is escaped.
+                let text = match heading_level {
+                    Some(_) => text,
+                    None => escape_block_start(&text).into_owned(),
+                };
 
                 // A heading with no text is only its pictures, rendered below.
                 if let Some(level) = heading_level.filter(|_| !text.is_empty()) {
@@ -240,7 +248,9 @@ fn blocks_to_markdown(
                         .as_deref()
                         .unwrap_or("")
                         .to_ascii_lowercase();
-                    if style_lc.contains("code") || text.contains("```") {
+                    if style_lc.contains("code")
+                        || (text.contains("```") && !raw_text.starts_with("```"))
+                    {
                         out.push_str(&format!("```\n{}\n```\n\n", text));
                     } else {
                         if block.page_break || block.section_break {

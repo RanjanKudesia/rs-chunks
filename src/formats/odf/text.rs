@@ -9,7 +9,7 @@ use quick_xml::Reader as XmlReader;
 
 use super::container::OdfKind;
 use crate::formats::md::common::is_list_item_line;
-use crate::formats::md::inline::{mark, settle};
+use crate::formats::md::inline::{escape_block_start, mark, settle};
 use crate::formats::md::list::MdList;
 
 /// Collapse runs of whitespace to a single space and trim. ODF flow text treats
@@ -228,7 +228,8 @@ impl Walker {
         let n = &mut self.note_counts[usize::from(self.endnote)];
         *n += 1;
         let label = format!("[^{}{n}]", if self.endnote { "e" } else { "" });
-        self.notes.push(format!("{label}: {note}"));
+        self.notes
+            .push(format!("{label}: {}", escape_block_start(&note)));
         self.sink().push_str(&label);
     }
 
@@ -253,11 +254,12 @@ impl Walker {
         } else if self.in_list_item && self.list_depth > 0 {
             let ordered = self.ordered_stack.last().copied().unwrap_or(false);
             let level = self.list_depth.min(u8::MAX as usize) as u8 - 1;
+            let content = escape_block_start(&content);
             let line = self.list.line(0, level, ordered, None, &content);
             self.blocks.push(line.trim_end().to_string());
             return;
         } else {
-            self.blocks.push(content);
+            self.blocks.push(escape_block_start(&content).into_owned());
         }
         self.list.clear();
     }

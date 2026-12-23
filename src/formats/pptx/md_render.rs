@@ -8,6 +8,7 @@ use zip::ZipArchive;
 
 use super::md_blocks::{BlockKind, SlideMarkdownContent};
 use super::md_rels::image_hash_name;
+use crate::formats::md::inline::escape_block_start;
 
 fn escape_pipe(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
@@ -64,13 +65,14 @@ pub(super) fn slide_to_markdown(slide_num: usize, slide: &SlideMarkdownContent) 
                 }
                 list.clear();
                 if !block.text.trim().is_empty() {
-                    out.push_str(block.text.trim());
+                    out.push_str(&escape_block_start(block.text.trim()));
                     out.push_str("\n\n");
                 }
                 prev_was_list = false;
             }
             BlockKind::ListItem => {
-                out.push_str(&list.line(0, block.level, block.is_numbered, None, &block.text));
+                let text = escape_block_start(&block.text);
+                out.push_str(&list.line(0, block.level, block.is_numbered, None, &text));
                 prev_was_list = true;
             }
             BlockKind::Table => {
@@ -136,13 +138,14 @@ pub(super) fn slide_to_markdown_with_images(
                 }
                 list.clear();
                 if !block.text.trim().is_empty() {
-                    out.push_str(block.text.trim());
+                    out.push_str(&escape_block_start(block.text.trim()));
                     out.push_str("\n\n");
                 }
                 prev_was_list = false;
             }
             BlockKind::ListItem => {
-                out.push_str(&list.line(0, block.level, block.is_numbered, None, &block.text));
+                let text = escape_block_start(&block.text);
+                out.push_str(&list.line(0, block.level, block.is_numbered, None, &text));
                 prev_was_list = true;
             }
             BlockKind::Table => {

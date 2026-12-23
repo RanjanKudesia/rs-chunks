@@ -6,7 +6,9 @@
 //! used for headings and list markers, so those are emitted exactly once, at a
 //! line start, and dropped again if the paragraph turns out to be empty.
 
-use crate::formats::md::inline::{mark, settle};
+use std::borrow::Cow;
+
+use crate::formats::md::inline::{escape_block_start, mark, settle};
 
 /// Character formatting carried by a run.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -41,6 +43,8 @@ pub struct Out {
     prefix: Option<String>,
     /// Byte index in `text` where an open link's label begins.
     link_label_start: Option<usize>,
+    /// Where the document's own text starts on the current line.
+    line_text: Option<usize>,
 }
 
 impl Out {
@@ -67,6 +71,11 @@ impl Out {
             return;
         }
         self.flush_prefix();
+        // A table row's text cannot open a block.
+        let line = &self.text[self.text.rfind('\n').map_or(0, |i| i + 1)..];
+        if self.line_text.is_none() && !line.starts_with('|') {
+            self.line_text = Some(self.text.len());
+        }
         if want == self.open {
             self.text.push_str(s);
             return;
@@ -92,7 +101,7 @@ impl Out {
 
     /// Append structural text (cell separators, markers) with no formatting.
     pub fn push_structural(&mut self, s: &str) {
-        self.close_span();
+        self.end_text();
         self.text.push_str(s);
     }
 
@@ -136,7 +145,7 @@ impl Out {
     /// inside a cell can reach `clear_line_prefix`. A row opener must not be
     /// clobberable that way.
     pub fn open_row(&mut self) {
-        self.close_span();
+        self.end_text();
         self.prefix = None;
         if !self.ends_with_newline() {
             self.text.push('\n');
@@ -146,7 +155,7 @@ impl Out {
 
     /// Write `s` as a line of its own.
     pub fn push_line(&mut self, s: &str) {
-        self.close_span();
+        self.end_text();
         if !self.ends_with_newline() {
             self.text.push('\n');
         }
@@ -156,7 +165,7 @@ impl Out {
 
     /// End the current line. Any prefix queued for an empty paragraph is dropped.
     pub fn break_line(&mut self) {
-        self.close_span();
+        self.end_text();
         self.prefix = None;
         self.text.push('\n');
     }
@@ -166,8 +175,21 @@ impl Out {
     }
 
     pub fn finish(mut self) -> String {
-        self.close_span();
+        self.end_text();
         normalize(&settle(&self.text))
+    }
+
+    /// The line, or the document's part of it, is complete: close what is
+    /// open and escape a start that would open a block.
+    fn end_text(&mut self) {
+        self.close_span();
+        let Some(at) = self.line_text.take() else {
+            return;
+        };
+        if let Some(Cow::Owned(escaped)) = self.text.get(at..).map(escape_block_start) {
+            self.text.truncate(at);
+            self.text.push_str(&escaped);
+        }
     }
 
     fn flush_prefix(&mut self) {
