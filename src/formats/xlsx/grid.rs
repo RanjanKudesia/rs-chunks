@@ -65,7 +65,10 @@ impl GridBudget {
                 Err(e) => Err(calamine::Error::Xlsb(e).to_string()),
             },
             // Read whole at open, where the limit was applied.
-            other => other.worksheet_range(sheet).map_err(|e| e.to_string()),
+            other => other
+                .worksheet_range(sheet)
+                .map(without_blank_strings)
+                .map_err(|e| e.to_string()),
         }
     }
 
@@ -78,7 +81,8 @@ impl GridBudget {
         let (used, mut text) = (self.used, 0usize);
         while let Some(cell) = next_cell().map_err(|e| e.into().to_string())? {
             text += match cell.get_value() {
-                DataRef::Empty => continue,
+                DataRef::Empty | DataRef::SharedString("") => continue,
+                DataRef::String(s) if s.is_empty() => continue,
                 DataRef::SharedString(s) => s.len(),
                 DataRef::String(s) => s.len(),
                 _ => 0,
@@ -98,6 +102,23 @@ impl GridBudget {
         self.used = used + size + text / CELL_BYTES;
         Range::from_sparse(cells).map_err(|e| e.to_string())
     }
+}
+
+/// A cell holding an empty string is an empty cell, so that a row of them is
+/// an empty row.
+fn without_blank_strings(mut range: Range<Data>) -> Range<Data> {
+    let Some((row, col)) = range.start() else {
+        return range;
+    };
+    let blank: Vec<_> = range
+        .used_cells()
+        .filter(|(_, _, v)| matches!(v, Data::String(s) if s.is_empty()))
+        .map(|(r, c, _)| (row + r as u32, col + c as u32))
+        .collect();
+    for at in blank {
+        range.set_value(at, Data::Empty);
+    }
+    range
 }
 
 /// Refuse an `.ods` whose sheets are too large, before calamine reads them all
