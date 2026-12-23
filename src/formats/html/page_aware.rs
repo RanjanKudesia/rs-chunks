@@ -71,7 +71,15 @@ pub fn build_page_aware_chunks(
         }
     };
 
+    let mut in_region = false;
     for block in &blocks {
+        if block.region.is_some() != in_region {
+            in_region = !in_region;
+            // An empty page still says how it started.
+            if accum.as_ref().is_some_and(|a| !a.is_empty()) {
+                flush(&mut accum, &mut result, &mut chunk_index, total);
+            }
+        }
         if block.block_type == HtmlBlockType::Heading {
             flush(&mut accum, &mut result, &mut chunk_index, total);
             update_heading_stack(

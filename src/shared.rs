@@ -331,6 +331,12 @@ pub(crate) const MAX_PART_CHARS: usize = 6000;
 /// The whitespace at a cut belongs to neither part, except the indentation of
 /// a line that starts one.
 pub(crate) fn cut_ranges(text: &str, max: usize) -> Vec<Range<usize>> {
+    cut_ranges_keeping(text, max, &[])
+}
+
+/// [`cut_ranges`], cutting before any of the `whole` spans (in order) rather
+/// than inside it, where that is possible.
+fn cut_ranges_keeping(text: &str, max: usize, whole: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     let mut at = 0;
     while let Some((end, _)) = text[at..].char_indices().nth(max) {
@@ -348,6 +354,10 @@ pub(crate) fn cut_ranges(text: &str, max: usize) -> Vec<Range<usize>> {
             })
             .or_else(|| window.rfind(char::is_whitespace).filter(late))
             .unwrap_or(end);
+        let cut = whole
+            .iter()
+            .find(|w| w.start < at + cut && at + cut < w.end && w.start > at)
+            .map_or(cut, |w| w.start - at);
         let part = window[..cut].trim_end();
         if !part.is_empty() {
             out.push(at..at + part.len());
@@ -372,6 +382,9 @@ pub(crate) fn cap_block(content: &str) -> Vec<String> {
     if !over_cap(content) {
         return vec![content.to_string()];
     }
+    if content.starts_with("```") {
+        return split_fenced(content, MAX_PART_CHARS);
+    }
     // A chart's title lines stand above its table; they repeat with it.
     let table = match content.find("\n\n|") {
         Some(i) if !content.starts_with('|') => i + 2,
@@ -394,6 +407,39 @@ pub(crate) fn cap_block(content: &str) -> Vec<String> {
         .collect()
 }
 
+/// A fenced code block cut at line ends into parts of at most `max`
+/// characters, each a fenced block of its own: the opening line, language and
+/// all, and a closing fence. A line is cut only when it alone is too long.
+pub(crate) fn split_fenced(content: &str, max: usize) -> Vec<String> {
+    if content.chars().count() <= max {
+        return vec![content.to_string()];
+    }
+    let (open, body) = content.split_once('\n').unwrap_or((content, ""));
+    let fence = &open[..open.len() - open.trim_start_matches('`').len()];
+    let wrap = open.chars().count() + fence.len() + 2;
+    // Room for what `cap_parts` keeps free; and repeating a fence line this
+    // long would multiply the text, not label it.
+    let most = MAX_PART_CHARS - 8;
+    if fence.len() < 3 || wrap > max.min(most) / 2 {
+        return split_block_on_lines(content, max, 0)
+            .iter()
+            .flat_map(|p| cut_ranges(p, MAX_PART_CHARS).into_iter().map(|r| &p[r]))
+            .map(str::to_string)
+            .collect();
+    }
+    let closes = |line: &str| line.trim_start().starts_with("```");
+    let body = match body.rsplit_once('\n') {
+        Some((code, last)) if closes(last) => code,
+        None if closes(body) => "",
+        _ => body,
+    };
+    split_block_on_lines(body, max - wrap, 0)
+        .iter()
+        .flat_map(|p| cut_ranges(p, most - wrap).into_iter().map(|r| &p[r]))
+        .map(|p| format!("{open}\n{p}\n{fence}"))
+        .collect()
+}
+
 /// `parts` — each a block's id and its text — joined by `sep`, cut at
 /// [`MAX_PART_CHARS`]: each piece with the ids of the blocks in it.
 pub(crate) fn cap_parts(parts: &[(usize, &str)], sep: &str) -> Vec<(String, Vec<usize>)> {
@@ -410,8 +456,14 @@ pub(crate) fn cap_parts(parts: &[(usize, &str)], sep: &str) -> Vec<(String, Vec<
             (start..start + text.len(), *id)
         })
         .collect();
+    // A fenced block is not cut apart from its fences.
+    let fenced: Vec<Range<usize>> = spans
+        .iter()
+        .filter(|(s, _)| content[s.clone()].starts_with("```"))
+        .map(|(s, _)| s.clone())
+        .collect();
     // Room for the emphasis marks Word text gets back at a cut.
-    cut_ranges(&content, MAX_PART_CHARS - 8)
+    cut_ranges_keeping(&content, MAX_PART_CHARS - 8, &fenced)
         .into_iter()
         .map(|r| {
             let first = spans.partition_point(|(s, _)| s.end <= r.start);

@@ -4,7 +4,7 @@
 
 use crate::document::Block;
 
-use super::common::{HtmlBlock, HtmlBlockType, MAX_LIST_LEVEL};
+use super::common::{HtmlBlock, HtmlBlockType, MAX_LIST_LEVEL, REGIONS};
 
 pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Vec<HtmlBlock> {
     let block = |block_type, content: String, heading_level: u8, is_ordered| HtmlBlock {
@@ -14,12 +14,15 @@ pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Ve
         is_ordered,
         id: 0,
         images: Vec::new(),
+        region: None,
     };
     blocks
         .into_iter()
         .filter_map(|b| {
+            let region = b.common().region.as_deref();
             Some((
                 b.common().id,
+                REGIONS.iter().find(|&&r| region == Some(r)).copied(),
                 match b {
                     Block::Heading { level, text, .. } => Some(block(
                         HtmlBlockType::Heading,
@@ -70,7 +73,7 @@ pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Ve
             ))
         })
         // The reader makes no empty block; an edit may have emptied one.
-        .filter(|(_, b)| !b.content.trim().is_empty())
-        .map(|(id, b)| HtmlBlock { id, ..b })
+        .filter(|(_, _, b)| !b.content.trim().is_empty())
+        .map(|(id, region, b)| HtmlBlock { id, region, ..b })
         .collect()
 }

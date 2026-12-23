@@ -261,3 +261,96 @@ fn a_nested_list_keeps_its_levels() {
     assert_eq!(chunks[0].content, "a\n  b\n    c\ntail\nd");
     assert_eq!(chunks_rs::formats::html::markdown_from_document(&again), md);
 }
+
+const PAGE: &str = r#"<body><header>Acme Widgets</header>
+<div role="navigation"><div>Home</div> Products</div>
+<main><article><header>By Ann</header><h1>Widgets</h1>
+<p>Widgets are small and they are useful.</p></article></main>
+<aside>Related: gadgets</aside>
+<footer>Copyright Acme<nav>Privacy</nav></footer></body>"#;
+
+/// Menus, headers and footers are labelled, never dropped, and share no chunk
+/// with the content.
+#[test]
+fn page_chrome_is_labelled_and_kept_apart() {
+    let p = html_file("chrome_regions.html", PAGE);
+    let p = p.to_str().unwrap();
+    for mode in [
+        "default",
+        "section",
+        "semantic",
+        "sentence",
+        "page_aware",
+        "sliding_window",
+    ] {
+        let chunks = chunks_rs::get_chunks(p, mode, 5, 1, 9, 15).unwrap();
+        let text = |outside: bool| {
+            chunks
+                .iter()
+                .filter(|c| c.metadata.get("regions").is_some() == outside)
+                .map(|c| c.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let (content, chrome) = (text(false), text(true));
+        for word in ["By Ann", "Widgets are small"] {
+            assert!(
+                content.contains(word) && !chrome.contains(word),
+                "{mode}: {word}"
+            );
+        }
+        for word in [
+            "Acme Widgets",
+            "Home",
+            "Products",
+            "gadgets",
+            "Copyright",
+            "Privacy",
+        ] {
+            assert!(
+                chrome.contains(word) && !content.contains(word),
+                "{mode}: {word}"
+            );
+        }
+        let doc = chunks_rs::get_json(p).unwrap();
+        let from_doc = chunks_rs::chunk_document(&doc, mode, 5, 1, 9, 15).unwrap();
+        assert_eq!(
+            serde_json::to_string(&from_doc).unwrap(),
+            serde_json::to_string(&chunks).unwrap()
+        );
+    }
+    let doc: serde_json::Value = serde_json::from_str(&chunks_rs::get_json(p).unwrap()).unwrap();
+    let got: Vec<_> = doc["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| (b["text"].as_str().unwrap(), b["region"].as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Acme Widgets", Some("header")),
+            ("Home\nProducts", Some("navigation")),
+            ("By Ann", None),
+            ("Widgets", None),
+            ("Widgets are small and they are useful.", None),
+            ("Related: gadgets", Some("sidebar")),
+            ("Copyright Acme", Some("footer")),
+            ("Privacy", Some("navigation")),
+        ]
+    );
+}
+
+/// A `<nav>` nobody closed does not turn the page's content into a menu.
+#[test]
+fn an_unclosed_nav_does_not_swallow_the_content() {
+    let p = html_file(
+        "chrome_unclosed.html",
+        "<div><nav>Home</div><main><p>The content.</p></main>",
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&chunks_rs::get_json(p.to_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(doc["blocks"][0]["region"], "navigation");
+    assert_eq!(doc["blocks"][1]["text"], "The content.");
+    assert!(doc["blocks"][1].get("region").is_none(), "{doc}");
+}

@@ -135,6 +135,10 @@ pub(crate) fn records_from_blocks(
                 ..b
             })
         })
+        .collect::<Vec<common::HtmlBlock>>();
+    let regions: std::collections::HashMap<usize, &str> = blocks
+        .iter()
+        .filter_map(|b| Some((b.id, b.region?)))
         .collect();
     let mut records = match mode {
         "section" => section::build_section_chunks(blocks),
@@ -147,6 +151,16 @@ pub(crate) fn records_from_blocks(
         _ => structural::build_chunks_from_html_bytes(blocks),
     }?;
     for r in &mut records {
+        // No mode puts content and the rest of the page in one chunk, so a
+        // chunk that names a region holds nothing else.
+        let found: std::collections::BTreeSet<&str> = r
+            .blocks
+            .iter()
+            .filter_map(|id| regions.get(id).copied())
+            .collect();
+        if !found.is_empty() {
+            r.metadata["regions"] = serde_json::json!(found);
+        }
         crate::shared::put_blocks(&mut r.metadata, std::mem::take(&mut r.blocks));
     }
     Ok(records)

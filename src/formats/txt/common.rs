@@ -80,11 +80,12 @@ pub struct ChunkRecordInput {
 pub fn bounded_blocks(blocks: Vec<String>) -> (Vec<TxtBlock>, Vec<usize>) {
     let mut own = Vec::with_capacity(blocks.len());
     let mut next = 0;
+    let kinds = classify_blocks(&blocks);
     let pieces = blocks
-        .into_iter()
+        .iter()
+        .zip(kinds)
         .enumerate()
-        .flat_map(|(source, b)| {
-            let ct = classify_block(&b);
+        .flat_map(|(source, (b, ct))| {
             own.push(next);
             next += 1 + if ct == ContentType::BulletNumberedList {
                 crate::formats::md::common::list_items(b.lines()).len()
@@ -98,21 +99,36 @@ pub fn bounded_blocks(blocks: Vec<String>) -> (Vec<TxtBlock>, Vec<usize>) {
             // prose, and prose is divisible.
             let divisible = !matches!(ct, ContentType::Table | ContentType::CodeBlock);
             let parts = if divisible {
-                crate::shared::split_block_on_lines_and_sentences(&b, MAX_CHUNK_CHARS)
+                crate::shared::split_block_on_lines_and_sentences(b, MAX_CHUNK_CHARS)
             } else {
-                crate::shared::cap_block(&b)
+                crate::shared::cap_block(b)
+            };
+            // Re-classify: a piece of a split block is not necessarily the
+            // same kind as the whole, and its length certainly is not
+            // (`long_single_paragraph` is length-derived). A capitals line
+            // with more of its paragraph after it is not a heading.
+            let kinds: Vec<ContentType> = if parts.len() == 1 || !divisible {
+                vec![ct; parts.len()]
+            } else {
+                let near =
+                    |i: Option<usize>| i.and_then(|i| parts.get(i)).map_or("", String::as_str);
+                (0..parts.len())
+                    .map(|i| {
+                        let before = near(i.checked_sub(1));
+                        match classify_between(&parts[i], before, near(Some(i + 1))) {
+                            ContentType::HeadingSection if i + 1 < parts.len() => {
+                                classify_prose(&parts[i])
+                            }
+                            kind => kind,
+                        }
+                    })
+                    .collect()
             };
             parts
                 .into_iter()
-                .map(|content| TxtBlock {
-                    // Re-classify: a piece of a split block is not necessarily
-                    // the same kind as the whole, and its length certainly is
-                    // not (`long_single_paragraph` is length-derived).
-                    content_type: if divisible {
-                        classify_block(&content)
-                    } else {
-                        ct
-                    },
+                .zip(kinds)
+                .map(|(content, content_type)| TxtBlock {
+                    content_type,
                     content,
                     source,
                     index: 0,
@@ -177,6 +193,19 @@ pub fn is_setext_underline(line: &str) -> bool {
 // ── Block classification ──────────────────────────────────────────────────────
 
 pub fn classify_block(block: &str) -> ContentType {
+    classify_between(block, "", "")
+}
+
+/// Every block's kind: a lettered list's items may stand a blank line apart.
+pub fn classify_blocks(blocks: &[String]) -> Vec<ContentType> {
+    let at = |i: Option<usize>| i.and_then(|i| blocks.get(i)).map_or("", String::as_str);
+    (0..blocks.len())
+        .map(|i| classify_between(&blocks[i], at(i.checked_sub(1)), at(Some(i + 1))))
+        .collect()
+}
+
+/// [`classify_block`] of a block standing between `before` and `after`.
+fn classify_between(block: &str, before: &str, after: &str) -> ContentType {
     let lines: Vec<&str> = block
         .lines()
         .map(str::trim)
@@ -221,7 +250,7 @@ pub fn classify_block(block: &str) -> ContentType {
         return ContentType::Table;
     }
 
-    if is_list_block(&lines) {
+    if is_list_block(&lines, before, after) {
         return ContentType::BulletNumberedList;
     }
 
@@ -234,20 +263,11 @@ pub fn classify_block(block: &str) -> ContentType {
     }
 }
 
-/// Lines that are ALL-CAPS but are not section headings (TECH_DEBT #33).
+/// Lines that are ALL-CAPS but are not section headings.
 ///
-/// The rule "a single ALL-CAPS line is a heading" was measured against a
-/// three-document corpus and was right 30 times out of 30 — because all three
-/// documents happened to use capitals only for section titles. Widening the
-/// corpus with real books ([#34](TECH_DEBT.md)) produced counter-examples that
-/// nobody constructed, and these are the three shapes they take.
-///
-/// Deliberately narrow. Each rule was checked against **28 genuine headings**
-/// from the corpus — including `WARNING`, `NOTE`, `CAUTION`, `NOTE:` and
-/// `ETYMOLOGY.` — and loses none of them. The admonition blocklist the tracker
-/// originally proposed is *not* here: none of the real false positives is an
-/// admonition, and in `adversarial_allcaps.txt` those words genuinely are
-/// headings.
+/// A line that ends as a sentence or a clause does is one, not a title; a
+/// trailing colon is left alone, since `NOTE:` and `WARNING:` are ordinary
+/// heading punctuation. Neither is a decorative banner or a clause number.
 fn is_all_caps_non_heading(line: &str, alpha: &str) -> bool {
     let t = line.trim();
 
@@ -262,26 +282,112 @@ fn is_all_caps_non_heading(line: &str, alpha: &str) -> bool {
         return true;
     }
 
-    // A bare numeral printed above the title it belongs to: `I.`, `II.`, `III.`
-    // The trailing period is required, so a word like `MIX` is untouched.
-    if let Some(stem) = t.strip_suffix('.') {
-        if !stem.is_empty() && stem.chars().all(|c| "IVXLCDM".contains(c)) {
-            return true;
-        }
-    }
+    // One full-stopped word is a book's way to print a title (`ETYMOLOGY.`);
+    // a roman numeral (`II.`) is printed above the title it belongs to.
+    let word = t.strip_suffix('.').unwrap_or("");
+    let titled = word.len() > 3
+        && word.bytes().all(|b| b.is_ascii_uppercase())
+        && !word.bytes().all(|b| b"IVXLCDM".contains(&b));
 
-    // A title does not end mid-clause. `MOBY-DICK;` is a title *continued* on
-    // the next line. A trailing colon is NOT included — `NOTE:` and `WARNING:`
-    // are ordinary heading punctuation.
-    t.ends_with(';') || t.ends_with(',')
+    // `# TITLE.` says it is a heading itself.
+    !titled
+        && !t.starts_with('#')
+        && t.trim_end_matches(['"', '\'', ')', ']', '”', '’', '»'])
+            .ends_with(['.', '!', '?', ',', ';', '。', '！', '？'])
 }
 
-pub fn is_list_block(lines: &[&str]) -> bool {
+fn is_list_block(lines: &[&str], before: &str, after: &str) -> bool {
     if lines.is_empty() {
         return false;
     }
-    let list_count = lines.iter().filter(|l| is_list_item_line(l)).count();
-    is_list_item_line(lines[0]) && list_count * 2 >= lines.len()
+    let mut items: Vec<bool> = lines.iter().map(|l| is_list_item_line(l)).collect();
+    // A letter or roman numeral is a marker only beside its neighbour: the
+    // one before it above, or the one after it below.
+    let marks: Vec<(usize, Ordinal)> = before
+        .lines()
+        .rev()
+        .find_map(ordinal)
+        .map(|m| (usize::MAX, m))
+        .into_iter()
+        .chain(
+            lines
+                .iter()
+                .enumerate()
+                .filter_map(|(i, l)| Some((i, ordinal(l)?))),
+        )
+        .chain(after.lines().find_map(ordinal).map(|m| (usize::MAX, m)))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    for &(i, m) in &marks {
+        if m.keys(-1).any(|k| seen.contains(&k)) && i != usize::MAX {
+            items[i] = true;
+        }
+        seen.extend(m.keys(0));
+    }
+    seen.clear();
+    for &(i, m) in marks.iter().rev() {
+        if m.keys(1).any(|k| seen.contains(&k)) && i != usize::MAX {
+            items[i] = true;
+        }
+        seen.extend(m.keys(0));
+    }
+    items[0] && items.iter().filter(|&&i| i).count() * 2 >= lines.len()
+}
+
+/// A `b.` / `iv)` line marker: its place in the alphabet and as a roman
+/// numeral, where it has one.
+#[derive(Clone, Copy)]
+struct Ordinal {
+    letter: Option<i32>,
+    roman: Option<i32>,
+    upper: bool,
+    close: char,
+}
+
+impl Ordinal {
+    /// The marker `step` places on, in either reading.
+    fn keys(self, step: i32) -> impl Iterator<Item = (bool, i32, bool, char)> {
+        [(false, self.letter), (true, self.roman)]
+            .into_iter()
+            .filter_map(move |(roman, n)| Some((roman, n? + step, self.upper, self.close)))
+    }
+}
+
+fn ordinal(line: &str) -> Option<Ordinal> {
+    let t = line.trim();
+    let end = t.find(['.', ')'])?;
+    let (mark, rest) = t.split_at(end);
+    let close = rest.chars().next()?;
+    if !rest[1..].starts_with(char::is_whitespace) || mark.is_empty() || mark.len() > 7 {
+        return None;
+    }
+    let upper = mark.bytes().all(|b| b.is_ascii_uppercase());
+    if !upper && !mark.bytes().all(|b| b.is_ascii_lowercase()) {
+        return None;
+    }
+    let letter = (mark.len() == 1).then(|| i32::from(mark.as_bytes()[0].to_ascii_lowercase()));
+    let mut roman = Some((0, 0));
+    for b in mark.bytes().rev() {
+        let value = match b.to_ascii_lowercase() {
+            b'i' => 1,
+            b'v' => 5,
+            b'x' => 10,
+            b'l' => 50,
+            b'c' => 100,
+            _ => 0,
+        };
+        roman = roman.filter(|_| value > 0).map(|(sum, most)| {
+            let signed = if value < most { -value } else { value };
+            (sum + signed, most.max(value))
+        });
+    }
+    let roman = roman.map(|(sum, _)| sum);
+    (letter.is_some() || roman.is_some()).then_some(Ordinal {
+        letter,
+        roman,
+        upper,
+        close,
+    })
 }
 
 pub fn is_list_item_line(line: &str) -> bool {
@@ -297,17 +403,6 @@ pub fn is_list_item_line(line: &str) -> bool {
         let rest = &t[digits.len()..];
         if matches!(rest.chars().next(), Some('.') | Some(')')) && rest.len() > 1 {
             return true;
-        }
-    }
-    if t.len() >= 3 {
-        let mut chars = t.chars();
-        let first = chars.next().unwrap_or_default();
-        if first.is_ascii_alphabetic() {
-            if let Some(sep) = chars.next() {
-                if sep == ')' || sep == '.' {
-                    return true;
-                }
-            }
         }
     }
     false
@@ -654,6 +749,7 @@ mod all_caps_tests {
             "I.",
             "II.",
             "III.",
+            "XVIII.",
         ] {
             assert!(!is_heading(line), "{line:?} must not be a heading");
         }
@@ -707,5 +803,48 @@ mod all_caps_tests {
     #[test]
     fn an_acronym_line_is_still_read_as_a_heading() {
         assert!(is_heading("NASA JPL USA"));
+    }
+
+    #[test]
+    fn a_lettered_line_is_a_list_only_beside_its_neighbour() {
+        let kind = |b: &str| classify_block(b).as_str();
+        for alone in [
+            "A. Smith wrote this.",
+            "I. Newton, too.",
+            "iv. the fourth",
+            "e.g. this\nand that",
+        ] {
+            assert_ne!(kind(alone), "bullet_list", "{alone:?}");
+        }
+        for list in [
+            "A. one\nB. two",
+            "a) one\n   still one\nb) two",
+            "i. one\nii. two\niii. three",
+            "IV. four\nV. five",
+            "1. lone",
+        ] {
+            assert_eq!(kind(list), "bullet_list", "{list:?}");
+        }
+        // The neighbour may stand a blank line away.
+        let kinds = classify_blocks(&["A. one".into(), "B. two".into(), "A. Smith wrote.".into()]);
+        let kinds: Vec<_> = kinds.iter().map(|k| k.as_str()).collect();
+        assert_eq!(kinds[..2], ["bullet_list", "bullet_list"]);
+        assert_ne!(kinds[2], "bullet_list");
+    }
+
+    #[test]
+    fn a_capitals_sentence_is_not_a_heading() {
+        for text in [
+            "STOP RIGHT THERE.",
+            "WHAT NOW?",
+            "NO!",
+            "THE END,",
+            "\"HELP ME!\"",
+        ] {
+            assert_ne!(classify_block(text).as_str(), "heading", "{text:?}");
+        }
+        for title in ["INTRODUCTION", "NOTE:", "# THE END."] {
+            assert_eq!(classify_block(title).as_str(), "heading", "{title:?}");
+        }
     }
 }

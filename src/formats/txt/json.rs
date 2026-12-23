@@ -11,7 +11,7 @@ use crate::document::{Block, Cell, Common, Document, ListItem, Row, SCHEMA};
 use crate::formats::md::common::list_items;
 
 use super::common::{
-    classify_block, extract_heading_text, heading_level_txt, split_blocks, ContentType,
+    classify_blocks, extract_heading_text, heading_level_txt, split_blocks, ContentType,
 };
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
@@ -24,8 +24,8 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
     let mut out = Vec::new();
     let mut next = 0usize;
     let mut outline: Vec<(u32, usize)> = Vec::new();
-    for (content, source) in blocks.iter().zip(sources) {
-        let kind = classify_block(content);
+    let kinds = classify_blocks(&blocks);
+    for ((content, source), kind) in blocks.iter().zip(sources).zip(kinds) {
         let level = heading_level_txt(content) as u32;
         if kind == ContentType::HeadingSection {
             while outline.last().is_some_and(|&(l, _)| l >= level) {

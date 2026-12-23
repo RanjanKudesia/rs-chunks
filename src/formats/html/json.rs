@@ -19,6 +19,8 @@ pub(crate) struct Builder {
     next: usize,
     /// Open headings, outermost first: (level, id).
     outline: Vec<(u32, usize)>,
+    /// The region of the block being built.
+    region: Option<&'static str>,
 }
 
 impl Builder {
@@ -28,6 +30,7 @@ impl Builder {
         Common {
             id,
             heading_path: self.outline.iter().map(|&(_, id)| id).collect(),
+            region: self.region.map(str::to_string),
             location: Location {
                 chapter,
                 ..Location::default()
@@ -48,6 +51,7 @@ impl Builder {
     pub fn push(&mut self, blocks: &[HtmlBlock], chapter: Option<u32>) {
         self.outline.clear();
         for b in blocks {
+            self.region = b.region;
             match b.block_type {
                 HtmlBlockType::Heading => {
                     let level = b.heading_level as u32;
@@ -91,7 +95,11 @@ impl Builder {
                             text: t.to_string(),
                             marker: None,
                             spans: Vec::new(),
-                            common: self.common(chapter),
+                            // The list says where its items are.
+                            common: Common {
+                                region: None,
+                                ..self.common(chapter)
+                            },
                         })
                         .collect();
                     self.out.push(Block::List {
