@@ -1,0 +1,535 @@
+//! Hidden sheets, rows and columns. They are read like any others; this is
+//! only how they are marked.
+//!
+//! calamine reports a sheet's visibility. Hidden rows and columns are read
+//! here from the same parts, by looking at those elements only.
+
+use std::io::{BufReader, Read};
+
+use quick_xml::events::Event;
+use serde_json::{json, Value};
+use zip::ZipArchive;
+
+use super::common::{resolve_sheet_part, MAX_SHEET_COLS, MAX_SHEET_ROWS};
+use super::grid::CFB_MAGIC;
+use super::page_aware::col_index_to_letter;
+
+/// Separate runs kept per sheet and axis; a hostile file gets no more.
+const MAX_RANGES: usize = 10_000;
+
+/// First and last index of a run, from 0.
+type Ranges = Vec<(usize, usize)>;
+
+#[derive(Clone, Default)]
+pub(crate) struct Hidden {
+    /// `"hidden"` or `"very_hidden"`.
+    pub sheet: Option<String>,
+    pub rows: Ranges,
+    pub columns: Ranges,
+}
+
+impl Hidden {
+    fn visibility(visible: calamine::SheetVisible) -> Option<String> {
+        match visible {
+            calamine::SheetVisible::Visible => None,
+            calamine::SheetVisible::Hidden => Some("hidden".into()),
+            calamine::SheetVisible::VeryHidden => Some("very_hidden".into()),
+        }
+    }
+
+    /// Mark a chunk that shows these sheet rows (from 0) and columns: each
+    /// key is written only when it has something to say.
+    pub fn stamp(
+        &self,
+        metadata: &mut Value,
+        rows: impl IntoIterator<Item = usize>,
+        columns: std::ops::RangeInclusive<usize>,
+    ) {
+        let Some(map) = metadata.as_object_mut() else {
+            return;
+        };
+        if self.sheet.is_some() {
+            map.insert("sheet_hidden".into(), json!(true));
+        }
+        if !self.rows.is_empty() {
+            let rows: Vec<usize> = rows
+                .into_iter()
+                .filter(|&r| contains(&self.rows, r))
+                .map(|r| r + 1)
+                .collect();
+            if !rows.is_empty() {
+                map.insert("hidden_rows".into(), json!(rows));
+            }
+        }
+        if !self.columns.is_empty() {
+            let columns: Vec<String> = columns
+                .filter(|&c| contains(&self.columns, c))
+                .map(col_index_to_letter)
+                .collect();
+            if !columns.is_empty() {
+                map.insert("hidden_columns".into(), json!(columns));
+            }
+        }
+    }
+
+    /// The runs as the structured document writes them: `"3"`, `"5:9"`.
+    pub fn row_names(&self) -> Vec<String> {
+        names(&self.rows, |r| (r + 1).to_string())
+    }
+
+    pub fn column_names(&self) -> Vec<String> {
+        names(&self.columns, col_index_to_letter)
+    }
+
+    /// The reverse of [`Hidden::row_names`] and [`Hidden::column_names`].
+    pub fn from_names(sheet: Option<String>, rows: &[String], columns: &[String]) -> Hidden {
+        let row = |s: &str| {
+            s.parse::<usize>()
+                .ok()
+                .filter(|&r| (1..=MAX_SHEET_ROWS).contains(&r))
+                .map(|r| r - 1)
+        };
+        let column = |s: &str| {
+            (!s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic()))
+                .then(|| super::common::col_letter_to_index(s))
+                .filter(|&c| c < MAX_SHEET_COLS)
+        };
+        fn runs(names: &[String], index: impl Fn(&str) -> Option<usize>) -> Ranges {
+            let mut out = Ranges::new();
+            for name in names {
+                let (a, b) = name.split_once(':').unwrap_or((name, name));
+                if let (Some(a), Some(b)) = (index(a), index(b)) {
+                    push(&mut out, a.min(b), a.max(b));
+                }
+            }
+            tidy(&mut out);
+            out
+        }
+        Hidden {
+            sheet,
+            rows: runs(rows, row),
+            columns: runs(columns, column),
+        }
+    }
+}
+
+fn names(ranges: &Ranges, name: impl Fn(usize) -> String) -> Vec<String> {
+    ranges
+        .iter()
+        .map(|&(a, b)| {
+            if a == b {
+                name(a)
+            } else {
+                format!("{}:{}", name(a), name(b))
+            }
+        })
+        .collect()
+}
+
+/// Whether `i` is in one of the sorted, separate runs.
+fn contains(ranges: &Ranges, i: usize) -> bool {
+    let at = ranges.partition_point(|&(_, b)| b < i);
+    ranges.get(at).is_some_and(|&(a, _)| a <= i)
+}
+
+/// Sort the runs and join those that touch: a file may list them in any order.
+fn tidy(ranges: &mut Ranges) {
+    ranges.sort_unstable();
+    ranges.dedup_by(|next, run| {
+        let joins = next.0 <= run.1.saturating_add(1);
+        if joins {
+            run.1 = run.1.max(next.1);
+        }
+        joins
+    });
+}
+
+/// Add a run, joining it to the last one when they touch.
+fn push(ranges: &mut Ranges, first: usize, last: usize) {
+    match ranges.last_mut() {
+        Some((a, b)) if first >= *a && first <= b.saturating_add(1) => *b = (*b).max(last),
+        _ => {
+            if ranges.len() < MAX_RANGES {
+                ranges.push((first, last));
+            }
+        }
+    }
+}
+
+/// What is hidden in each of the workbook's `sheets`, in their order. A part
+/// that cannot be read hides nothing: the mark never fails a workbook.
+pub(super) fn read(data: &[u8], ext: &str, sheets: &[calamine::Sheet]) -> Vec<Hidden> {
+    let names: Vec<String> = sheets.iter().map(|s| s.name.clone()).collect();
+    let mut out: Vec<Hidden> = sheets
+        .iter()
+        .map(|s| Hidden {
+            sheet: Hidden::visibility(s.visible),
+            ..Hidden::default()
+        })
+        .collect();
+    parts(data, ext, &names, &mut out);
+    for hidden in &mut out {
+        tidy(&mut hidden.rows);
+        tidy(&mut hidden.columns);
+    }
+    out
+}
+
+fn parts(data: &[u8], ext: &str, names: &[String], out: &mut [Hidden]) {
+    // A compound file under an OOXML name is a BIFF workbook.
+    if data.starts_with(CFB_MAGIC) {
+        return xls(data, out);
+    }
+    let Ok(mut archive) = ZipArchive::new(std::io::Cursor::new(data.to_vec())) else {
+        return;
+    };
+    if ext == "ods" {
+        if let Ok(content) = archive.by_name("content.xml") {
+            ods(content, names, out);
+        }
+        return;
+    }
+    for (i, (name, hidden)) in names.iter().zip(out).enumerate() {
+        let path = match resolve_sheet_part(&mut archive, name) {
+            Some(p) => format!("xl/{p}"),
+            None if ext == "xlsb" => format!("xl/worksheets/sheet{}.bin", i + 1),
+            None => format!("xl/worksheets/sheet{}.xml", i + 1),
+        };
+        let Ok(part) = archive.by_name(&path) else {
+            continue;
+        };
+        if path.ends_with(".bin") {
+            xlsb(BufReader::new(part), hidden);
+        } else {
+            ooxml(part, hidden);
+        }
+    }
+}
+
+/// Hand `each` the XML a window at a time, cut before a `<` so that no tag is
+/// split. A part is never held whole: it may unpack to far more than the file.
+fn windows(mut part: impl Read, mut each: impl FnMut(&[u8])) {
+    const WINDOW: u64 = 1 << 20;
+    let mut held = Vec::new();
+    loop {
+        let read = part.by_ref().take(WINDOW).read_to_end(&mut held);
+        let done = !matches!(read, Ok(n) if n > 0);
+        let cut = match held.iter().rposition(|&b| b == b'<') {
+            _ if done => held.len(),
+            Some(at) => at,
+            None => 0,
+        };
+        each(&held[..cut]);
+        held.drain(..cut);
+        if done {
+            return;
+        }
+        // No tag is this long; what is left is text.
+        if held.len() > 2 * WINDOW as usize {
+            held.clear();
+        }
+    }
+}
+
+/// Where each `needle` starts.
+fn find<'a>(haystack: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    // Test the first byte on its own: far quicker than comparing every window.
+    haystack.iter().enumerate().filter_map(move |(i, b)| {
+        (*b == needle[0] && haystack[i..].starts_with(needle)).then_some(i)
+    })
+}
+
+type Attributes = Vec<(Vec<u8>, String)>;
+
+/// The tag starting at `xml[start]` (a `<`): its local name and attributes.
+fn tag(xml: &[u8], start: usize) -> Option<(Vec<u8>, Attributes)> {
+    let mut reader = quick_xml::Reader::from_reader(&xml[start..]);
+    let mut buf = Vec::new();
+    let (Ok(Event::Start(e)) | Ok(Event::Empty(e))) = reader.read_event_into(&mut buf) else {
+        return None;
+    };
+    let attributes = e
+        .attributes()
+        .flatten()
+        .map(|a| (a.key.as_ref().to_vec(), crate::entities::decode_attr(&a)))
+        .collect();
+    Some((e.local_name().as_ref().to_vec(), attributes))
+}
+
+fn value<'a>(attributes: &'a [(Vec<u8>, String)], key: &str) -> Option<&'a str> {
+    attributes
+        .iter()
+        .find(|(k, _)| k == key.as_bytes())
+        .map(|(_, v)| v.as_str())
+}
+
+/// `<row r hidden>` and `<col min max hidden>`. Only tags that say `hidden`
+/// are parsed, so a sheet of cells costs one scan.
+// ponytail: a hidden `<row>` without its optional `r` is not marked; count the
+// rows if a writer that omits it turns up.
+fn ooxml(part: impl Read, hidden: &mut Hidden) {
+    windows(part, |xml| ooxml_tags(xml, hidden));
+}
+
+fn ooxml_tags(xml: &[u8], hidden: &mut Hidden) {
+    for at in find(xml, b"hidden") {
+        let Some(start) = xml[..at].iter().rposition(|&b| b == b'<' || b == b'>') else {
+            continue;
+        };
+        if xml[start] != b'<' {
+            continue; // Text, not an attribute.
+        }
+        let Some((name, attributes)) = tag(xml, start) else {
+            continue;
+        };
+        if !matches!(value(&attributes, "hidden"), Some("1" | "true")) {
+            continue;
+        }
+        let number = |key| {
+            value(&attributes, key)
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|&n| n > 0)
+        };
+        match name.as_slice() {
+            b"row" => {
+                if let Some(r) = number("r").filter(|&r| r <= MAX_SHEET_ROWS) {
+                    push(&mut hidden.rows, r - 1, r - 1);
+                }
+            }
+            b"col" => {
+                if let (Some(a), Some(b)) = (number("min"), number("max")) {
+                    let b = b.min(MAX_SHEET_COLS);
+                    if a <= b {
+                        push(&mut hidden.columns, a - 1, b - 1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `table:visibility` of `table:table-row` and `table:table-column`
+/// (`collapse`, or `filter` for a filtered-out row).
+fn ods(part: impl Read, names: &[String], out: &mut [Hidden]) {
+    let mut at = OdsAt::default();
+    windows(part, |xml| at.tags(xml, names, out));
+}
+
+/// Where the reading of `content.xml` has got to.
+#[derive(Default)]
+struct OdsAt {
+    sheet: Option<usize>,
+    depth: usize,
+    row: usize,
+    column: usize,
+}
+
+impl OdsAt {
+    fn tags(&mut self, xml: &[u8], names: &[String], out: &mut [Hidden]) {
+        for at in find(xml, b"<") {
+            let rest = &xml[at + 1..];
+            if rest.starts_with(b"/table:table>") {
+                self.depth = self.depth.saturating_sub(1);
+                continue;
+            }
+            let is = |name: &[u8]| {
+                rest.strip_prefix(name)
+                    .is_some_and(|r| r.first().is_some_and(|b| b" \t\r\n/>".contains(b)))
+            };
+            let (table, is_row) = (is(b"table:table"), is(b"table:table-row"));
+            if !(table || is_row || is(b"table:table-column")) {
+                continue;
+            }
+            let Some((_, attributes)) = tag(xml, at) else {
+                continue;
+            };
+            if table {
+                self.depth += 1;
+                if self.depth == 1 {
+                    let name = value(&attributes, "table:name");
+                    self.sheet = names.iter().position(|n| Some(n.as_str()) == name);
+                    (self.row, self.column) = (0, 0);
+                }
+                continue;
+            }
+            // A table inside a cell is not the sheet's grid.
+            let (1, Some(sheet)) = (self.depth, self.sheet) else {
+                continue;
+            };
+            let (index, limit, repeat) = if is_row {
+                (&mut self.row, MAX_SHEET_ROWS, "table:number-rows-repeated")
+            } else {
+                (
+                    &mut self.column,
+                    MAX_SHEET_COLS,
+                    "table:number-columns-repeated",
+                )
+            };
+            let count = value(&attributes, repeat)
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(1)
+                .clamp(1, limit);
+            if matches!(
+                value(&attributes, "table:visibility"),
+                Some("collapse" | "filter")
+            ) && *index < limit
+            {
+                let last = (*index + count - 1).min(limit - 1);
+                let ranges = if is_row {
+                    &mut out[sheet].rows
+                } else {
+                    &mut out[sheet].columns
+                };
+                push(ranges, *index, last);
+            }
+            *index = index.saturating_add(count);
+        }
+    }
+}
+
+fn le16(b: &[u8], at: usize) -> Option<usize> {
+    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize)
+}
+
+fn le32(b: &[u8], at: usize) -> Option<usize> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize)
+}
+
+/// BIFF12: `BrtRowHdr` (0, `fDyZero`) and `BrtColInfo` (60, `fHidden`).
+fn xlsb(mut part: impl Read, hidden: &mut Hidden) {
+    // A record's type and size are 7 bits a byte, high bit set on all but the
+    // last: at most 2 and 4 bytes.
+    fn number(part: &mut impl Read, max: usize) -> Option<usize> {
+        let mut n = 0;
+        for i in 0..max {
+            let mut byte = [0];
+            part.read_exact(&mut byte).ok()?;
+            n |= ((byte[0] & 0x7f) as usize) << (7 * i);
+            if byte[0] & 0x80 == 0 {
+                break;
+            }
+        }
+        Some(n)
+    }
+    let mut record = Vec::new();
+    while let (Some(kind), Some(len)) = (number(&mut part, 2), number(&mut part, 4)) {
+        // Both records say all that is read here in their first 20 bytes.
+        record.clear();
+        let head = len.min(20) as u64;
+        if part.by_ref().take(head).read_to_end(&mut record).is_err()
+            || std::io::copy(
+                &mut part.by_ref().take(len as u64 - head),
+                &mut std::io::sink(),
+            )
+            .is_err()
+        {
+            break;
+        }
+        match kind {
+            0 if record.get(11).is_some_and(|f| f & 0x10 != 0) => {
+                if let Some(r) = le32(&record, 0).filter(|&r| r < MAX_SHEET_ROWS) {
+                    push(&mut hidden.rows, r, r);
+                }
+            }
+            60 if record.get(16).is_some_and(|f| f & 1 != 0) => {
+                if let (Some(a), Some(b)) = (le32(&record, 0), le32(&record, 4)) {
+                    let b = b.min(MAX_SHEET_COLS - 1);
+                    if a <= b {
+                        push(&mut hidden.columns, a, b);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The records of a BIFF stream from `at`: id and body.
+fn biff(stream: &[u8], mut at: usize) -> impl Iterator<Item = (usize, &[u8])> {
+    std::iter::from_fn(move || {
+        let (id, len) = (le16(stream, at)?, le16(stream, at.checked_add(2)?)?);
+        let body = stream.get(at + 4..at + 4 + len)?;
+        at += 4 + len;
+        Some((id, body))
+    })
+}
+
+/// BIFF8: `ROW` (`fDyZero`) and `COLINFO` (`fHidden`) of each sheet, found by
+/// the offsets in `BoundSheet8`, which lists them in the order calamine does.
+fn xls(data: &[u8], out: &mut [Hidden]) {
+    const BOF: usize = 0x0809;
+    const EOF: usize = 0x000A;
+    let Ok(mut file) = cfb::CompoundFile::open(std::io::Cursor::new(data)) else {
+        return;
+    };
+    let mut stream = Vec::new();
+    let read = ["Workbook", "Book"].iter().any(|name| {
+        file.open_stream(name)
+            .is_ok_and(|mut s| s.read_to_end(&mut stream).is_ok())
+    });
+    if !read {
+        return;
+    }
+    let offsets = biff(&stream, 0)
+        .take_while(|&(id, _)| id != EOF)
+        .filter(|&(id, _)| id == 0x0085)
+        .filter_map(|(_, body)| le32(body, 0));
+    for (at, hidden) in offsets.zip(out) {
+        // A chart drawn on the sheet is a substream of its own inside it.
+        let mut depth = 0usize;
+        for (id, body) in biff(&stream, at) {
+            match id {
+                BOF => depth += 1,
+                EOF => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                0x0208 if depth == 1 && body.get(12).is_some_and(|f| f & 0x20 != 0) => {
+                    if let Some(r) = le16(body, 0) {
+                        push(&mut hidden.rows, r, r);
+                    }
+                }
+                0x007D if depth == 1 && body.get(8).is_some_and(|f| f & 1 != 0) => {
+                    if let (Some(a), Some(b)) = (le16(body, 0), le16(body, 2)) {
+                        let b = b.min(MAX_SHEET_COLS - 1);
+                        if a <= b {
+                            push(&mut hidden.columns, a, b);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binary_records_mark_rows_and_columns() {
+        // BrtRowHdr for row 3 with fDyZero, BrtColInfo for columns 1..=2.
+        let mut bin = vec![0, 12, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10];
+        bin.extend([60, 18, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
+        let mut hidden = Hidden::default();
+        xlsb(&bin[..], &mut hidden);
+        assert_eq!(hidden.rows, [(2, 2)]);
+        assert_eq!(hidden.column_names(), ["B:C"]);
+    }
+
+    #[test]
+    fn a_hidden_row_past_the_first_window_is_found() {
+        let mut xml = b"<sheetData>".to_vec();
+        for r in 1..60_000 {
+            let flag = if r % 20_000 == 0 { " hidden=\"1\"" } else { "" };
+            xml.extend(format!("<row r=\"{r}\"{flag}><c><v>hidden</v></c></row>").bytes());
+        }
+        let mut hidden = Hidden::default();
+        ooxml(&xml[..], &mut hidden);
+        assert_eq!(hidden.row_names(), ["20000", "40000"]);
+    }
+}

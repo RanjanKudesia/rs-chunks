@@ -1090,6 +1090,21 @@ pub fn stamp_skipped_sheets(chunks: &mut [XlsxChunkRecord], skipped: &[String]) 
     }
 }
 
+/// Mark the chunk just pushed with what is hidden among the rows it shows and
+/// its `col_count` columns from `first_col`.
+pub(super) fn stamp_last(
+    chunks: &mut [XlsxChunkRecord],
+    sheet: &super::book::BookSheet,
+    rows: Vec<usize>,
+    first_col: usize,
+    col_count: usize,
+) {
+    if let Some(chunk) = chunks.last_mut() {
+        let columns = first_col..=first_col + col_count.saturating_sub(1);
+        sheet.hidden.stamp(&mut chunk.metadata, rows, columns);
+    }
+}
+
 /// `chunk_index` counts within a sheet: a further table of the same sheet goes
 /// on from the chunks of the ones before it.
 pub(super) fn continued_index(chunks: &[XlsxChunkRecord], sheet: &super::book::BookSheet) -> usize {
@@ -1138,6 +1153,7 @@ pub(crate) fn build_row_chunks(
         }
 
         let mut title = Title::of(&rows, base_row_index);
+        let base_col = range.start().map_or(0, |(_, col)| col as usize);
         let base_row_index = base_row_index + title.skip;
         let rows = &rows[title.skip..];
         let header_row_index = detect_header_row(rows);
@@ -1164,7 +1180,8 @@ pub(crate) fn build_row_chunks(
                 let first_row_index = pending_rows[0].0;
                 let actual_row_count = pending_rows.len();
                 let mut content = content;
-                title.prefix(&mut content);
+                let mut shown = title.prefix(&mut content);
+                shown.extend(pending_rows.iter().map(|r| r.0));
                 chunks.push(XlsxChunkRecord {
                     content,
                     content_type: CT_ROW.to_string(),
@@ -1180,6 +1197,7 @@ pub(crate) fn build_row_chunks(
                         "chunk_index": chunk_index,
                     }),
                 });
+                stamp_last(&mut chunks, sheet, shown, base_col, col_count);
                 pending_rows.clear();
                 chunk_index += 1;
             }
@@ -1190,7 +1208,8 @@ pub(crate) fn build_row_chunks(
             let first_row_index = pending_rows[0].0;
             let actual_row_count = pending_rows.len();
             let mut content = content;
-            title.prefix(&mut content);
+            let mut shown = title.prefix(&mut content);
+            shown.extend(pending_rows.iter().map(|r| r.0));
             chunks.push(XlsxChunkRecord {
                 content,
                 content_type: CT_ROW.to_string(),
@@ -1206,6 +1225,7 @@ pub(crate) fn build_row_chunks(
                     "chunk_index": chunk_index,
                 }),
             });
+            stamp_last(&mut chunks, sheet, shown, base_col, col_count);
         }
     }
     // Every selected sheet failed to read: this is not an empty workbook,

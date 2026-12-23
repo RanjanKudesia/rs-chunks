@@ -1439,6 +1439,24 @@
           },
           "description": "Named cell ranges (ODS)."
         },
+        "hidden": {
+          "enum": ["hidden", "very_hidden"],
+          "description": "The sheet is not shown."
+        },
+        "hidden_rows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Hidden or filtered-out rows, numbered from 1: \"3\", \"5:9\"."
+        },
+        "hidden_columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Hidden columns by letter: \"B\", \"D:F\"."
+        },
         "print_areas": {
           "type": "array",
           "items": {

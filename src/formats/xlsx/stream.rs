@@ -28,6 +28,7 @@ use super::common::{
     open_spreadsheet_from_bytes, read_worksheet_range, row_is_empty_public, serialize_row_kv,
     serialize_row_values_public, Title, XlsxChunkRecord, CT_ROW, CT_SLIDING_WINDOW,
 };
+use super::hidden::Hidden;
 
 // ── Pre-parsed sheet data (row / sliding_window state machines) ───────────────
 
@@ -40,6 +41,8 @@ struct SheetData {
     data_rows: Vec<(usize, Vec<Data>)>,
     /// Text above the table, put before the first chunk's rows.
     title: Title,
+    hidden: Hidden,
+    base_col: usize,
 }
 
 fn row_slice_owned(row: &[Data], col_count: usize) -> Vec<Data> {
@@ -80,6 +83,7 @@ fn parse_sheets_for_streaming(
     let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
 
     let workbook_sheet_names = workbook.sheet_names().to_vec();
+    let hidden = super::hidden::read(data, ext, workbook.sheets_metadata());
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {
@@ -129,6 +133,7 @@ fn parse_sheets_for_streaming(
             continue;
         }
 
+        let base_col = range.start().map_or(0, |(_, c)| c as usize);
         let title = Title::of(&rows, base_row_index);
         let base_row_index = base_row_index + title.skip;
         let rows = &rows[title.skip..];
@@ -158,6 +163,8 @@ fn parse_sheets_for_streaming(
             col_count,
             data_rows,
             title,
+            hidden: hidden.get(sheet_index).cloned().unwrap_or_default(),
+            base_col,
         });
     }
 
@@ -206,6 +213,7 @@ impl RowStreamState {
                 content,
                 first_row_index,
                 actual_row_count,
+                shown_rows,
                 sheet_name,
                 sheet_index,
                 headers,
@@ -227,10 +235,12 @@ impl RowStreamState {
                     .join("\n");
                 let first_row_index = group[0].0;
                 let actual_row_count = group.len();
+                let shown_rows: Vec<usize> = group.iter().map(|r| r.0).collect();
                 (
                     content,
                     first_row_index,
                     actual_row_count,
+                    shown_rows,
                     sheet.sheet_name.clone(),
                     sheet.sheet_index,
                     sheet.headers.clone(),
@@ -244,7 +254,9 @@ impl RowStreamState {
             self.chunk_index += 1;
 
             let mut content = content;
-            self.sheets[self.sheet_idx].title.prefix(&mut content);
+            let sheet = &mut self.sheets[self.sheet_idx];
+            let mut shown = sheet.title.prefix(&mut content);
+            shown.extend(shown_rows);
             let mut metadata = json!({
                     "sheet_name": sheet_name,
                     "sheet_index": sheet_index,
@@ -255,6 +267,8 @@ impl RowStreamState {
                     "actual_row_count": actual_row_count,
                     "chunk_index": chunk_index,
             });
+            let columns = sheet.base_col..=sheet.base_col + col_count.saturating_sub(1);
+            sheet.hidden.stamp(&mut metadata, shown, columns);
             metadata["skipped_sheets"] = json!(self.skipped_sheets);
             // A sheet's table block is numbered by the sheet (`json`).
             metadata["blocks"] = json!([sheet_index]);
@@ -305,6 +319,7 @@ impl SlidingWindowStreamState {
                 start_row,
                 end_row,
                 actual_row_count,
+                shown_rows,
                 sheet_name,
                 sheet_index,
                 headers,
@@ -327,11 +342,13 @@ impl SlidingWindowStreamState {
                 let start_row = window.first().map(|(i, _)| *i).unwrap_or(0);
                 let end_row = window.last().map(|(i, _)| *i).unwrap_or(start_row);
                 let actual_row_count = window.len();
+                let shown_rows: Vec<usize> = window.iter().map(|r| r.0).collect();
                 (
                     content,
                     start_row,
                     end_row,
                     actual_row_count,
+                    shown_rows,
                     sheet.sheet_name.clone(),
                     sheet.sheet_index,
                     sheet.headers.clone(),
@@ -348,7 +365,9 @@ impl SlidingWindowStreamState {
             self.chunk_index += 1;
 
             let mut content = content;
-            self.sheets[self.sheet_idx].title.prefix(&mut content);
+            let sheet = &mut self.sheets[self.sheet_idx];
+            let mut shown = sheet.title.prefix(&mut content);
+            shown.extend(shown_rows);
             let mut metadata = json!({
                     "sheet_name": sheet_name,
                     "sheet_index": sheet_index,
@@ -362,6 +381,8 @@ impl SlidingWindowStreamState {
                     "col_count": col_count,
                     "chunk_index": chunk_index,
             });
+            let columns = sheet.base_col..=sheet.base_col + col_count.saturating_sub(1);
+            sheet.hidden.stamp(&mut metadata, shown, columns);
             metadata["skipped_sheets"] = json!(self.skipped_sheets);
             // A sheet's table block is numbered by the sheet (`json`).
             metadata["blocks"] = json!([sheet_index]);

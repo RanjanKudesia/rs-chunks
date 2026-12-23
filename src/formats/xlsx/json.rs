@@ -85,6 +85,9 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
         }
         sheets.push(Sheet {
             name: s.name.clone(),
+            hidden: s.hidden.sheet.clone(),
+            hidden_rows: s.hidden.row_names(),
+            hidden_columns: s.hidden.column_names(),
             error: s.range.as_ref().err().cloned(),
             tables: s
                 .tables

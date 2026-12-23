@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::common::{
     cell_to_string, detect_header_row, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, Title, XlsxChunkRecord, CT_SEMANTIC,
+    serialize_row_values_public, stamp_last, Title, XlsxChunkRecord, CT_SEMANTIC,
 };
 use crate::shared::MAX_SEMANTIC_CHARS;
 
@@ -184,6 +184,7 @@ pub fn build_semantic_chunks(
         }
 
         let mut title = Title::of(&rows, base_row_index);
+        let base_col = range.start().map_or(0, |(_, col)| col as usize);
         let base_row_index = base_row_index + title.skip;
         let rows = &rows[title.skip..];
         let header_row_index = detect_header_row(rows);
@@ -262,7 +263,8 @@ pub fn build_semantic_chunks(
                     let end_row = run.last().map(|(i, _)| *i).unwrap_or(start_row);
 
                     let mut content = join_run(run);
-                    title.prefix(&mut content);
+                    let mut shown = title.prefix(&mut content);
+                    shown.extend(run.iter().map(|r| r.0));
                     chunks.push(XlsxChunkRecord {
                         content,
                         content_type: CT_SEMANTIC.to_string(),
@@ -284,6 +286,7 @@ pub fn build_semantic_chunks(
                             "chunk_index": chunk_index,
                         }),
                     });
+                    stamp_last(&mut chunks, sheet, shown, base_col, col_count);
                     chunk_index += 1;
                 }
             }
@@ -304,7 +307,8 @@ pub fn build_semantic_chunks(
                     let end_row = run.last().map(|(row, _)| *row).unwrap_or(start_row);
 
                     let mut content = join_run(run);
-                    title.prefix(&mut content);
+                    let mut shown = title.prefix(&mut content);
+                    shown.extend(run.iter().map(|r| r.0));
                     chunks.push(XlsxChunkRecord {
                         content,
                         content_type: CT_SEMANTIC.to_string(),
@@ -326,6 +330,7 @@ pub fn build_semantic_chunks(
                             "chunk_index": chunk_index,
                         }),
                     });
+                    stamp_last(&mut chunks, sheet, shown, base_col, col_count);
 
                     chunk_index += 1;
                 }

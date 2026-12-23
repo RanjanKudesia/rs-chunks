@@ -9,8 +9,8 @@ use zip::ZipArchive;
 
 use super::common::{
     cell_to_string, detect_contiguous_regions, header_below_title, parse_range_ref,
-    row_is_empty_public, serialize_row_kv, serialize_row_values_public, Title, XlsxChunkRecord,
-    CT_TABLE,
+    row_is_empty_public, serialize_row_kv, serialize_row_values_public, stamp_last, Title,
+    XlsxChunkRecord, CT_TABLE,
 };
 
 #[derive(Debug, Clone)]
@@ -501,7 +501,8 @@ pub fn build_table_chunks(
                     .map(|(_, line)| line.as_str())
                     .collect::<Vec<_>>()
                     .join("\n");
-                title.prefix(&mut content);
+                let mut shown = title.prefix(&mut content);
+                shown.extend(part_rows.iter().map(|(row, _)| *row));
                 let row_count = part_rows.len();
                 let part_start_row = part_rows
                     .first()
@@ -530,6 +531,7 @@ pub fn build_table_chunks(
                         "split_part": if is_split { Some(split_part) } else { None::<usize> },
                     }),
                 });
+                stamp_last(&mut chunks, sheet, shown, table.start_col, col_count);
                 chunk_index += 1;
             }
         }

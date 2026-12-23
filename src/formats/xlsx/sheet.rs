@@ -3,7 +3,7 @@ use serde_json::json;
 
 use super::common::{
     cell_to_string, detect_header_row, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, split_lines_below, Title, XlsxChunkRecord, CT_SHEET,
+    serialize_row_values_public, split_lines_below, stamp_last, Title, XlsxChunkRecord, CT_SHEET,
 };
 
 fn row_slice_with_fill(row: &[Data], col_count: usize) -> Vec<Data> {
@@ -81,15 +81,19 @@ pub fn build_sheet_chunks(
             continue;
         }
 
-        let base_row = range.start().map_or(0, |(r, _)| r as usize);
+        let (base_row, base_col) = range
+            .start()
+            .map_or((0, 0), |(r, c)| (r as usize, c as usize));
         let mut title = Title::of(&rows, base_row);
+        let base_row = base_row + title.skip;
         let rows = &rows[title.skip..];
         let header_row_index = detect_header_row(rows);
         let headers = build_headers(rows, header_row_index, col_count);
         let data_start_row = header_row_index.map_or(0, |idx| idx + 1);
 
         let mut data_lines: Vec<String> = Vec::new();
-        for row in rows.iter().skip(data_start_row) {
+        let mut line_rows: Vec<usize> = Vec::new();
+        for (row_index, row) in rows.iter().enumerate().skip(data_start_row) {
             let values = row_slice_with_fill(row, col_count);
             if skip_empty_rows && row_is_empty_public(&values) {
                 continue;
@@ -100,6 +104,7 @@ pub fn build_sheet_chunks(
                 serialize_row_values_public(&values, col_count)
             };
             data_lines.push(line);
+            line_rows.push(base_row + row_index);
         }
 
         // F2 guard: if the only content was consumed as a header (e.g. a single
@@ -109,6 +114,7 @@ pub fn build_sheet_chunks(
                 let values = row_slice_with_fill(hrow, col_count);
                 if !row_is_empty_public(&values) {
                     data_lines.push(serialize_row_values_public(&values, col_count));
+                    line_rows.extend(header_row_index.map(|i| base_row + i));
                 }
             }
         }
@@ -117,13 +123,15 @@ pub fn build_sheet_chunks(
         let split_parts = split_lines_below(data_lines, max_chunk_chars, title.reserved());
         let is_split = split_parts.len() > 1;
 
+        let mut line_rows = line_rows.into_iter();
         for (split_part, part) in split_parts.into_iter().enumerate() {
             if part.is_empty() {
                 continue;
             }
             let row_count = part.len();
             let mut content = part.join("\n");
-            title.prefix(&mut content);
+            let mut shown = title.prefix(&mut content);
+            shown.extend(line_rows.by_ref().take(row_count));
 
             chunks.push(XlsxChunkRecord {
                 content,
@@ -142,6 +150,7 @@ pub fn build_sheet_chunks(
                     "split_part": if is_split { Some(split_part) } else { None::<usize> },
                 }),
             });
+            stamp_last(&mut chunks, sheet, shown, base_col, col_count);
             chunk_index += 1;
         }
     }

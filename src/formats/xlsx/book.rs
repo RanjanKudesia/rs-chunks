@@ -16,6 +16,7 @@ use super::common::{
     get_named_table_names_for_sheet, get_ods_named_ranges_for_sheet, open_spreadsheet_from_bytes,
     read_worksheet_range, OdsNamedRange,
 };
+use super::hidden::Hidden;
 use super::page_aware::PrintAreasBySheet;
 use super::table_region::TableInfo;
 
@@ -48,6 +49,7 @@ pub(crate) struct BookSheet {
     pub table_names: Result<Vec<String>, String>,
     /// `_xlnm.Print_Area`, when the sheet has one.
     pub print_areas: Option<Vec<(usize, usize, usize, usize)>>,
+    pub hidden: Hidden,
 }
 
 pub(crate) struct Book {
@@ -66,6 +68,7 @@ impl Book {
         let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
         let mut budget = super::grid::GridBudget::default();
         let names = workbook.sheet_names().to_vec();
+        let mut hidden = super::hidden::read(data, ext, workbook.sheets_metadata()).into_iter();
         let mut archive = if needs.tables {
             zip::ZipArchive::new(std::io::Cursor::new(data.to_vec())).ok()
         } else {
@@ -100,6 +103,7 @@ impl Book {
                     Ok(Vec::new())
                 },
                 print_areas: print_areas.remove(&i),
+                hidden: hidden.next().unwrap_or_default(),
             })
             .collect();
         Ok(Book {
