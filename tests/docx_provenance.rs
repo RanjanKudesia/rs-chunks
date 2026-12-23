@@ -192,3 +192,83 @@ fn every_mode_returns_every_block_in_order() {
         }
     }
 }
+
+fn body_words(s: &str) -> Vec<String> {
+    s.replace(['*', '\\', '~'], "")
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// A block's words in reading order. A cell's text already holds its nested
+/// blocks'.
+fn block_words(b: &serde_json::Value, out: &mut Vec<String>) {
+    let list = |k: &str| b[k].as_array().into_iter().flatten();
+    out.extend(body_words(b["text"].as_str().unwrap_or("")));
+    list("items").for_each(|i| block_words(i, out));
+    for cell in list("rows").flat_map(|r| r["cells"].as_array().into_iter().flatten()) {
+        match cell["text"].as_str() {
+            Some(t) if !t.is_empty() => out.extend(body_words(t)),
+            _ => cell["blocks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .for_each(|n| block_words(n, out)),
+        }
+    }
+    list("blocks").for_each(|n| block_words(n, out));
+}
+
+/// Over every Word fixture: the words of the document's body are all in each
+/// mode's chunks, in document order, with and without pictures listed.
+#[test]
+fn chunks_hold_the_body_words_in_order() {
+    use chunks_rs::formats::docx;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../test_files");
+    let files: Vec<_> = ["docx", "docx_synthetic", "docm", "dotx", "dotm"]
+        .iter()
+        .flat_map(|d| std::fs::read_dir(root.join(d)).into_iter().flatten())
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    let mut failures = Vec::new();
+    for path in files {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(json) = docx::to_json_from_bytes(&bytes) else {
+            continue;
+        };
+        let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let mut want = Vec::new();
+        for b in doc["blocks"].as_array().unwrap() {
+            block_words(b, &mut want);
+        }
+        for mode in [
+            "default",
+            "section",
+            "semantic",
+            "sentence",
+            "page_aware",
+            "sliding_window",
+        ] {
+            let plain = docx::chunk_from_bytes(&bytes, mode, 3, 1, 3, 15);
+            let images = docx::chunk_with_images_from_bytes(&bytes, mode, 3, 1, 3, 15);
+            for (what, chunks) in [("", plain.ok()), (" with images", images.ok().map(|c| c.0))] {
+                let Some(chunks) = chunks else { continue };
+                let mut got = chunks
+                    .iter()
+                    .filter(|c| c.metadata.get("image_name").is_none())
+                    .flat_map(|c| body_words(&c.content));
+                if let Some(w) = want.iter().find(|w| !got.any(|g| g == **w)) {
+                    failures.push(format!(
+                        "{} {mode}{what}: {w:?} lost or out of order",
+                        path.display()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
