@@ -275,8 +275,14 @@ impl Lower {
                 common,
                 alt,
                 blocks,
+                shape,
                 ..
             } => {
+                // A bare shape: the paragraph is there, with nothing to show.
+                if *shape {
+                    self.holder(common);
+                    return;
+                }
                 if let Some(rows) = blocks.iter().find_map(|b| match b {
                     Block::Table { rows, .. } => Some(rows),
                     _ => None,

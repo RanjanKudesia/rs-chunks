@@ -160,3 +160,20 @@ fn repeated_columns_are_bounded() {
     let md = chunks_rs::get_markdown_from_bytes(&odt, "a.odt").unwrap();
     assert!(md.len() < 40 << 20, "{}", md.len());
 }
+
+/// An image's alt text is what its author wrote, never the frame's name.
+#[test]
+fn a_frame_name_is_not_alt_text() {
+    let frame = |inside: &str| {
+        format!(
+            r#"<text:p><draw:frame draw:name="Image1"><draw:image xlink:href="Pictures/a.png"><text:p/></draw:image>{inside}</draw:frame></text:p>"#
+        )
+    };
+    let odt = build_odt(&format!(
+        r#"<office:document-content xmlns:office="o" xmlns:text="t" xmlns:draw="d" xmlns:xlink="x" xmlns:svg="s"><office:body><office:text>{}{}</office:text></office:body></office:document-content>"#,
+        frame(""),
+        frame("<svg:desc>A red door</svg:desc>"),
+    ));
+    let md = chunks_rs::get_markdown_from_bytes(&odt, "a.odt").unwrap();
+    assert_eq!(md, "![](a.png)\n\n![A red door](a.png)");
+}

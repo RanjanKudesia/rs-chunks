@@ -420,8 +420,8 @@ fn a_drawing_with_no_words_survives_list_numbering() {
         r#"<w:p><w:r><w:t>Words before the list item.</w:t></w:r></w:p>
         <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{}</w:p>
         <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>{}</w:p>"#,
-        drawing(""),
-        drawing(""),
+        drawing(r#"<a:blip r:embed="rId1"/>"#),
+        drawing(r#"<a:blip r:embed="rId1"/>"#),
     );
     let (_, md, chunks) = read(&build(&body, None));
     assert_eq!(md.matches("[Image]").count(), 2, "{md}");
@@ -606,4 +606,30 @@ fn equations_read_in_linear_form() {
     assert!(md.contains("| a/b |"), "{md}");
     let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(doc["blocks"][0]["text"], text);
+}
+
+/// A shape shows nothing: no placeholder, and Word's automatic name is not alt
+/// text. The JSON keeps its `drawing` block. A description is shown.
+#[test]
+fn a_bare_shape_gives_no_placeholder() {
+    let shape = |attrs: &str| {
+        format!(
+            r#"<w:r><w:drawing><wp:inline><wp:docPr id="1" name="Rectangle 1" {attrs}/></wp:inline></w:drawing></w:r>"#
+        )
+    };
+    let body = format!(
+        r#"<w:p><w:r><w:t>Words beside a shape.</w:t></w:r>{}</w:p><w:p>{}</w:p><w:p>{}</w:p>"#,
+        shape(""),
+        shape(""),
+        shape(r#"descr="Flow of work""#),
+    );
+    let (json, md, chunks) = read(&build(&body, None));
+    assert_eq!(md, "Words beside a shape.\n\n[Image: Flow of work]");
+    for c in &chunks {
+        assert!(!c.concat().contains("Rectangle"), "{c:?}");
+    }
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let shapes = doc["blocks"].as_array().unwrap().iter();
+    let shapes: Vec<_> = shapes.filter(|b| b["shape"] == true).collect();
+    assert_eq!(shapes.len(), 2, "{json}");
 }

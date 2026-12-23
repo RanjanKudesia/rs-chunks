@@ -286,9 +286,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             if table_drawing_depth > 0 {
                                 table_charts.push((rid, table_pending_alt.clone()));
                             } else if in_paragraph && ps.drawing_depth > 0 {
+                                ps.drawing_shows = true;
                                 ps.charts.push((rid, ps.pending_alt.take()));
                             }
                         }
+                    }
+                    // A picture (embedded or linked), SmartArt or ink.
+                    b"blip" | b"relIds" | b"contentPart" if ps.drawing_depth > 0 => {
+                        ps.drawing_shows = true;
                     }
                     b"object" if !table_stack.is_empty() => {
                         table_page.get_or_insert(pager.content());
@@ -427,6 +432,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.is_list = false;
                         ps.list_level = 0;
                         ps.has_drawing = false;
+                        ps.shape = false;
                         ps.page_break = false;
                         ps.section_break = false;
                         ps.rendered_break = false;
@@ -510,12 +516,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         }
                     }
                 } else if qname_eq(name, b"drawing") && in_paragraph {
-                    ps.has_drawing = true;
                     ps.page.get_or_insert(pager.content());
                     if ps.drawing_depth == 0 {
                         // A shape's alt text must not pass to the next drawing.
                         ps.pending_alt = None;
-                        ps.drawings += 1;
+                        ps.drawing_shows = false;
                     }
                     ps.drawing_depth = ps.drawing_depth.saturating_add(1);
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
@@ -526,6 +531,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     // for the next blip rather than only for the paragraph's
                     // first image.
                     if let Some(alt) = harvest_image_alt(&e) {
+                        ps.drawing_shows = true;
                         if ps.image_alt.is_none() {
                             ps.image_alt = Some(alt.clone());
                         }
@@ -856,8 +862,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else if qname_eq(name, b"lastRenderedPageBreak") && in_paragraph {
                     ps.rendered_break = true;
                 } else if qname_eq(name, b"drawing") && in_paragraph {
-                    ps.has_drawing = true;
-                    ps.drawings += 1;
+                    ps.shape = true;
                     ps.page.get_or_insert(pager.content());
                 } else if (qname_eq(name, b"docPr") || qname_eq(name, b"cNvPr"))
                     && in_paragraph
@@ -867,6 +872,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     // for the next blip rather than only for the paragraph's
                     // first image.
                     if let Some(alt) = harvest_image_alt(&e) {
+                        ps.drawing_shows = true;
                         if ps.image_alt.is_none() {
                             ps.image_alt = Some(alt.clone());
                         }
@@ -1127,6 +1133,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                     ps.spans.append(&mut base);
                 } else if qname_eq(name, b"drawing") {
+                    if ps.drawing_depth == 1 {
+                        if ps.drawing_shows {
+                            ps.has_drawing = true;
+                            ps.drawings += 1;
+                        } else {
+                            ps.shape = true;
+                        }
+                    }
                     ps.drawing_depth = ps.drawing_depth.saturating_sub(1);
                     // Only unwind the table counter for drawings that actually
                     // opened inside a table — decrementing on every </w:drawing>
@@ -1345,6 +1359,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     chart: None,
                                     object: None,
                                     drawings: 0,
+                                    shape: false,
                                 });
                             }
                             let boxed = txbx_depth > 0;
@@ -1415,6 +1430,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 chart: None,
                                 object: ps.object.take(),
                                 drawings: ps.drawings,
+                                shape: ps.shape,
                             });
                         } else {
                             // Paragraph had soft line breaks — emit one block per segment.
@@ -1468,6 +1484,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     chart: None,
                                     object: if i == 0 { ps.object.take() } else { None },
                                     drawings: if i == 0 { ps.drawings } else { 0 },
+                                    shape: ps.shape && i == 0,
                                 });
                             }
                             // Clear shared fields after all sub-blocks are emitted.

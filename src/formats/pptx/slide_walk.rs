@@ -116,11 +116,11 @@ fn truthy(v: &str) -> bool {
     v == "1" || v == "true"
 }
 
-/// The picture's alt text: `descr`, else a `name` that is not a generic
-/// "Picture 3" / "Image 2" / "Graphic 1" / "Chart 4" / "Content Placeholder 6".
+/// The picture's alt text: `descr`, else `title`. Never `name`, which is the
+/// automatic "Picture 3".
 fn picture_alt(e: &BytesStart) -> Option<String> {
     let mut descr = None;
-    let mut name = None;
+    let mut title = None;
     for a in e.attributes().flatten() {
         let v = super::md_blocks::collapse_ws(&crate::entities::decode_attr(&a));
         if v.is_empty() {
@@ -128,24 +128,11 @@ fn picture_alt(e: &BytesStart) -> Option<String> {
         }
         match local(a.key.as_ref()) {
             b"descr" => descr = Some(v),
-            b"name" => name = Some(v),
+            b"title" => title = Some(v),
             _ => {}
         }
     }
-    descr.or_else(|| {
-        name.filter(|n| {
-            let l = n.to_ascii_lowercase();
-            ![
-                "picture ",
-                "image ",
-                "graphic ",
-                "chart ",
-                "content placeholder",
-            ]
-            .iter()
-            .any(|g| l.starts_with(g))
-        })
-    })
+    descr.or(title)
 }
 
 #[derive(Default)]

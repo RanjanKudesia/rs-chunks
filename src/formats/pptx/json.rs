@@ -251,6 +251,7 @@ impl Builder {
                 alt: None,
                 object: None,
                 blocks,
+                shape: false,
             });
         }
         for rows in &s.charts {
@@ -282,6 +283,7 @@ impl Builder {
                 alt: None,
                 object: None,
                 blocks: vec![table],
+                shape: false,
             });
         }
         owners

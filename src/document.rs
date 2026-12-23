@@ -375,6 +375,10 @@ pub enum Block {
         /// SmartArt's text.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         blocks: Vec<Block>,
+        /// A bare shape: no picture, content or description, so Markdown and
+        /// chunks show no placeholder for it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        shape: bool,
     },
     Code {
         #[serde(flatten)]

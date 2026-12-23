@@ -228,6 +228,9 @@ pub(super) struct DocxBlock {
     pub object: Option<String>,
     /// `<w:drawing>` and `<w:object>` elements in the paragraph.
     pub drawings: u32,
+    /// Holds a drawing that shows nothing (a bare shape): no placeholder, but
+    /// the JSON keeps its `drawing` block.
+    pub shape: bool,
 }
 
 /// A chart referenced by a `<c:chart r:id>`; `block_api::resolve_charts` fills
@@ -277,6 +280,7 @@ impl DocxBlock {
             chart: None,
             object: None,
             drawings: 0,
+            shape: false,
         }
     }
 }

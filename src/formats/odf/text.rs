@@ -132,8 +132,12 @@ struct Walker {
     ordered_stack: Vec<bool>,
     /// Numbers and indents list items so nested ones stay nested.
     list: MdList,
-    /// `draw:name` of the frame currently being walked, used as image alt text.
-    pending_frame_name: Option<String>,
+    /// The open frame's picture: its block and file name.
+    image: Option<(usize, String)>,
+    /// The frame's `svg:title` / `svg:desc` text, and whether one is open.
+    description: String,
+    in_description: bool,
+    in_frame: bool,
     /// Original basename → hashed image key, from the container.
     image_names: std::collections::HashMap<String, String>,
     /// `<text:list-style>` name -> numbers its items.
@@ -186,7 +190,10 @@ impl Walker {
             in_list_item: false,
             ordered_stack: Vec::new(),
             list: MdList::default(),
-            pending_frame_name: None,
+            image: None,
+            description: String::new(),
+            in_description: false,
+            in_frame: false,
             image_names: std::collections::HashMap::new(),
             list_styles: std::collections::HashMap::new(),
             tables: Vec::new(),
@@ -459,17 +466,20 @@ pub fn content_to_markdown(
                         // stripper itself and survives intact. It also makes
                         // get_markdown correct, and points at the hashed key the
                         // caller gets back from list_images. (#53)
-                        let alt = w.pending_frame_name.take().unwrap_or_default();
                         let href = attr(&e, b"xlink:href").unwrap_or_default();
                         let base = href.rsplit('/').next().unwrap_or(&href).to_string();
                         let name = w.image_names.get(&base).cloned().unwrap_or(base);
-                        w.blocks.push(format!("![{}]({})", mark(alt.trim()), name));
+                        w.image = Some((w.blocks.len(), name.clone()));
+                        w.blocks.push(format!("![]({name})"));
                     }
                     b"frame" => {
-                        // `draw:name` is the closest thing ODF gives an image to
-                        // alt text.
-                        w.pending_frame_name = attr(&e, b"draw:name");
+                        w.in_frame = true;
+                        w.image = None;
+                        w.description.clear();
                     }
+                    // What the author wrote about the frame. `draw:name` is an
+                    // automatic "Image1", so it is not alt text.
+                    b"title" | b"desc" if w.in_frame => w.in_description = true,
                     b"list" => {
                         w.list_depth += 1;
                         // A nested list usually omits the style name and
@@ -510,6 +520,23 @@ pub fn content_to_markdown(
                 let name = e.name();
                 match local(name.as_ref()) {
                     b"p" | b"h" => w.flush_paragraph(),
+                    b"title" | b"desc" => {
+                        w.in_description = false;
+                        w.description.push(' ');
+                    }
+                    b"frame" => {
+                        let alt = collapse_ws(&w.description);
+                        w.description.clear();
+                        w.in_frame = false;
+                        match w.image.take() {
+                            Some((at, name)) if !alt.is_empty() => {
+                                w.blocks[at] = format!("![{}]({name})", mark(&alt));
+                            }
+                            // No picture to carry it: it stays as words.
+                            None => w.push_text(&alt),
+                            _ => {}
+                        }
+                    }
                     b"a" => {
                         if let Some((href, start)) = w.link.take() {
                             if start <= w.text.len()
@@ -581,7 +608,10 @@ pub fn content_to_markdown(
                 let decoded = t.decode().unwrap_or_default();
                 if !decoded.is_empty() {
                     let txt = decode_entities(&decoded);
-                    w.push_text(&txt);
+                    match w.in_description {
+                        true => w.description.push_str(&txt),
+                        false => w.push_text(&txt),
+                    }
                 }
             }
             Ok(Event::Eof) => {
