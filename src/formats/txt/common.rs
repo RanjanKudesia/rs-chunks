@@ -282,8 +282,16 @@ fn is_all_caps_non_heading(line: &str, alpha: &str) -> bool {
         return true;
     }
 
+    // One full-stopped word is a book's way to print a title (`ETYMOLOGY.`);
+    // a roman numeral (`II.`) is printed above the title it belongs to.
+    let word = t.strip_suffix('.').unwrap_or("");
+    let titled = word.len() > 3
+        && word.bytes().all(|b| b.is_ascii_uppercase())
+        && !word.bytes().all(|b| b"IVXLCDM".contains(&b));
+
     // `# TITLE.` says it is a heading itself.
-    !t.starts_with('#')
+    !titled
+        && !t.starts_with('#')
         && t.trim_end_matches(['"', '\'', ')', ']', '”', '’', '»'])
             .ends_with(['.', '!', '?', ',', ';', '。', '！', '？'])
 }
@@ -741,10 +749,7 @@ mod all_caps_tests {
             "I.",
             "II.",
             "III.",
-            // Sentence punctuation, so a sentence: Moby Dick's two
-            // full-stopped titles read as paragraphs for it.
-            "ETYMOLOGY.",
-            "EXTRACTS.",
+            "XVIII.",
         ] {
             assert!(!is_heading(line), "{line:?} must not be a heading");
         }
@@ -758,6 +763,8 @@ mod all_caps_tests {
             "THE ECONOMICS OF OPEN SOURCE SOFTWARE",
             "EXECUTIVE SUMMARY",
             "A SCANDAL IN BOHEMIA",
+            "ETYMOLOGY.",
+            "EXTRACTS.",
             "CONTENTS",
             "INTRODUCTION",
             "WARNING",

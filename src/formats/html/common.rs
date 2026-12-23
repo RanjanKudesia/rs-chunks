@@ -786,7 +786,12 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
         }
         let block_type = tag_to_block_type(&tag.name);
         let (own, sectioning) = region_of(&html[i..tag.end], &tag.name, &open);
-        let inner = own.or(region);
+        // `<main>` is content by definition, even after a `<nav>` left open.
+        let inner = if tag.name == "main" {
+            None
+        } else {
+            own.or(region)
+        };
         let Some(block_type) = block_type else {
             // A plain element is followed too when it could be taken for the
             // close of one that matters.

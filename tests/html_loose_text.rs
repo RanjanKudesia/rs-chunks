@@ -340,3 +340,17 @@ fn page_chrome_is_labelled_and_kept_apart() {
         ]
     );
 }
+
+/// A `<nav>` nobody closed does not turn the page's content into a menu.
+#[test]
+fn an_unclosed_nav_does_not_swallow_the_content() {
+    let p = html_file(
+        "chrome_unclosed.html",
+        "<div><nav>Home</div><main><p>The content.</p></main>",
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&chunks_rs::get_json(p.to_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(doc["blocks"][0]["region"], "navigation");
+    assert_eq!(doc["blocks"][1]["text"], "The content.");
+    assert!(doc["blocks"][1].get("region").is_none(), "{doc}");
+}
