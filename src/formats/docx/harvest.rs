@@ -3,15 +3,11 @@
 use super::xml_text::qname_eq;
 
 /// Pull author-provided alt text from a `<wp:docPr>` or `<pic:cNvPr>` start /
-/// empty event. Attributes are read in priority order so the most descriptive
-/// value wins: `descr` (the "Alt text — Description" field in Word) →
-/// `title` (the "Alt text — Title" field) → `name` (the auto-generated image
-/// name like `"Picture 3"`, only useful as a last-resort fallback).
-/// Returns `None` when no non-empty attribute is found.
+/// empty event: `descr` (Word's "Alt text" description), else `title`. Never
+/// `name`, which is the automatic "Picture 3" / "Rectangle 1".
 pub(super) fn harvest_image_alt(e: &quick_xml::events::BytesStart<'_>) -> Option<String> {
     let mut descr: Option<String> = None;
     let mut title: Option<String> = None;
-    let mut name: Option<String> = None;
     for attr in e.attributes().flatten() {
         // Decoded: alt text is prose, and Word escapes its line breaks as
         // `&#xA;` (all_round.docx) and ampersands as `&amp;`.
@@ -23,20 +19,9 @@ pub(super) fn harvest_image_alt(e: &quick_xml::events::BytesStart<'_>) -> Option
             descr.get_or_insert(value);
         } else if qname_eq(attr.key, b"title") {
             title.get_or_insert(value);
-        } else if qname_eq(attr.key, b"name") {
-            // Skip auto-generated names like "Picture 1" / "Image 3" —
-            // they add noise without semantic value.
-            let lower = value.to_ascii_lowercase();
-            let looks_generic = lower.starts_with("picture ")
-                || lower.starts_with("image ")
-                || lower.starts_with("graphic ")
-                || lower.starts_with("chart ");
-            if !looks_generic {
-                name.get_or_insert(value);
-            }
         }
     }
-    descr.or(title).or(name)
+    descr.or(title)
 }
 
 /// Pull the `w:id` attribute from a `<w:footnoteReference>` or

@@ -2,10 +2,12 @@
 //! picture slots, exactly as `stream_walker` builds them from the XML.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::document::{Block, Cell, Row};
+use crate::shared::{repeated, MAX_REPEATED_BYTES};
 
-use super::table_render::{render_table_inline, render_table_markdown, TableState};
+use super::table_render::{render_table_inline, render_table_markdown, TableState, MAX_COLUMNS};
 
 /// Pictures in a table, in reading order (the order of each cell's blocks):
 /// `(slots, count)`. The walker lists each distinct picture once but counts
@@ -37,7 +39,7 @@ pub(super) fn chart_text(alt: Option<&str>, title: Option<&str>, rows: &[Row]) -
         .map(str::trim)
         .filter(|a| !a.is_empty() && Some(*a) != title);
     let head: Vec<&str> = alt.into_iter().chain(title).collect();
-    let table = render_table_markdown(&grid(rows));
+    let table = render_table_markdown(&grid(rows, &mut { MAX_REPEATED_BYTES }));
     if head.is_empty() {
         table
     } else {
@@ -48,32 +50,37 @@ pub(super) fn chart_text(alt: Option<&str>, title: Option<&str>, rows: &[Row]) -
 /// The walker's markdown grid: a spanned cell repeated into every column it
 /// covers, a vertically merged cell repeated down its rows, nested tables
 /// flattened inline into their cell.
-pub(super) fn grid(rows: &[Row]) -> TableState {
+pub(super) fn grid(rows: &[Row], budget: &mut usize) -> TableState {
     let mut st = TableState::default();
     // Column -> (text, rows still covered below).
-    let mut down: HashMap<usize, (String, u32)> = HashMap::new();
+    let mut down: HashMap<usize, (Rc<str>, u32)> = HashMap::new();
     for row in rows {
-        let mut out: Vec<String> = Vec::new();
+        let before = (row.before as usize).min(MAX_COLUMNS);
+        let mut out: Vec<String> = vec![String::new(); before];
         let mut cells = row.cells.iter();
-        let mut col = 0usize;
+        let mut col = before;
         loop {
             if let Some((text, left)) = down.get_mut(&col).filter(|(_, n)| *n > 0) {
-                out.push(text.clone());
+                out.push(repeated(text, budget).unwrap_or_default());
                 *left -= 1;
                 col += 1;
                 continue;
             }
             let Some(c) = cells.next() else { break };
-            let text = cell_text(c);
-            for _ in 0..c.colspan.max(1) {
+            let text: Rc<str> = cell_text(c, budget).into();
+            // The JSON may come from anywhere: a span is bounded here too.
+            for i in 0..(c.colspan as usize).clamp(1, MAX_COLUMNS) {
                 if c.rowspan > 1 {
                     down.insert(col, (text.clone(), c.rowspan - 1));
                 }
-                out.push(text.clone());
+                out.push(match i {
+                    0 => text.to_string(),
+                    _ => repeated(&text, budget).unwrap_or_default(),
+                });
                 col += 1;
             }
         }
-        if !out.is_empty() {
+        if out.len() > before {
             st.header_row_flags.push(row.header);
             st.rows.push(out);
         }
@@ -83,7 +90,7 @@ pub(super) fn grid(rows: &[Row]) -> TableState {
 
 /// A cell as the walker reads it: its lines, with each nested table inline at
 /// the place `cell_line` names (after all the text when absent).
-fn cell_text(c: &Cell) -> String {
+fn cell_text(c: &Cell, budget: &mut usize) -> String {
     let lines: Vec<&str> = match c.text.as_str() {
         "" => Vec::new(),
         t => t.split('\n').collect(),
@@ -107,7 +114,7 @@ fn cell_text(c: &Cell) -> String {
     };
     for i in 0..=lines.len() {
         for (_, rows) in tables.iter().filter(|(at, _)| *at == i) {
-            let inline = render_table_inline(&grid(rows));
+            let inline = render_table_inline(&grid(rows, budget));
             if !inline.is_empty() {
                 space(&mut s);
                 s.push_str(&inline);

@@ -3,6 +3,7 @@
 
 pub(crate) mod odraw;
 pub(crate) mod ole_props;
+pub(crate) mod omml;
 pub(crate) mod ooxml_runs;
 pub(crate) mod opc_props;
 pub(crate) mod pipeline;

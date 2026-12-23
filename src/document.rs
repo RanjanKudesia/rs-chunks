@@ -43,6 +43,10 @@ fn basis_of<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 fn is_false(b: &bool) -> bool {
     !*b
 }
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 fn is_one(n: &u32) -> bool {
     *n == 1
 }
@@ -300,6 +304,10 @@ pub struct Cell {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Row {
+    /// Grid columns the row skips ahead of its first cell (DOCX
+    /// `w:gridBefore`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub before: u32,
     pub cells: Vec<Cell>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub header: bool,
@@ -371,6 +379,10 @@ pub enum Block {
         /// SmartArt's text.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         blocks: Vec<Block>,
+        /// A bare shape: no picture, content or description, so Markdown and
+        /// chunks show no placeholder for it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        shape: bool,
     },
     Code {
         #[serde(flatten)]
@@ -461,12 +473,12 @@ pub struct Comment {
     pub resolved: bool,
 }
 
-/// A tracked change. The document is the accepted view: an inserted run's
-/// text is in the blocks too, a deleted run's is only here.
+/// A tracked change. The document is the accepted view: inserted and moved-in
+/// text is in the blocks too, deleted and moved-away text is only here.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Revision {
-    /// `inserted` or `deleted`.
+    /// `inserted`, `deleted`, `moved_from` or `moved_to`.
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,

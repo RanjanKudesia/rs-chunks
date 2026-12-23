@@ -260,6 +260,7 @@ impl Builder {
                     .enumerate()
                     .filter(|(i, _)| !(header && *i == 1))
                     .map(|(i, l)| Row {
+                        before: 0,
                         cells: split_cells(l)
                             .into_iter()
                             .map(|c| Cell {

@@ -187,6 +187,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                         alt: c.alt.clone().filter(|a| !a.trim().is_empty()),
                         object: None,
                         blocks: inner,
+                        shape: false,
                     });
                 } else if let Some(t) = rich.and_then(|r| r.table.as_ref()) {
                     anchors.insert(idx, next_id);
@@ -321,9 +322,9 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
         // A drawing with no picture (chart, shape): every chunk mode marks it
         // with an image placeholder, so the document keeps it too.
         // An embedded object is one too, pictures beside it or not.
-        if b.has_drawing
-            && (b.images.is_empty() || b.object.is_some())
-            && matches!(b.kind, DocxBlockKind::Paragraph)
+        if let Some(shape) = b
+            .drawing_block()
+            .filter(|_| matches!(b.kind, DocxBlockKind::Paragraph))
         {
             let id = next_id;
             next_id += 1;
@@ -333,6 +334,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                 alt: b.image_alt.clone().filter(|a| !a.trim().is_empty()),
                 object: b.object.clone(),
                 blocks: Vec::new(),
+                shape,
             });
         }
         // Breaks sit between pages, so they carry no page of their own.

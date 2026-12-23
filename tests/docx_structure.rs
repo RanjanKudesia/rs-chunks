@@ -430,8 +430,8 @@ fn a_drawing_with_no_words_survives_list_numbering() {
         r#"<w:p><w:r><w:t>Words before the list item.</w:t></w:r></w:p>
         <w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>{}</w:p>
         <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>{}</w:p>"#,
-        drawing(""),
-        drawing(""),
+        drawing(r#"<a:blip r:embed="rId1"/>"#),
+        drawing(r#"<a:blip r:embed="rId1"/>"#),
     );
     let (_, md, chunks) = read(&build(&body, None));
     assert_eq!(md.matches("[Image]").count(), 2, "{md}");
@@ -595,4 +595,157 @@ fn aggregated_short_lines_are_cut_between_words_and_not_repeated() {
         .flat_map(|c| c.content.split_whitespace())
         .collect();
     assert_eq!(seen, words);
+}
+
+/// Moved text is in the document once, where it moved to; nothing inside a
+/// deletion or a move's source reaches the text, its tabs and breaks included.
+#[test]
+fn moved_and_deleted_text_is_annotations_only() {
+    let body = r#"<w:p><w:moveFrom w:author="Ana"><w:r><w:t>Moved words.</w:t><w:tab/><w:br/></w:r></w:moveFrom>
+        <w:r><w:t>Kept</w:t></w:r><w:del w:author="Ana"><w:r><w:tab/><w:br/></w:r></w:del><w:r><w:t> words.</w:t></w:r></w:p>
+        <w:p><w:moveTo w:author="Ana"><w:r><w:t>Moved words.</w:t></w:r></w:moveTo></w:p>"#;
+    let (json, md, chunks) = read(&build(body, None));
+    assert_eq!(md, "Kept words.\n\nMoved words.");
+    for c in &chunks {
+        assert_eq!(c.concat().matches("Moved words.").count(), 1, "{c:?}");
+    }
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        doc["annotations"]["revisions"],
+        serde_json::json!([
+            {"kind": "moved_from", "author": "Ana", "text": "Moved words.\t\n", "block": 0},
+            {"kind": "deleted", "author": "Ana", "text": "\t\n", "block": 0},
+            {"kind": "moved_to", "author": "Ana", "text": "Moved words.", "block": 1},
+        ])
+    );
+}
+
+/// A span covers no more columns than the table has, and no more than Word's
+/// 63 where the grid does not say.
+#[test]
+fn a_huge_grid_span_is_bounded() {
+    let table = |grid: &str| {
+        format!(
+            r#"<w:tbl>{grid}<w:tr><w:trPr><w:gridBefore w:val="4000000000"/></w:trPr><w:tc><w:tcPr><w:gridSpan w:val="3000000"/></w:tcPr><w:p><w:r><w:t>Spanned cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
+        )
+    };
+    let grid = "<w:tblGrid><w:gridCol/><w:gridCol w:w=\"1\"></w:gridCol></w:tblGrid>";
+    for (grid, columns) in [(grid, 2), ("", 63)] {
+        let (json, md, chunks) = read(&build(&table(grid), None));
+        assert_eq!(md.matches("Spanned cell").count(), columns, "{md}");
+        assert!(chunks.iter().all(|c| c.concat().len() < 6000));
+        assert!(json.contains(&format!("\"colspan\":{columns}")), "{json}");
+    }
+}
+
+/// Merged cells repeat their text; all the copies together are bounded.
+#[test]
+fn repeated_cell_text_is_bounded() {
+    let cell = |merge: &str, text: &str| {
+        format!("<w:tc><w:tcPr>{merge}</w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>")
+    };
+    let mut body = format!(
+        "<w:tbl><w:tr>{}</w:tr>",
+        cell("<w:vMerge w:val=\"restart\"/>", &"word ".repeat(20_000))
+    );
+    body += &format!("<w:tr>{}</w:tr>", cell("<w:vMerge/>", "")).repeat(2_000);
+    body += "</w:tbl>";
+    let data = build(&body, None);
+    let md = chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap();
+    assert!(md.len() < 20 << 20, "{}", md.len());
+    let json = chunks_rs::get_json_from_bytes(&data, "a.docx").unwrap();
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), md);
+}
+
+/// A row that starts past the first grid column keeps its vertical merges in
+/// their columns, from the file and from the JSON.
+#[test]
+fn a_merged_row_after_grid_before_reads_alike() {
+    let tc = |merge: &str, text: &str| {
+        format!("<w:tc><w:tcPr>{merge}</w:tcPr><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>")
+    };
+    let body = format!(
+        "<w:tbl><w:tblGrid><w:gridCol/><w:gridCol/><w:gridCol/></w:tblGrid><w:tr>{}{}{}</w:tr>\
+         <w:tr><w:trPr><w:gridBefore w:val=\"1\"/></w:trPr>{}{}</w:tr></w:tbl>",
+        tc("", "Name"),
+        tc("<w:vMerge w:val=\"restart\"/>", "Shared"),
+        tc("", "Notes"),
+        tc("<w:vMerge/>", ""),
+        tc("", "Last"),
+    );
+    let (json, md, _) = read(&build(&body, None));
+    assert_eq!(
+        md.trim(),
+        "| Name | Shared | Notes |\n| --- | --- | --- |\n|  | Shared | Last |"
+    );
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(doc["blocks"][0]["rows"][1]["before"], 1);
+}
+
+/// An equation reads in linear form, not as its letters run together.
+#[test]
+fn equations_read_in_linear_form() {
+    let r = |t: &str| format!("<m:r><m:t>{t}</m:t></m:r>");
+    let part = |name: &str, body: &str| format!("<m:{name}>{body}</m:{name}>");
+    let frac = |n: &str, d: &str| part("f", &(part("num", &r(n)) + &part("den", &r(d))));
+    let math = [
+        frac("p-v", "dg"),
+        r(", "),
+        part("sSup", &(part("e", &r("x")) + &part("sup", &r("2")))),
+        r(", "),
+        part("sSub", &(part("e", &r("a")) + &part("sub", &r("i+1")))),
+        r(", "),
+        part("rad", &(part("deg", "") + &part("e", &r("x")))),
+        r(", "),
+        part(
+            "d",
+            &(part("dPr", "<m:begChr m:val=\"[\"/><m:endChr m:val=\"]\"/>")
+                + &part("e", &frac("1", "2"))),
+        ),
+        r(", "),
+        part(
+            "nary",
+            &(part("naryPr", "<m:chr m:val=\"∑\"/>")
+                + &part("sub", &r("i=1"))
+                + &part("sup", &r("n"))
+                + &part("e", &r("i"))),
+        ),
+    ]
+    .concat();
+    let text = "Cost (p-v)/dg, x^2, a_(i+1), √(x), [1/2], ∑_(i=1)^n i done";
+    let body = format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Cost </w:t></w:r><m:oMathPara><m:oMath>{math}</m:oMath></m:oMathPara><w:r><w:t xml:space="preserve"> done</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><m:oMath>{}</m:oMath></w:p></w:tc></w:tr></w:tbl>"#,
+        frac("a", "b")
+    );
+    let (json, md, _) = read(&build(&body, None));
+    assert!(md.starts_with(text), "{md}");
+    assert!(md.contains("| a/b |"), "{md}");
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(doc["blocks"][0]["text"], text);
+}
+
+/// A shape shows nothing: no placeholder, and Word's automatic name is not alt
+/// text. The JSON keeps its `drawing` block. A description is shown.
+#[test]
+fn a_bare_shape_gives_no_placeholder() {
+    let shape = |attrs: &str| {
+        format!(
+            r#"<w:r><w:drawing><wp:inline><wp:docPr id="1" name="Rectangle 1" {attrs}/></wp:inline></w:drawing></w:r>"#
+        )
+    };
+    let body = format!(
+        r#"<w:p><w:r><w:t>Words beside a shape.</w:t></w:r>{}</w:p><w:p>{}</w:p><w:p>{}</w:p>"#,
+        shape(""),
+        shape(""),
+        shape(r#"descr="Flow of work""#),
+    );
+    let (json, md, chunks) = read(&build(&body, None));
+    assert_eq!(md, "Words beside a shape.\n\n[Image: Flow of work]");
+    for c in &chunks {
+        assert!(!c.concat().contains("Rectangle"), "{c:?}");
+    }
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let shapes = doc["blocks"].as_array().unwrap().iter();
+    let shapes: Vec<_> = shapes.filter(|b| b["shape"] == true).collect();
+    assert_eq!(shapes.len(), 2, "{json}");
 }

@@ -27,6 +27,8 @@ pub(super) struct ParsedDoc {
     pub fib: Fib,
     pub stylesheet: StyleSheet,
     pub props: Vec<ParagraphProp>,
+    /// Byte ranges of tracked deleted text.
+    deleted: Vec<(u32, u32)>,
 }
 
 /// Main-story paragraphs with their raw ordinals, plus the side stories.
@@ -48,7 +50,14 @@ impl ParsedDoc {
             fib.fc_plcf_papx,
             fib.lcb_plcf_papx,
         )?;
+        let deleted = super::images::deleted_ranges(
+            &word_doc,
+            &table,
+            fib.fc_plcf_bte_chpx,
+            fib.lcb_plcf_bte_chpx,
+        );
         Ok(ParsedDoc {
+            deleted,
             word_doc,
             table,
             fib,
@@ -67,7 +76,7 @@ impl ParsedDoc {
             cp_from,
             cp_to,
         )?;
-        let text = piece_table::reconstruct_from_pieces(&self.word_doc, &pieces);
+        let text = piece_table::reconstruct_without(&self.word_doc, &pieces, &self.deleted);
         let props = index_by_paragraph(&self.props, &pieces, &text);
         Ok((Story { text, props }, pieces))
     }

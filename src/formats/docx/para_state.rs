@@ -17,6 +17,11 @@ pub(super) struct ParaState {
     pub is_list: bool,
     pub list_level: u8,
     pub has_drawing: bool,
+    /// The open drawing shows something: a picture, a chart, SmartArt or a
+    /// description.
+    pub drawing_shows: bool,
+    /// The paragraph holds a drawing that shows nothing: a bare shape.
+    pub shape: bool,
     pub page_break: bool,
     pub section_break: bool,
     pub rendered_break: bool,

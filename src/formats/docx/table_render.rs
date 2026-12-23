@@ -1,5 +1,10 @@
 //! Table state accumulation and table -> Markdown pipe-table rendering.
 
+/// Word's own limit on a table's columns, and so on a span.
+pub(super) const MAX_COLUMNS: usize = 63;
+
+use crate::shared::row_width;
+
 /// Per-table accumulator used by [`parse_document_xml_blocks_streaming`].
 /// A stack of these supports nested tables.
 #[derive(Default)]
@@ -15,13 +20,15 @@ pub(super) struct TableState {
     /// column position so the rendered markdown stays correctly aligned and
     /// every column retains its group-header context.
     pub(super) cell_span: usize,
+    /// `<w:gridCol>`s declared: the table's real number of columns.
+    pub(super) grid_cols: usize,
     /// One flag per completed row indicating whether `<w:tblHeader/>` was
     /// present in its `<w:trPr>`.
     pub(super) header_row_flags: Vec<bool>,
     /// Cell content from the most recently completed row, indexed by column.
     /// Used to repeat content in vertically-merged continuation cells.
     /// The text of the merged cell each column is under, while it is under one.
-    pub(super) vmerge_col_content: Vec<Option<String>>,
+    pub(super) vmerge_col_content: Vec<Option<std::rc::Rc<str>>>,
     /// The outer table's picture list length and count when the current cell
     /// opened, to take back the pictures of a cell Word does not show.
     pub(super) pictures_mark: (usize, u32),
@@ -42,6 +49,14 @@ pub(super) struct TableState {
 }
 
 impl TableState {
+    /// The most columns a span can cover here.
+    pub(super) fn max_span(&self) -> usize {
+        match self.grid_cols {
+            0 => MAX_COLUMNS,
+            n => n.min(MAX_COLUMNS),
+        }
+    }
+
     /// Record a nested table or picture at this point of the current cell.
     pub(super) fn push_cell_block(&mut self, block: super::rich::CellBlock) {
         let started = !self.cell_raw.is_empty() && !self.cell_raw.ends_with('\n');
@@ -94,7 +109,7 @@ pub(super) fn render_table_markdown(state: &TableState) -> String {
     let mut out = String::new();
     for (i, row) in state.rows.iter().enumerate() {
         out.push('|');
-        for col in 0..max_cols {
+        for col in 0..row_width(row.len(), state.rows.len(), max_cols) {
             let cell = row.get(col).map(String::as_str).unwrap_or("");
             out.push(' ');
             out.push_str(&escape_md_cell(cell));

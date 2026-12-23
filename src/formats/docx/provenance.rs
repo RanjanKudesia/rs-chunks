@@ -40,6 +40,16 @@ impl DocxBlock {
         self.image_ids.get(k).copied().unwrap_or(self.json_id)
     }
 
+    /// The `drawing` block a paragraph has in the JSON, if it has one; `true`
+    /// for a bare shape.
+    pub(super) fn drawing_block(&self) -> Option<bool> {
+        if self.has_drawing {
+            (self.images.is_empty() || self.object.is_some()).then_some(false)
+        } else {
+            (self.shape && self.images.is_empty()).then_some(true)
+        }
+    }
+
     /// For the block's text, marker line included (`text_with_image_marker`).
     pub(super) fn prov(&self) -> Prov {
         let marked = self.kind == DocxBlockKind::Paragraph
@@ -110,7 +120,7 @@ pub(super) fn assign_ids(blocks: &mut [DocxBlock], mut ordered: impl FnMut(&Docx
         let media = match paragraph {
             false => 0,
             true => {
-                let drawing = b.has_drawing && (b.images.is_empty() || b.object.is_some());
+                let drawing = b.drawing_block().is_some();
                 b.images.len() + drawing as usize
             }
         };

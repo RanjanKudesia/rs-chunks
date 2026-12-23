@@ -31,6 +31,7 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         ids: HashMap::new(),
         top: 0,
         notes: &doc.annotations,
+        repeat_budget: crate::shared::MAX_REPEATED_BYTES,
     };
     for b in &doc.blocks {
         l.top = b.common().id;
@@ -57,6 +58,7 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
 }
 
 struct Lower<'a> {
+    repeat_budget: usize,
     out: Vec<DocxBlock>,
     /// Link "relationship id" -> URL. The JSON carries the URL itself, so the
     /// URL is its own id.
@@ -286,7 +288,7 @@ impl Lower<'_> {
             Block::Table { common, rows } => {
                 let mut t = DocxBlock::empty(DocxBlockKind::Table, common.location.page);
                 t.json_id = self.top;
-                t.text = render_table_markdown(&grid(rows));
+                t.text = render_table_markdown(&grid(rows, &mut self.repeat_budget));
                 t.pictures = table_images(rows, &mut t.images);
                 t.has_drawing = !t.images.is_empty();
                 if !t.text.is_empty() || t.has_drawing {
@@ -312,8 +314,14 @@ impl Lower<'_> {
                 common,
                 alt,
                 blocks,
+                shape,
                 ..
             } => {
+                // A bare shape: the paragraph is there, with nothing to show.
+                if *shape {
+                    self.holder(common);
+                    return;
+                }
                 if let Some(rows) = blocks.iter().find_map(|b| match b {
                     Block::Table { rows, .. } => Some(rows),
                     _ => None,

@@ -2,11 +2,48 @@
 //! bounded zip-entry reads.
 
 use quick_xml::escape::unescape;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read;
 use zip::ZipArchive;
 
+/// `xml` without its `<w:del>` and `<w:moveFrom>` elements: tracked text the
+/// document no longer has.
+fn without_removed(xml: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    let (mut kept, mut cursor) = (0, 0);
+    while let Some(rel) = xml[cursor..].find("<w:") {
+        let start = cursor + rel;
+        cursor = start + 3;
+        let Some(name) = ["del", "moveFrom"].into_iter().find(|n| {
+            xml[cursor..]
+                .strip_prefix(n)
+                .is_some_and(|r| r.starts_with([' ', '\t', '\r', '\n', '>']))
+        }) else {
+            continue;
+        };
+        let Some(open) = xml[cursor..].find('>').map(|i| cursor + i + 1) else {
+            break;
+        };
+        if xml[..open].ends_with("/>") {
+            continue;
+        }
+        let close = format!("</w:{name}>");
+        let end = xml[open..]
+            .find(&close)
+            .map_or(xml.len(), |i| open + i + close.len());
+        out.push_str(&xml[kept..start]);
+        (kept, cursor) = (end, end);
+    }
+    if kept == 0 {
+        return Cow::Borrowed(xml);
+    }
+    out.push_str(&xml[kept..]);
+    Cow::Owned(out)
+}
+
 pub(super) fn extract_text_from_xml(xml: &str) -> Result<String, String> {
+    let xml = &*without_removed(xml);
     let mut out = String::new();
     let mut cursor = 0usize;
 
@@ -190,5 +227,14 @@ pub(super) fn read_zip_entry<R: Read + std::io::Seek>(
         }
         Err(zip::result::ZipError::FileNotFound) => Ok(None),
         Err(e) => Err(format!("Failed to open {name}: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn deleted_and_moved_away_text_is_not_extracted() {
+        let xml = r#"<w:p><w:r><w:t>a</w:t></w:r><w:del w:id="1"><w:r><w:tab/><w:delText>x</w:delText></w:r></w:del><w:moveFrom w:id="2"><w:r><w:t>gone</w:t></w:r></w:moveFrom><w:r><w:t>b</w:t></w:r><w:moveFromRangeEnd w:id="2"/></w:p>"#;
+        assert_eq!(super::extract_text_from_xml(xml).unwrap(), "ab");
     }
 }

@@ -5,6 +5,31 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
+// ── Table bounds ──────────────────────────────────────────────────────────────
+
+/// What merged and repeated table cells may add to one document. A cell's text
+/// is written once freely; its copies come out of this.
+pub(crate) const MAX_REPEATED_BYTES: usize = 16 << 20;
+
+/// Another copy of a cell's text, or `None` once the document's copies have
+/// used up [`MAX_REPEATED_BYTES`].
+pub(crate) fn repeated(text: &str, budget: &mut usize) -> Option<String> {
+    // The 16 is what a copy costs beyond its text, an empty one included.
+    *budget = budget.checked_sub(text.len() + 16)?;
+    Some(text.to_string())
+}
+
+/// How many cells to write for a row of `len` in a table of `rows` rows, the
+/// widest `cols`: all of them, unless padding the short rows would dwarf the
+/// table's own content.
+pub(crate) fn row_width(len: usize, rows: usize, cols: usize) -> usize {
+    if rows.saturating_mul(cols) > 1_000_000 {
+        len
+    } else {
+        cols
+    }
+}
+
 // ── Stop-word list ────────────────────────────────────────────────────────────
 
 pub const STOPWORDS: &[&str] = &[

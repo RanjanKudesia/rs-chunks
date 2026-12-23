@@ -131,3 +131,70 @@ fn a_note_is_marked_in_the_text_and_defined_at_the_end() {
         "Body word[^1] and[^e1] more.\n\n[^1]: Foot one.\n\n[^e1]: End one."
     );
 }
+
+/// Deleted text, its author and date are in `annotations.revisions` only.
+#[test]
+fn tracked_changes_are_annotations_only() {
+    let odt = build_odt(
+        r#"<office:document-content xmlns:office="o" xmlns:text="t" xmlns:dc="d"><office:body><office:text>
+<text:tracked-changes>
+<text:changed-region text:id="ct1"><text:deletion><office:change-info><dc:creator>Q</dc:creator><dc:date>2026-01-01T00:00:00</dc:date></office:change-info><text:p>DELETEDWORDS were removed.</text:p></text:deletion></text:changed-region>
+<text:changed-region text:id="ct2"><text:insertion><office:change-info><dc:creator>R</dc:creator></office:change-info></text:insertion></text:changed-region>
+</text:tracked-changes>
+<text:p>First <text:change text:change-id="ct1"/>paragraph.</text:p>
+<text:p>Second <text:change-start text:change-id="ct2"/>added &amp; kept<text:change-end text:change-id="ct2"/>.</text:p>
+</office:text></office:body></office:document-content>"#,
+    );
+    let md = chunks_rs::get_markdown_from_bytes(&odt, "a.odt").unwrap();
+    assert_eq!(md, "First paragraph.\n\nSecond added & kept.");
+    let json = chunks_rs::get_json_from_bytes(&odt, "a.odt").unwrap();
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), md);
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let ids: Vec<_> = doc["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["id"].clone())
+        .collect();
+    assert_eq!(
+        doc["annotations"]["revisions"],
+        serde_json::json!([
+            {"kind": "deleted", "author": "Q", "date": "2026-01-01T00:00:00", "text": "DELETEDWORDS were removed.", "block": ids[0]},
+            {"kind": "inserted", "author": "R", "text": "added & kept", "block": ids[1]},
+        ])
+    );
+}
+
+/// A repeated cell is copied only so far.
+#[test]
+fn repeated_columns_are_bounded() {
+    let row = format!(
+        "<table:table-row><table:table-cell table:number-columns-repeated=\"16384\"><text:p>{}</text:p></table:table-cell></table:table-row>",
+        "word ".repeat(2_000)
+    );
+    let empties = "<table:table-row><table:table-cell table:number-columns-repeated=\"16000\"/><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row>";
+    let odt = build_odt(&format!(
+        r#"<office:document-content xmlns:office="o" xmlns:text="t" xmlns:table="a"><office:body><office:text><table:table>{}{}</table:table></office:text></office:body></office:document-content>"#,
+        row.repeat(4),
+        empties.repeat(20_000)
+    ));
+    let md = chunks_rs::get_markdown_from_bytes(&odt, "a.odt").unwrap();
+    assert!(md.len() < 40 << 20, "{}", md.len());
+}
+
+/// An image's alt text is what its author wrote, never the frame's name.
+#[test]
+fn a_frame_name_is_not_alt_text() {
+    let frame = |inside: &str| {
+        format!(
+            r#"<text:p><draw:frame draw:name="Image1"><draw:image xlink:href="Pictures/a.png"><text:p/></draw:image>{inside}</draw:frame></text:p>"#
+        )
+    };
+    let odt = build_odt(&format!(
+        r#"<office:document-content xmlns:office="o" xmlns:text="t" xmlns:draw="d" xmlns:xlink="x" xmlns:svg="s"><office:body><office:text>{}{}</office:text></office:body></office:document-content>"#,
+        frame(""),
+        frame("<svg:desc>A red door</svg:desc>"),
+    ));
+    let md = chunks_rs::get_markdown_from_bytes(&odt, "a.odt").unwrap();
+    assert_eq!(md, "![](a.png)\n\n![A red door](a.png)");
+}

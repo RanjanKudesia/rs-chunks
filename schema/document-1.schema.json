@@ -259,6 +259,11 @@
     "row": {
       "type": "object",
       "properties": {
+        "before": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Grid columns the row skips ahead of its first cell (DOCX w:gridBefore)."
+        },
         "cells": {
           "type": "array",
           "items": {
@@ -945,6 +950,10 @@
                 "$ref": "#/definitions/block"
               },
               "description": "What the drawing holds as content: a chart's data table, SmartArt's text."
+            },
+            "shape": {
+              "const": true,
+              "description": "A bare shape (no picture, content or description): Markdown and chunks show no placeholder for it. Word only."
             }
           },
           "required": [
@@ -1638,7 +1647,9 @@
         "kind": {
           "enum": [
             "inserted",
-            "deleted"
+            "deleted",
+            "moved_from",
+            "moved_to"
           ]
         },
         "author": {

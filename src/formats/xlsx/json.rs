@@ -66,6 +66,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                             .rposition(|c| !matches!(c, Data::Empty))
                             .map_or(0, |p| p + 1);
                         Row {
+                            before: 0,
                             cells: cells[..used].iter().map(cell).collect(),
                             header: header == Some(r),
                         }

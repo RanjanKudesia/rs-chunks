@@ -7,16 +7,19 @@ use crate::entities::read_event_folding_entities;
 use quick_xml::events::Event;
 use quick_xml::Reader as XmlReader;
 
+use super::changes::Changes;
 use super::container::OdfKind;
+use crate::document::Revision;
 use crate::formats::md::common::is_list_item_line;
 use crate::formats::md::inline::{escape_block_start, mark, settle};
 use crate::formats::md::list::MdList;
+use crate::shared::{repeated, row_width, MAX_REPEATED_BYTES};
 
 /// Collapse runs of whitespace to a single space and trim. ODF flow text treats
 /// inter-element indentation whitespace (from pretty-printed content.xml) as
 /// insignificant, exactly like HTML — so we normalise it the same way. Explicit
 /// spacing comes from `text:s`/`text:tab` (→ space) and `text:line-break`.
-fn collapse_ws(s: &str) -> String {
+pub(super) fn collapse_ws(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_space = false;
     for ch in s.chars() {
@@ -68,21 +71,31 @@ impl TableState {
     /// Empty cells are deferred rather than pushed: a run of them at the end of
     /// a row is grid padding, and a declared repeat of 16,384 would otherwise
     /// build a row no document actually has.
-    fn push_cell(&mut self, cell: String, repeat: usize) {
+    fn push_cell(&mut self, cell: String, repeat: usize, budget: &mut usize) {
         let repeat = repeat.max(1);
         if cell.is_empty() {
             self.pending_empty = self.pending_empty.saturating_add(repeat);
             return;
         }
         let pending = std::mem::take(&mut self.pending_empty);
-        let room = MAX_TABLE_COLS.saturating_sub(self.current_row.len());
-        for _ in 0..pending.min(room) {
-            self.current_row.push(String::new());
+        self.pad(pending, budget);
+        if self.current_row.len() >= MAX_TABLE_COLS {
+            return;
         }
+        let room = MAX_TABLE_COLS - self.current_row.len() - 1;
+        let copies = (1..repeat)
+            .take(room)
+            .map_while(|_| repeated(&cell, budget));
+        let copies: Vec<String> = copies.collect();
+        self.current_row.push(cell);
+        self.current_row.extend(copies);
+    }
+
+    /// `count` empty cells: repeats too.
+    fn pad(&mut self, count: usize, budget: &mut usize) {
         let room = MAX_TABLE_COLS.saturating_sub(self.current_row.len());
-        for _ in 0..repeat.min(room) {
-            self.current_row.push(cell.clone());
-        }
+        let empty = (0..count.min(room)).map_while(|_| repeated("", budget));
+        self.current_row.extend(empty);
     }
 
     /// Close a row, keeping authored trailing columns and dropping padding.
@@ -92,12 +105,9 @@ impl TableState {
     /// row in that case made a table of entirely empty cells disappear:
     /// caught on `odftoolkit_simple-table.odt`, one row, one empty cell,
     /// n 1 -> 0.
-    fn end_row(&mut self) {
+    fn end_row(&mut self, budget: &mut usize) {
         let pad = std::mem::take(&mut self.pending_empty).min(MAX_TRAILING_EMPTY_COLS);
-        let room = MAX_TABLE_COLS.saturating_sub(self.current_row.len());
-        for _ in 0..pad.min(room) {
-            self.current_row.push(String::new());
-        }
+        self.pad(pad, budget);
         if !self.current_row.is_empty() {
             self.rows.push(std::mem::take(&mut self.current_row));
         }
@@ -122,8 +132,12 @@ struct Walker {
     ordered_stack: Vec<bool>,
     /// Numbers and indents list items so nested ones stay nested.
     list: MdList,
-    /// `draw:name` of the frame currently being walked, used as image alt text.
-    pending_frame_name: Option<String>,
+    /// The open frame's picture: its block and file name.
+    image: Option<(usize, String)>,
+    /// The frame's `svg:title` / `svg:desc` text, and whether one is open.
+    description: String,
+    in_description: bool,
+    in_frame: bool,
     /// Original basename → hashed image key, from the container.
     image_names: std::collections::HashMap<String, String>,
     /// `<text:list-style>` name -> numbers its items.
@@ -151,13 +165,15 @@ struct Walker {
     // Pending hyperlink: (href, index into `text` where the link text began).
     link: Option<(String, usize)>,
     slide_count: usize,
+    changes: Changes,
+    repeat_budget: usize,
 }
 
-fn local(name: &[u8]) -> &[u8] {
+pub(super) fn local(name: &[u8]) -> &[u8] {
     name.rsplit(|b| *b == b':').next().unwrap_or(name)
 }
 
-fn attr(e: &quick_xml::events::BytesStart, key: &[u8]) -> Option<String> {
+pub(super) fn attr(e: &quick_xml::events::BytesStart, key: &[u8]) -> Option<String> {
     for a in e.attributes().flatten() {
         if a.key.as_ref() == key || local(a.key.as_ref()) == local(key) {
             // Escaped in the file like every attribute value; `xlink:href` is
@@ -178,7 +194,10 @@ impl Walker {
             in_list_item: false,
             ordered_stack: Vec::new(),
             list: MdList::default(),
-            pending_frame_name: None,
+            image: None,
+            description: String::new(),
+            in_description: false,
+            in_frame: false,
             image_names: std::collections::HashMap::new(),
             list_styles: std::collections::HashMap::new(),
             tables: Vec::new(),
@@ -192,6 +211,8 @@ impl Walker {
             slide_notes: String::new(),
             link: None,
             slide_count: 0,
+            changes: Changes::default(),
+            repeat_budget: MAX_REPEATED_BYTES,
         }
     }
 
@@ -200,6 +221,7 @@ impl Walker {
     fn push_text(&mut self, s: &str) {
         // The citation is the producer's label; ours is written instead.
         if !self.in_note_citation {
+            self.changes.text(s);
             self.sink().push_str(&mark(s));
         }
     }
@@ -245,6 +267,11 @@ impl Walker {
         // panicking outright when the stale index lands mid-codepoint.
         self.link = None;
         let level = self.heading_level.take();
+        // A cell's or a note's paragraph is no block of its own.
+        if self.tables.is_empty() && !self.in_note_body {
+            let at = (!content.is_empty()).then_some(self.blocks.len());
+            self.changes.close_block(at);
+        }
         if content.is_empty() {
             return;
         }
@@ -270,7 +297,7 @@ impl Walker {
         let Some(mut t) = self.tables.pop() else {
             return;
         };
-        t.end_row();
+        t.end_row(&mut self.repeat_budget);
         if t.rows.is_empty() {
             return;
         }
@@ -299,7 +326,7 @@ impl Walker {
         let mut md = String::new();
         for (i, row) in t.rows.iter().enumerate() {
             md.push('|');
-            for c in 0..cols {
+            for c in 0..row_width(row.len(), t.rows.len(), cols) {
                 let cell = row.get(c).map(String::as_str).unwrap_or("");
                 md.push(' ');
                 md.push_str(&cell.replace('|', "\\|").replace('\n', " "));
@@ -314,6 +341,7 @@ impl Walker {
                 md.push('\n');
             }
         }
+        self.changes.close_block(Some(self.blocks.len()));
         self.blocks.push(md.trim_end().to_string());
     }
 
@@ -377,6 +405,38 @@ fn ordered_list_styles(content_xml: &str) -> std::collections::HashMap<String, b
     out
 }
 
+/// The markdown, the slide count, and each tracked change with the byte of the
+/// markdown it sits at.
+pub type Walked = (String, usize, Vec<(Revision, Option<usize>)>);
+
+/// Byte offsets of the markdown blocks `found` names, in the settled text.
+fn offsets(
+    blocks: &[String],
+    found: Vec<(Revision, Option<usize>)>,
+) -> Vec<(Revision, Option<usize>)> {
+    if found.is_empty() {
+        return found;
+    }
+    let mut at = 0;
+    let starts: Vec<usize> = blocks
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            if i > 0 {
+                let tight = is_list_item_line(&blocks[i - 1]) && is_list_item_line(b);
+                at += if tight { 1 } else { 2 };
+            }
+            let start = at;
+            at += settle(b).len();
+            start
+        })
+        .collect();
+    found
+        .into_iter()
+        .map(|(r, block)| (r, block.and_then(|b| starts.get(b).copied())))
+        .collect()
+}
+
 /// Walk `content.xml` into markdown.
 ///
 /// Returns `Err` on malformed XML rather than the prefix parsed so far. A
@@ -389,7 +449,7 @@ pub fn content_to_markdown(
     content_xml: &str,
     kind: OdfKind,
     image_names: &std::collections::HashMap<String, String>,
-) -> Result<(String, usize), String> {
+) -> Result<Walked, String> {
     let mut reader = XmlReader::from_str(content_xml);
     reader.config_mut().trim_text(false);
     let mut w = Walker::new();
@@ -410,10 +470,17 @@ pub fn content_to_markdown(
         // Entity references arrive as their own event; fold them back into text.
         let mut spill = String::new();
         match read_event_folding_entities!(reader, &mut buf, &mut spill) {
+            // Read here, whole: its text is not the document's.
+            Ok(Event::Start(e)) if e.name().as_ref() == b"text:tracked-changes" => {
+                w.changes.declare(&mut reader)?;
+            }
             Ok(Event::Start(e)) => {
                 depth += 1;
                 let name = e.name();
                 match local(name.as_ref()) {
+                    name @ (b"change" | b"change-start" | b"change-end") => {
+                        w.changes.mark(name, &e)
+                    }
                     b"h" => {
                         w.heading_level = attr(&e, b"text:outline-level")
                             .and_then(|s| s.parse::<u8>().ok())
@@ -430,17 +497,20 @@ pub fn content_to_markdown(
                         // stripper itself and survives intact. It also makes
                         // get_markdown correct, and points at the hashed key the
                         // caller gets back from list_images. (#53)
-                        let alt = w.pending_frame_name.take().unwrap_or_default();
                         let href = attr(&e, b"xlink:href").unwrap_or_default();
                         let base = href.rsplit('/').next().unwrap_or(&href).to_string();
                         let name = w.image_names.get(&base).cloned().unwrap_or(base);
-                        w.blocks.push(format!("![{}]({})", mark(alt.trim()), name));
+                        w.image = Some((w.blocks.len(), name.clone()));
+                        w.blocks.push(format!("![]({name})"));
                     }
                     b"frame" => {
-                        // `draw:name` is the closest thing ODF gives an image to
-                        // alt text.
-                        w.pending_frame_name = attr(&e, b"draw:name");
+                        w.in_frame = true;
+                        w.image = None;
+                        w.description.clear();
                     }
+                    // What the author wrote about the frame. `draw:name` is an
+                    // automatic "Image1", so it is not alt text.
+                    b"title" | b"desc" if w.in_frame => w.in_description = true,
                     b"list" => {
                         w.list_depth += 1;
                         // A nested list usually omits the style name and
@@ -487,6 +557,23 @@ pub fn content_to_markdown(
                     // A note's paragraphs stay out of the one that refers to it.
                     b"p" | b"h" if w.in_note_body => w.note_buf.push(' '),
                     b"p" | b"h" => w.flush_paragraph(),
+                    b"title" | b"desc" => {
+                        w.in_description = false;
+                        w.description.push(' ');
+                    }
+                    b"frame" => {
+                        let alt = collapse_ws(&w.description);
+                        w.description.clear();
+                        w.in_frame = false;
+                        match w.image.take() {
+                            Some((at, name)) if !alt.is_empty() => {
+                                w.blocks[at] = format!("![{}]({name})", mark(&alt));
+                            }
+                            // No picture to carry it: it stays as words.
+                            None => w.push_text(&alt),
+                            _ => {}
+                        }
+                    }
                     b"a" => {
                         if let Some((href, start)) = w.link.take() {
                             if start <= w.text.len()
@@ -511,7 +598,7 @@ pub fn content_to_markdown(
                         if let Some(t) = w.tables.last_mut() {
                             let cell = collapse_ws(&t.cell_text);
                             let rep = t.cell_repeat;
-                            t.push_cell(cell, rep);
+                            t.push_cell(cell, rep, &mut w.repeat_budget);
                             t.in_cell = false;
                             t.cell_text.clear();
                             t.cell_repeat = 1;
@@ -519,7 +606,7 @@ pub fn content_to_markdown(
                     }
                     b"table-row" => {
                         if let Some(t) = w.tables.last_mut() {
-                            t.end_row();
+                            t.end_row(&mut w.repeat_budget);
                         }
                     }
                     b"table" => w.flush_table(),
@@ -534,6 +621,7 @@ pub fn content_to_markdown(
             Ok(Event::Empty(e)) => match local(e.name().as_ref()) {
                 b"tab" | b"s" => w.push_text(" "),
                 b"line-break" => w.push_text("\n"),
+                name @ (b"change" | b"change-start" | b"change-end") => w.changes.mark(name, &e),
                 // An empty ODF cell is written `<table:table-cell/>`, which
                 // quick-xml reports as Empty, not Start+End — so it never
                 // reached the cell arms and no cell was pushed at all. Every
@@ -543,7 +631,7 @@ pub fn content_to_markdown(
                 b"table-cell" | b"covered-table-cell" => {
                     if let Some(t) = w.tables.last_mut() {
                         let rep = cell_repeat(&e);
-                        t.push_cell(String::new(), rep);
+                        t.push_cell(String::new(), rep, &mut w.repeat_budget);
                     }
                 }
                 _ => {}
@@ -552,7 +640,10 @@ pub fn content_to_markdown(
                 let decoded = t.decode().unwrap_or_default();
                 if !decoded.is_empty() {
                     let txt = decode_entities(&decoded);
-                    w.push_text(&txt);
+                    match w.in_description {
+                        true => w.description.push_str(&txt),
+                        false => w.push_text(&txt),
+                    }
                 }
             }
             Ok(Event::Eof) => {
@@ -573,8 +664,10 @@ pub fn content_to_markdown(
 
     w.blocks.append(&mut w.notes);
 
+    let changes = offsets(&w.blocks, std::mem::take(&mut w.changes).finish());
     Ok((
         settle(&join_blocks(&w.blocks)).trim().to_string(),
         w.slide_count,
+        changes,
     ))
 }

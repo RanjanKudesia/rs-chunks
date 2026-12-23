@@ -189,6 +189,7 @@ impl Builder {
                         .iter()
                         .enumerate()
                         .map(|(r, cells)| Row {
+                            before: 0,
                             cells: cells
                                 .iter()
                                 .filter(|c| !c.h_merge && !c.v_merge)
@@ -250,6 +251,7 @@ impl Builder {
                 alt: None,
                 object: None,
                 blocks,
+                shape: false,
             });
         }
         for rows in &s.charts {
@@ -261,6 +263,7 @@ impl Builder {
                     .iter()
                     .enumerate()
                     .map(|(r, cells)| Row {
+                        before: 0,
                         cells: cells
                             .iter()
                             .map(|t| Cell {
@@ -280,6 +283,7 @@ impl Builder {
                 alt: None,
                 object: None,
                 blocks: vec![table],
+                shape: false,
             });
         }
         owners

@@ -97,6 +97,9 @@ pub(super) struct Walked {
     pub hidden: bool,
 }
 
+/// PowerPoint's own limit on a table's columns, and so on a span.
+pub(super) const MAX_COLUMNS: u32 = 75;
+
 fn local(name: &[u8]) -> &[u8] {
     name.rsplit(|b| *b == b':').next().unwrap_or(name)
 }
@@ -113,11 +116,11 @@ fn truthy(v: &str) -> bool {
     v == "1" || v == "true"
 }
 
-/// The picture's alt text: `descr`, else a `name` that is not a generic
-/// "Picture 3" / "Image 2" / "Graphic 1" / "Chart 4" / "Content Placeholder 6".
+/// The picture's alt text: `descr`, else `title`. Never `name`, which is the
+/// automatic "Picture 3".
 fn picture_alt(e: &BytesStart) -> Option<String> {
     let mut descr = None;
-    let mut name = None;
+    let mut title = None;
     for a in e.attributes().flatten() {
         let v = super::md_blocks::collapse_ws(&crate::entities::decode_attr(&a));
         if v.is_empty() {
@@ -125,24 +128,11 @@ fn picture_alt(e: &BytesStart) -> Option<String> {
         }
         match local(a.key.as_ref()) {
             b"descr" => descr = Some(v),
-            b"name" => name = Some(v),
+            b"title" => title = Some(v),
             _ => {}
         }
     }
-    descr.or_else(|| {
-        name.filter(|n| {
-            let l = n.to_ascii_lowercase();
-            ![
-                "picture ",
-                "image ",
-                "graphic ",
-                "chart ",
-                "content placeholder",
-            ]
-            .iter()
-            .any(|g| l.starts_with(g))
-        })
-    })
+    descr.or(title)
 }
 
 #[derive(Default)]
@@ -294,7 +284,7 @@ impl State {
             b"tc" if self.in_tbl => {
                 let n = |k: &[u8]| attr(e, k).and_then(|v| v.parse().ok()).unwrap_or(1);
                 self.cell = Some(Cell {
-                    grid_span: n(b"gridSpan"),
+                    grid_span: n(b"gridSpan").min(MAX_COLUMNS),
                     row_span: n(b"rowSpan"),
                     h_merge: attr(e, b"hMerge").is_some_and(|v| truthy(&v)),
                     v_merge: attr(e, b"vMerge").is_some_and(|v| truthy(&v)),
@@ -330,6 +320,22 @@ impl State {
             // A self-closing field has no `</a:fld>` to switch chrome off again.
             b"fld" => {}
             _ => self.attributes(name, e, w),
+        }
+    }
+
+    fn in_paragraph(&self) -> bool {
+        self.para.is_some() || self.tc_para.is_some()
+    }
+
+    /// An equation, as a run of its own.
+    fn math(&mut self, text: String) {
+        if let Some(p) = self.tc_para.as_mut() {
+            p.push_str(&text);
+        } else if let Some(p) = self.para.as_mut() {
+            p.runs.push(Run {
+                text,
+                ..Run::default()
+            });
         }
     }
 
@@ -444,6 +450,11 @@ pub(super) fn walk(xml: &[u8]) -> Result<Walked, String> {
         let mut spill = String::new();
         let mut is_entity = false;
         match read_event_folding_entities!(reader, &mut buf, &mut spill, &mut is_entity) {
+            Ok(Event::Start(ref e))
+                if local(e.name().as_ref()) == b"oMath" && st.in_paragraph() =>
+            {
+                st.math(crate::formats::omml::linear(&mut reader)?);
+            }
             Ok(Event::Start(ref e)) => st.start(local(e.name().as_ref()), e, &mut w),
             Ok(Event::Empty(ref e)) => st.empty(local(e.name().as_ref()), e, &mut w),
             // One `<a:t>` arrives as several events around entity references;
@@ -468,6 +479,15 @@ mod tests {
       <a:p><a:r><a:rPr b="1"/><a:t>Ki</a:t></a:r><a:r><a:rPr b="1"/><a:t>-Yung</a:t></a:r><a:r><a:t> Ahn</a:t></a:r><a:r><a:t>, Barry</a:t></a:r></a:p>
       <a:p><a:r><a:t>line one</a:t></a:r><a:br/><a:r><a:t>line two</a:t></a:r></a:p>
     </p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+
+    #[test]
+    fn an_equation_reads_in_linear_form() {
+        let xml = br#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:m="m"><p:cSld><p:spTree><p:sp><p:txBody>
+          <a:p><a:r><a:t>Rate </a:t></a:r><m:oMath><m:f><m:num><m:r><a:rPr/><m:t>p-v</m:t></m:r></m:num><m:den><m:r><m:t>dg</m:t></m:r></m:den></m:f></m:oMath></a:p>
+        </p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let s = super::super::slide_xml::parse_slide_xml(xml).unwrap();
+        assert_eq!(s.body_paragraphs, ["Rate (p-v)/dg"]);
+    }
 
     /// G31: runs join verbatim — a word split across formatting runs keeps
     /// no phantom space, and a line break still reads as one space.

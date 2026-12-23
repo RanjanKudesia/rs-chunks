@@ -442,3 +442,11 @@ fn a_footnote_is_marked_in_the_text_and_defined_at_the_end() {
     let text: String = chunks.iter().map(|c| c.content.as_str()).collect();
     assert_eq!(text, "Body word and more.\nFoot one.\nEnd one.");
 }
+
+/// `\deleted` runs are tracked deletions: not part of the text.
+#[test]
+fn deleted_runs_are_left_out() {
+    let rtf = br"{\rtf1\ansi Kept {\deleted gone\tab\u233? \'e9\line \emdash}text\deleted  and gone\deleted0  here.\par \deleted all gone\plain  Back.\par}";
+    let md = chunks_rs::get_markdown_from_bytes(rtf, "a.rtf").unwrap();
+    assert_eq!(md, "Kept text here.\nBack.", "{md:?}");
+}

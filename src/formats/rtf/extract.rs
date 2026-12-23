@@ -38,6 +38,8 @@ struct GroupState {
     symbol_font: bool,
     /// Character formatting in force (`\b`, `\i`).
     fmt: Fmt,
+    /// Tracked deleted text (`\deleted`): not part of the document.
+    deleted: bool,
     /// Inside the ANSI half of a `\upr` (unicode-pair) — hard-skip until `\ud`.
     in_upr: bool,
     /// Inside `\info` — a hard skip that `\ud` must not override.
@@ -139,6 +141,7 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
         encoding: default_enc,
         symbol_font: false,
         fmt: Fmt::NONE,
+        deleted: false,
         in_upr: false,
         in_info: false,
         in_listtext: false,
@@ -336,7 +339,7 @@ fn flush_raw_at_boundary(raw: &mut Vec<u8>, top: &GroupState, ctx: &mut Ctx) {
 
 /// Whether text in this group reaches a sink at all.
 fn writable(top: &GroupState) -> bool {
-    !top.skip || top.in_listtext || top.in_fldinst
+    !top.deleted && (!top.skip || top.in_listtext || top.in_fldinst)
 }
 
 /// Close a `\listtext` group: its glyph becomes a markdown marker.
@@ -394,6 +397,9 @@ fn push_literal(raw: &mut Vec<u8>, top: &GroupState, ctx: &mut Ctx, ch: char) {
     // Same rule: this literal is itself intervening content, so any half-pair
     // still being held is now unpairable and must be dropped, not carried.
     ctx.pending_surrogate = None;
+    if top.deleted {
+        return;
+    }
     if top.in_listtext {
         ctx.listtext.push(ch);
     } else if !top.skip {
@@ -478,7 +484,7 @@ fn handle_control_word(
             stack[top_idx].in_fldinst = true;
         }
         b"fldrslt" if !top.skip => {
-            if let Some(url) = ctx.pending_link.take() {
+            if let Some(url) = ctx.pending_link.take().filter(|_| !top.deleted) {
                 flush_raw(raw, &top, ctx);
                 stack[top_idx].link = Some(url);
                 ctx.out.open_link();
@@ -537,7 +543,13 @@ fn handle_control_word(
         b"plain" => {
             flush_raw(raw, &top, ctx);
             stack[top_idx].fmt = Fmt::NONE;
+            stack[top_idx].deleted = false;
         }
+        b"deleted" => {
+            flush_raw(raw, &top, ctx);
+            stack[top_idx].deleted = num != Some(0);
+        }
+        b"line" | b"softline" | b"tab" | b"bullet" if top.deleted => {}
         // ── Paragraph style ──
         b"pard" if !top.skip => set_heading(ctx, None),
         b"s" => {
@@ -657,7 +669,7 @@ fn requeue_heading(ctx: &mut Ctx) {
 }
 
 fn push_unicode(v: i32, top: &GroupState, ctx: &mut Ctx) {
-    if top.skip && !top.in_listtext {
+    if top.deleted || top.skip && !top.in_listtext {
         return;
     }
     let code = if v < 0 { (v + 65536) as u32 } else { v as u32 };

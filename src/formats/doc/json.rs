@@ -105,6 +105,7 @@ pub(crate) fn document(
                         .iter()
                         .enumerate()
                         .map(|(i, r)| Row {
+                            before: 0,
                             cells: r.iter().map(|t| cell(t)).collect(),
                             header: i == 0 && rows.len() > 1,
                         })
@@ -196,6 +197,7 @@ fn rows_of(markdown: &str) -> Vec<Row> {
             }
             cells.push(cell);
             Row {
+                before: 0,
                 cells: cells
                     .into_iter()
                     .map(|t| Cell {
