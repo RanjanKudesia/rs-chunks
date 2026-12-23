@@ -565,3 +565,45 @@ fn a_merged_row_after_grid_before_reads_alike() {
     let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(doc["blocks"][0]["rows"][1]["before"], 1);
 }
+
+/// An equation reads in linear form, not as its letters run together.
+#[test]
+fn equations_read_in_linear_form() {
+    let r = |t: &str| format!("<m:r><m:t>{t}</m:t></m:r>");
+    let part = |name: &str, body: &str| format!("<m:{name}>{body}</m:{name}>");
+    let frac = |n: &str, d: &str| part("f", &(part("num", &r(n)) + &part("den", &r(d))));
+    let math = [
+        frac("p-v", "dg"),
+        r(", "),
+        part("sSup", &(part("e", &r("x")) + &part("sup", &r("2")))),
+        r(", "),
+        part("sSub", &(part("e", &r("a")) + &part("sub", &r("i+1")))),
+        r(", "),
+        part("rad", &(part("deg", "") + &part("e", &r("x")))),
+        r(", "),
+        part(
+            "d",
+            &(part("dPr", "<m:begChr m:val=\"[\"/><m:endChr m:val=\"]\"/>")
+                + &part("e", &frac("1", "2"))),
+        ),
+        r(", "),
+        part(
+            "nary",
+            &(part("naryPr", "<m:chr m:val=\"∑\"/>")
+                + &part("sub", &r("i=1"))
+                + &part("sup", &r("n"))
+                + &part("e", &r("i"))),
+        ),
+    ]
+    .concat();
+    let text = "Cost (p-v)/dg, x^2, a_(i+1), √(x), [1/2], ∑_(i=1)^n i done";
+    let body = format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Cost </w:t></w:r><m:oMathPara><m:oMath>{math}</m:oMath></m:oMathPara><w:r><w:t xml:space="preserve"> done</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><m:oMath>{}</m:oMath></w:p></w:tc></w:tr></w:tbl>"#,
+        frac("a", "b")
+    );
+    let (json, md, _) = read(&build(&body, None));
+    assert!(md.starts_with(text), "{md}");
+    assert!(md.contains("| a/b |"), "{md}");
+    let doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(doc["blocks"][0]["text"], text);
+}

@@ -8,6 +8,7 @@ use quick_xml::Reader;
 use crate::entities::read_event_folding_entities;
 
 use crate::document::Revision;
+use crate::formats::omml;
 use crate::shared::{repeated, MAX_REPEATED_BYTES};
 
 use super::block_model::{Chart, DocxBlock, DocxBlockKind};
@@ -246,6 +247,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             }
             _ => {}
         }
+        // An equation is read whole and takes the place of a text element.
+        let ev = match ev {
+            Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"oMath" => {
+                wt_buf = omml::linear(&mut reader)?;
+                Ok(Event::End(quick_xml::events::BytesEnd::new("w:t")))
+            }
+            ev => ev,
+        };
         // Layout facts — page flips and section references — dispatched once
         // per element here, not as more arms in the long name chains below:
         // each arm there is another name comparison for EVERY element.
@@ -1072,6 +1081,24 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             }
                         } else {
                             ps.runs.close(false, false);
+                            // An equation: a span of its own.
+                            if RICH && !txt.is_empty() {
+                                let linked = ps.in_hyperlink && !ps.hyperlink_rid.is_empty();
+                                ps.spans.push(RichSpan {
+                                    text: txt.clone(),
+                                    bold: false,
+                                    italic: false,
+                                    underline: false,
+                                    strike: false,
+                                    superscript: false,
+                                    subscript: false,
+                                    link_rid: linked.then(|| ps.hyperlink_rid.clone()),
+                                    link_anchor: ps.link_anchor.clone().filter(|_| ps.in_hyperlink),
+                                    field: field_type(&fields),
+                                    link_url: field_link(&fields),
+                                    ruby: None,
+                                });
+                            }
                         }
                         if ps.in_hyperlink {
                             ps.hyperlink_text.push_str(&txt);
