@@ -21,6 +21,7 @@ use crate::document::{Block, Document};
 use super::book::{Book, BookSheet};
 use super::common::{parse_range_ref, OdsNamedRange, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::grid::grid_budget;
+use super::hidden::Hidden;
 use super::table_region::TableInfo;
 
 /// The cells still to be had.
@@ -51,6 +52,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
             index,
             name: s.name.clone(),
             table_id: 0,
+            hidden: Hidden::from_names(s.hidden.clone(), &s.hidden_rows, &s.hidden_columns),
             range: s.error.clone().map_or_else(|| Ok(Range::empty()), Err),
             tables: Ok(s
                 .tables
@@ -163,6 +165,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
                     ods_ranges: Ok(Vec::new()),
                     table_names: Ok(Vec::new()),
                     print_areas: None,
+                    hidden: Hidden::default(),
                 });
                 grids.push(Vec::new());
                 sheets.len() - 1

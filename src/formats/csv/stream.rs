@@ -3,7 +3,7 @@
 //! receiver as a native `Iterator`. Ported from the Python engine's streaming
 //! path minus the `#[pyclass]` boundary.
 
-use super::chunker::read_header_with_lookahead;
+use super::chunker::{prefix_title, read_header_with_lookahead};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
@@ -15,7 +15,7 @@ use encoding_rs::WINDOWS_1252;
 use serde_json::json;
 
 use super::common::{
-    decode_to_utf8, detect_delimiter, serialize_row_kv, serialize_row_values, CsvEncoding,
+    decode_to_utf8, serialize_row_kv, serialize_row_values, sniff_delimiter, CsvEncoding,
     CT_ROW_GROUP, CT_ROW_WINDOW,
 };
 use crate::chunk::Chunk;
@@ -209,6 +209,11 @@ impl<R: Read> Read for DecodingReader<R> {
     }
 }
 
+fn titled(mut chunk: RawCsvChunk, title: &mut String) -> RawCsvChunk {
+    prefix_title(title, &mut chunk.content);
+    chunk
+}
+
 fn normalize_headers(mut headers: Vec<String>, width: usize) -> Vec<String> {
     if headers.len() < width {
         headers.extend((headers.len()..width).map(|idx| format!("Column {}", idx + 1)));
@@ -221,28 +226,9 @@ fn is_empty_row(row: &[String]) -> bool {
 }
 
 fn detect_delimiter_from_file(file_path: &str, encoding: &str) -> std::result::Result<u8, String> {
-    let mut reader = BufReader::new(open_decoded(file_path, encoding)?);
-    let mut line = String::new();
-    // As the batch path: the first line that is not a `#` one, else the first
-    // line. A file of blank lines has nothing to sniff, and no rows either.
-    let mut fallback = None;
-
-    loop {
-        line.clear();
-        let read = reader
-            .read_line(&mut line)
-            .map_err(|e| format!("Failed to read CSV line: {e}"))?;
-        if read == 0 {
-            return Ok(fallback.unwrap_or(b','));
-        }
-        if line.trim().is_empty() {
-            continue;
-        }
-        if !line.trim_start().starts_with('#') {
-            return Ok(detect_delimiter(&line));
-        }
-        fallback.get_or_insert_with(|| detect_delimiter(&line));
-    }
+    let lines = BufReader::new(open_decoded(file_path, encoding)?).lines();
+    let sniffed = sniff_delimiter(lines).map_err(|e| format!("Failed to read CSV line: {e}"))?;
+    Ok(sniffed.unwrap_or(b','))
 }
 
 fn open_csv_reader(
@@ -331,7 +317,7 @@ fn build_row_streaming(
 
     let (mut reader, used_delimiter) = open_csv_reader(file_path, delimiter, encoding)?;
     let mut records = reader.records();
-    let Some((mut headers, has_header, prelude)) =
+    let Some((mut headers, has_header, prelude, mut title)) =
         read_header_with_lookahead(&mut records, skip_empty_rows)?
     else {
         // Empty input is not a failure (TECH_DEBT T6). Send nothing and return
@@ -370,7 +356,9 @@ fn build_row_streaming(
                 chunk_index,
                 row_start,
             );
-            sender.send(Ok(chunk)).map_err(|err| err.to_string())?;
+            sender
+                .send(Ok(titled(chunk, &mut title)))
+                .map_err(|err| err.to_string())?;
             row_start += buffer.len();
             buffer.clear();
             chunk_index += 1;
@@ -388,7 +376,9 @@ fn build_row_streaming(
             chunk_index,
             row_start,
         );
-        sender.send(Ok(chunk)).map_err(|err| err.to_string())?;
+        sender
+            .send(Ok(titled(chunk, &mut title)))
+            .map_err(|err| err.to_string())?;
     }
 
     Ok(())
@@ -416,7 +406,7 @@ fn build_sliding_window_streaming(
 
     let (mut reader, used_delimiter) = open_csv_reader(file_path, delimiter, encoding)?;
     let mut records = reader.records();
-    let Some((mut headers, has_header, prelude)) =
+    let Some((mut headers, has_header, prelude, mut title)) =
         read_header_with_lookahead(&mut records, skip_empty_rows)?
     else {
         // Empty input is not a failure (TECH_DEBT T6). Send nothing and return
@@ -460,6 +450,8 @@ fn build_sliding_window_streaming(
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
+            let mut content = content;
+            prefix_title(&mut title, &mut content);
 
             sender
                 .send(Ok(RawCsvChunk {
@@ -507,6 +499,8 @@ fn build_sliding_window_streaming(
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let mut content = content;
+        prefix_title(&mut title, &mut content);
 
         sender
             .send(Ok(RawCsvChunk {

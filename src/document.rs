@@ -572,6 +572,15 @@ pub struct Sheet {
     /// A1-style ranges set as the print area.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub print_areas: Vec<String>,
+    /// `"hidden"` or `"very_hidden"` when the sheet is not shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<String>,
+    /// Hidden or filtered-out rows, numbered from 1: `"3"`, `"5:9"`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_rows: Vec<String>,
+    /// Hidden columns by letter: `"B"`, `"D:F"`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_columns: Vec<String>,
 }
 
 /// A slide's own facts: what belongs to the slide rather than to a block.

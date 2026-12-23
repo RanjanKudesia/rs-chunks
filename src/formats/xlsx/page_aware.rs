@@ -10,7 +10,8 @@ use zip::ZipArchive;
 
 use super::common::{
     cell_to_string, detect_header_row, parse_range_ref, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, split_content_lines, XlsxChunkRecord, CT_PAGE_AWARE,
+    serialize_row_values_public, split_lines_below, stamp_last, Title, XlsxChunkRecord,
+    CT_PAGE_AWARE,
 };
 
 fn clean_range_ref(raw: &str) -> Option<String> {
@@ -23,7 +24,7 @@ fn clean_range_ref(raw: &str) -> Option<String> {
     }
 }
 
-fn col_index_to_letter(mut idx: usize) -> String {
+pub(super) fn col_index_to_letter(mut idx: usize) -> String {
     idx += 1;
     let mut out = String::new();
     while idx > 0 {
@@ -249,16 +250,20 @@ pub fn build_page_aware_chunks(
                 let region_row_refs: Vec<&[Data]> =
                     region_rows_owned.iter().map(|r| r.as_slice()).collect();
 
-                let header_row_index = detect_header_row(&region_row_refs);
-                let headers = build_headers(&region_row_refs, header_row_index, col_count);
+                let mut title = Title::of(&region_row_refs, *start_row);
+                let first_row = start_row + title.skip;
+                let region_row_refs = &region_row_refs[title.skip..];
+                let header_row_index = detect_header_row(region_row_refs);
+                let headers = build_headers(region_row_refs, header_row_index, col_count);
                 let data_start = super::common::data_start_with_header_fallback(
-                    &region_row_refs,
+                    region_row_refs,
                     header_row_index,
                     skip_empty_rows,
                 );
 
                 let mut data_lines = Vec::new();
-                for row in region_rows_owned.iter().skip(data_start) {
+                let mut line_rows = Vec::new();
+                for (rid, row) in region_row_refs.iter().enumerate().skip(data_start) {
                     if skip_empty_rows && row_is_empty_public(row) {
                         continue;
                     }
@@ -268,20 +273,25 @@ pub fn build_page_aware_chunks(
                         serialize_row_values_public(row, col_count)
                     };
                     data_lines.push(line);
+                    line_rows.push(first_row + rid);
                 }
 
                 let print_area_ref =
                     range_ref_from_indices(*start_row, *start_col, *end_row, *end_col);
-                let split_parts = split_content_lines(data_lines, max_chunk_chars);
+                let split_parts = split_lines_below(data_lines, max_chunk_chars, title.reserved());
                 let is_split = split_parts.len() > 1;
 
+                let mut line_rows = line_rows.into_iter();
                 for (split_part, part) in split_parts.into_iter().enumerate() {
                     if part.is_empty() {
                         continue;
                     }
                     let row_count = part.len();
+                    let mut content = part.join("\n");
+                    let mut shown = title.prefix(&mut content);
+                    shown.extend(line_rows.by_ref().take(row_count));
                     chunks.push(XlsxChunkRecord {
-                        content: part.join("\n"),
+                        content,
                         content_type: CT_PAGE_AWARE.to_string(),
                         metadata: json!({
                             "sheet_name": sheet_name,
@@ -302,6 +312,7 @@ pub fn build_page_aware_chunks(
                             "split_part": if is_split { Some(split_part) } else { None::<usize> },
                         }),
                     });
+                    stamp_last(&mut chunks, sheet, shown, *start_col, col_count);
                     chunk_index += 1;
                 }
                 region_index += 1;
@@ -316,16 +327,20 @@ pub fn build_page_aware_chunks(
                 continue;
             }
 
-            let header_row_index = detect_header_row(&rows);
-            let headers = build_headers(&rows, header_row_index, col_count);
+            let mut title = Title::of(&rows, base_row);
+            let table_rows = &rows[title.skip..];
+            let header_row_index = detect_header_row(table_rows);
+            let headers = build_headers(table_rows, header_row_index, col_count);
             let data_start = super::common::data_start_with_header_fallback(
-                &rows,
+                table_rows,
                 header_row_index,
                 skip_empty_rows,
             );
 
             let mut data_lines = Vec::new();
-            for row in rows.iter().skip(data_start) {
+            let mut line_rows = Vec::new();
+            let first_row = base_row + title.skip;
+            for (rid, row) in table_rows.iter().enumerate().skip(data_start) {
                 let filled = row_slice_with_fill(row, 0, col_count - 1);
                 if skip_empty_rows && row_is_empty_public(&filled) {
                     continue;
@@ -336,6 +351,7 @@ pub fn build_page_aware_chunks(
                     serialize_row_values_public(&filled, col_count)
                 };
                 data_lines.push(line);
+                line_rows.push(first_row + rid);
             }
 
             let start_row = base_row;
@@ -343,16 +359,20 @@ pub fn build_page_aware_chunks(
             let start_col = base_col;
             let end_col = base_col + col_count.saturating_sub(1);
 
-            let split_parts = split_content_lines(data_lines, max_chunk_chars);
+            let split_parts = split_lines_below(data_lines, max_chunk_chars, title.reserved());
             let is_split = split_parts.len() > 1;
 
+            let mut line_rows = line_rows.into_iter();
             for (split_part, part) in split_parts.into_iter().enumerate() {
                 if part.is_empty() {
                     continue;
                 }
                 let row_count = part.len();
+                let mut content = part.join("\n");
+                let mut shown = title.prefix(&mut content);
+                shown.extend(line_rows.by_ref().take(row_count));
                 chunks.push(XlsxChunkRecord {
-                    content: part.join("\n"),
+                    content,
                     content_type: CT_PAGE_AWARE.to_string(),
                     metadata: json!({
                         "sheet_name": sheet_name,
@@ -373,6 +393,7 @@ pub fn build_page_aware_chunks(
                         "split_part": if is_split { Some(split_part) } else { None::<usize> },
                     }),
                 });
+                stamp_last(&mut chunks, sheet, shown, base_col, col_count);
                 chunk_index += 1;
             }
         }
