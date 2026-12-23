@@ -44,6 +44,7 @@ use crate::error::{ChunkError, Result};
 use crate::formats::md::origins::BlockIds;
 use crate::formats::pipeline::{self, Loaded};
 use crate::options::ChunkOptions;
+use crate::shared::{cover, PageSpan};
 
 /// Single funnel for every entry style, so they cannot drift: whatever
 /// normalisation PDF markdown needs happens here once.
@@ -62,9 +63,6 @@ fn pdf_loaded(
     }
 }
 
-/// First and last page (1-based) of something.
-pub(crate) type PageSpan = (u32, u32);
-
 /// Which pages each of a PDF's structured-document blocks, and each of its
 /// images, is on.
 #[derive(Default)]
@@ -73,20 +71,13 @@ pub(crate) struct Pages {
     pub images: HashMap<String, PageSpan>,
 }
 
-pub(crate) fn widen<K: std::hash::Hash + Eq>(map: &mut HashMap<K, PageSpan>, key: K, page: u32) {
-    let span = map.entry(key).or_insert((page, page));
-    *span = (span.0.min(page), span.1.max(page));
-}
-
 /// Set a chunk's `page_start` and `page_end` from the pages of what it holds.
 /// Neither is written when none of it has a page.
 pub(crate) fn put_pages(
     metadata: &mut serde_json::Value,
     spans: impl IntoIterator<Item = PageSpan>,
 ) {
-    let span = spans
-        .into_iter()
-        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+    let span = cover(spans);
     if let (serde_json::Value::Object(map), Some((start, end))) = (metadata, span) {
         map.insert("page_start".into(), start.into());
         map.insert("page_end".into(), end.into());
@@ -209,7 +200,7 @@ fn load(
             images = page_render::render_pages(bytes)?;
             // One picture per page, in page order.
             for (page, (name, _)) in (1..).zip(&images) {
-                widen(&mut parsed.pages.images, name.clone(), page);
+                crate::shared::widen(&mut parsed.pages.images, name.clone(), page);
             }
         }
         if images.is_empty() {

@@ -6,6 +6,10 @@
 //! looking it up would turn to. Section breadcrumbs, list depth and table shape
 //! are all resolved the same way (#12).
 
+use std::collections::HashMap;
+
+use crate::shared::{widen, PageSpan};
+
 use super::tables::TableShape;
 use super::text_extractor::{DocParagraph, ParagraphType};
 
@@ -110,6 +114,21 @@ pub(crate) fn position(paragraphs: Vec<DocParagraph>) -> Vec<Positioned> {
             }
         })
         .collect()
+}
+
+/// The pages (`.doc`) or slides (`.ppt`) each block of the structured
+/// document is on, for the chunks that hold more than one.
+pub(crate) fn block_pages(paragraphs: &[DocParagraph]) -> HashMap<usize, PageSpan> {
+    let mut pages = HashMap::new();
+    for p in position(paragraphs.to_vec()) {
+        if p.paragraph.paragraph_type == ParagraphType::PageBreak {
+            continue;
+        }
+        if let Some(page) = p.context.page_number {
+            widen(&mut pages, p.json_id, page as u32);
+        }
+    }
+    pages
 }
 
 /// The context of the first item in a window — the rule page provenance set.

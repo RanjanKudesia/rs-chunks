@@ -108,9 +108,9 @@ struct Incremental {
     queue: VecDeque<Chunk>,
     /// The page of each block parsed so far, by block index; `None` for one
     /// that puts no text in a chunk.
-    block_pages: Vec<Option<super::PageSpan>>,
+    block_pages: Vec<Option<crate::shared::PageSpan>>,
     /// The first and the latest page whose text is not all parsed yet.
-    open: Option<super::PageSpan>,
+    open: Option<crate::shared::PageSpan>,
     drained: bool,
 }
 

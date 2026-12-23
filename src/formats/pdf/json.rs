@@ -90,7 +90,7 @@ impl Numbering {
             return None;
         }
         if let Item::Image(name) = item {
-            super::widen(&mut self.pages.images, name.clone(), page);
+            crate::shared::widen(&mut self.pages.images, name.clone(), page);
         }
         let mut take = || {
             self.next += 1;
@@ -102,7 +102,7 @@ impl Numbering {
             let id = open.map_or_else(&mut take, |(_, _, id)| id);
             let own = take();
             self.list = Some((page, ordered, id));
-            super::widen(&mut self.pages.blocks, id, page);
+            crate::shared::widen(&mut self.pages.blocks, id, page);
             return Some(Place {
                 id,
                 item: Some((own, open.is_none())),
@@ -110,7 +110,7 @@ impl Numbering {
         }
         self.list = None;
         let id = take();
-        super::widen(&mut self.pages.blocks, id, page);
+        crate::shared::widen(&mut self.pages.blocks, id, page);
         Some(Place { id, item: None })
     }
 }

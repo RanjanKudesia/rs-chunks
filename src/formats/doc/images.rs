@@ -390,6 +390,7 @@ pub(super) fn chunk_with_images_impl_bytes(
     let file_path = source;
     let paragraphs = super::structural::load_doc_paragraphs_bytes(bytes)?;
     let images = extract_doc_images_bytes(bytes).unwrap_or_default();
+    let pages = super::context::block_pages(&paragraphs);
     let text_chunks = build(paragraphs);
 
     let total = images.len() + text_chunks.len();
@@ -421,7 +422,7 @@ pub(super) fn chunk_with_images_impl_bytes(
         chunk_list.push(crate::chunk::Chunk::new(
             chunk.content.clone(),
             chunk.content_type,
-            super::chunk_metadata(file_path, chunk, chunk.chunk_index + offset, total),
+            super::chunk_metadata(file_path, chunk, chunk.chunk_index + offset, total, &pages),
         ));
     }
     Ok((chunk_list, image_out))

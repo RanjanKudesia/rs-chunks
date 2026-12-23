@@ -5,8 +5,10 @@ pub mod text;
 
 use crate::chunk::Chunk;
 use crate::error::{ChunkError, Result};
+use crate::formats::md::common::{decode_body, MdBlockType};
 use crate::formats::pipeline::{self, Loaded};
 use crate::options::ChunkOptions;
+use crate::shared::{cover, widen};
 use container::{load as load_container, parse_meta, OdfKind};
 use text::content_to_markdown;
 
@@ -72,6 +74,7 @@ fn chunk_odp(
     )?;
     if loaded.metadata.get("source_type").and_then(|v| v.as_str()) == Some("odp") {
         inject_slide_metadata(&mut chunks);
+        inject_slide_ranges(&mut chunks, loaded);
     }
     Ok(chunks)
 }
@@ -142,6 +145,36 @@ fn inject_slide_metadata(chunks: &mut [Chunk]) {
     }
 }
 
+/// `slide_number` is one slide; a chunk holding several says which, as a
+/// `.pptx` chunk's `slide_range` does.
+fn inject_slide_ranges(chunks: &mut [Chunk], loaded: &Loaded) {
+    let text = decode_body(loaded.markdown.as_bytes());
+    let ids = loaded.ids.for_body(&loaded.markdown, &text);
+    let (blocks, Some(ids)) = ids.parse(&text, false) else {
+        return;
+    };
+    // Each block's slide: the last `## Slide N` heading above it. Numbers only
+    // go up, so a slide's own text saying "Slide 2" is not a new one.
+    let mut slides = std::collections::HashMap::new();
+    let mut at = 0;
+    for (block, ids) in blocks.iter().zip(ids) {
+        if block.block_type == MdBlockType::Heading {
+            let heading = block.content.trim_start_matches('#').trim();
+            at = slide_number_of(heading).map_or(at, |n| at.max(u32::try_from(n).unwrap_or(at)));
+        }
+        if at > 0 {
+            ids.into_iter().for_each(|id| widen(&mut slides, id, at));
+        }
+    }
+    for chunk in chunks {
+        let ids = chunk.metadata["blocks"].as_array().into_iter().flatten();
+        let span = cover(ids.filter_map(|id| slides.get(&(id.as_u64()? as usize)).copied()));
+        if let Some((first, last)) = span.filter(|(first, last)| first < last) {
+            chunk.metadata["slide_range"] = serde_json::json!([first, last]);
+        }
+    }
+}
+
 /// `"Slide 4"` -> `Some(4)`.
 fn slide_number_of(text: &str) -> Option<u64> {
     text.strip_prefix("Slide ")?.trim().parse().ok()
@@ -196,7 +229,14 @@ pub fn chunk(
 }
 
 pub fn chunk_with_options(file_path: &str, opts: &ChunkOptions) -> Result<Vec<Chunk>> {
-    pipeline::chunk_opts(&load(file_path)?, opts)
+    chunk_odp(
+        &load(file_path)?,
+        pipeline::mode_str(opts.mode)?,
+        opts.window_size,
+        opts.overlap,
+        opts.sentences_per_chunk,
+        opts.paragraphs_per_page,
+    )
 }
 
 pub fn chunk_with_images(

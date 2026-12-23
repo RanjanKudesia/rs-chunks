@@ -1,0 +1,89 @@
+//! A chunk that runs over a page or slide boundary says which it holds.
+
+use std::io::{Cursor, Write};
+
+use chunks_rs::document::Document;
+use chunks_rs::formats::{doc, odf, ppt};
+use serde_json::json;
+use zip::write::SimpleFileOptions;
+
+/// Two sentences, on two pages (`key` = "page") or slides ("slide").
+fn two(format: &str, key: &str) -> Document {
+    let block = |id: u32, at: u32| {
+        json!({ "type": "paragraph", "id": id, "location": { key: at },
+                "text": format!("Sentence number {id} has words of its own.") })
+    };
+    Document::from_json(
+        &json!({ "schema": "chunk-engine/document@1", "format": format, "metadata": {},
+                 "blocks": [block(0, 1), block(1, 2)] })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_doc_chunk_over_two_pages_says_so() {
+    let doc_ = two("doc", "page");
+    let crossing = doc::chunk_document(&doc_, "sentence", 3, 1, 2, 15).unwrap();
+    assert_eq!(crossing[0].metadata["page_number"], 1);
+    assert_eq!(crossing[0].metadata["page_start"], 1);
+    assert_eq!(crossing[0].metadata["page_end"], 2);
+    // One page: `page_number` says it all.
+    let within = doc::chunk_document(&doc_, "sentence", 3, 1, 1, 15).unwrap();
+    assert!(within.iter().all(|c| c.metadata.get("page_end").is_none()));
+}
+
+#[test]
+fn a_ppt_chunk_over_two_slides_says_so() {
+    let deck = two("ppt", "slide");
+    let crossing = ppt::chunk_document(&deck, "sentence", 3, 1, 2, 15).unwrap();
+    assert_eq!(crossing[0].metadata["slide_number"], 1);
+    assert_eq!(crossing[0].metadata["slide_range"], json!([1, 2]));
+    let within = ppt::chunk_document(&deck, "sentence", 3, 1, 1, 15).unwrap();
+    assert!(within
+        .iter()
+        .all(|c| c.metadata.get("slide_range").is_none()));
+}
+
+#[test]
+fn an_odp_chunk_over_two_slides_says_so() {
+    let slide = |n: u32| {
+        format!(
+            "<draw:page><draw:frame><draw:text-box><text:p>Words on slide number {n} here.\
+             </text:p></draw:text-box></draw:frame></draw:page>"
+        )
+    };
+    let content = format!(
+        "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\">\
+         <office:body><office:presentation>{}{}</office:presentation></office:body>\
+         </office:document-content>",
+        slide(1),
+        slide(2)
+    );
+    let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let stored = SimpleFileOptions::default();
+    for (name, text) in [
+        (
+            "mimetype",
+            "application/vnd.oasis.opendocument.presentation",
+        ),
+        ("content.xml", content.as_str()),
+    ] {
+        zw.start_file(name, stored).unwrap();
+        zw.write_all(text.as_bytes()).unwrap();
+    }
+    let bytes = zw.finish().unwrap().into_inner();
+
+    let file = odf::chunk_from_bytes(&bytes, "x.odp", "sliding_window", 10, 1, 3, 15).unwrap();
+    assert_eq!(file[0].metadata["slide_range"], json!([1, 2]), "{file:?}");
+    let parsed = odf::to_document_from_bytes(&bytes, "x.odp").unwrap();
+    let from_json = odf::chunk_document(&parsed, "sliding_window", 10, 1, 3, 15).unwrap();
+    assert_eq!(file, from_json);
+    // `default` cuts at each slide.
+    let per_slide = odf::chunk_from_bytes(&bytes, "x.odp", "default", 3, 1, 3, 15).unwrap();
+    assert!(per_slide
+        .iter()
+        .all(|c| c.metadata.get("slide_range").is_none()));
+}

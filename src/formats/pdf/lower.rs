@@ -127,9 +127,9 @@ pub(crate) fn pages(doc: &Document) -> super::Pages {
             let Some(page) = page.or(b.common().location.page) else {
                 continue;
             };
-            super::widen(&mut pages.blocks, id, page);
+            crate::shared::widen(&mut pages.blocks, id, page);
             if let Item::Image(name) = it {
-                super::widen(&mut pages.images, name, page);
+                crate::shared::widen(&mut pages.images, name, page);
             }
         }
     }
