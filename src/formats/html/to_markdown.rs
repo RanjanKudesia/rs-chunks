@@ -64,7 +64,7 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
                         out.push_str(" |");
                     }
                     out.push('\n');
-                    if i == 0 && rows.len() > 1 {
+                    if i == 0 {
                         out.push('|');
                         for _ in 0..max_cols {
                             out.push_str(" --- |");

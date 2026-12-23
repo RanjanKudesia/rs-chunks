@@ -14,7 +14,7 @@ fn escape_pipe(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
-fn render_table_md(rows: &[Vec<String>], has_header: bool) -> String {
+fn render_table_md(rows: &[Vec<String>]) -> String {
     if rows.is_empty() {
         return String::new();
     }
@@ -33,7 +33,7 @@ fn render_table_md(rows: &[Vec<String>], has_header: bool) -> String {
             out.push_str(" |");
         }
         out.push('\n');
-        if i == 0 && has_header && rows.len() > 1 {
+        if i == 0 {
             out.push('|');
             for _ in 0..max_cols {
                 out.push_str(" --- |");
@@ -80,7 +80,7 @@ pub(super) fn slide_to_markdown(slide_num: usize, slide: &SlideMarkdownContent) 
                     out.push('\n');
                 }
                 list.clear();
-                let rendered = render_table_md(&block.table_rows, block.table_has_header);
+                let rendered = render_table_md(&block.table_rows);
                 if !rendered.is_empty() {
                     out.push_str(&rendered);
                     out.push_str("\n\n");
@@ -153,7 +153,7 @@ pub(super) fn slide_to_markdown_with_images(
                     out.push('\n');
                 }
                 list.clear();
-                let rendered = render_table_md(&block.table_rows, block.table_has_header);
+                let rendered = render_table_md(&block.table_rows);
                 if !rendered.is_empty() {
                     out.push_str(&rendered);
                     out.push_str("\n\n");

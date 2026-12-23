@@ -19,8 +19,6 @@ pub(super) struct SlideBlock {
     pub(super) is_numbered: bool,
     /// Table rows: outer = rows, inner = cells (for Table).
     pub(super) table_rows: Vec<Vec<String>>,
-    /// Whether to render the first row as a header separator (for Table).
-    pub(super) table_has_header: bool,
     /// Relationship id from `<a:blip r:embed="rIdN"/>` for image blocks.
     pub(super) image_rid: Option<String>,
 }
@@ -33,7 +31,6 @@ impl SlideBlock {
             level: 0,
             is_numbered: false,
             table_rows: Vec::new(),
-            table_has_header: false,
             image_rid: None,
         }
     }
@@ -45,19 +42,17 @@ impl SlideBlock {
             level,
             is_numbered,
             table_rows: Vec::new(),
-            table_has_header: false,
             image_rid: None,
         }
     }
 
-    pub(super) fn table(rows: Vec<Vec<String>>, has_header: bool) -> Self {
+    pub(super) fn table(rows: Vec<Vec<String>>) -> Self {
         Self {
             kind: BlockKind::Table,
             text: String::new(),
             level: 0,
             is_numbered: false,
             table_rows: rows,
-            table_has_header: has_header,
             image_rid: None,
         }
     }
@@ -73,7 +68,6 @@ impl SlideBlock {
             level: 0,
             is_numbered: false,
             table_rows: Vec::new(),
-            table_has_header: false,
             image_rid: rid,
         }
     }

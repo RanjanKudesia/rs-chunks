@@ -569,3 +569,10 @@ fn markdown_has_the_footer_and_the_comments() {
     );
     json_equal_to(data);
 }
+
+#[test]
+fn a_one_row_table_has_a_separator_line() {
+    let body = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
+    let md = chunks_rs::get_markdown_from_bytes(&package(body), "a.docx").unwrap();
+    assert!(md.contains("| a | b |\n| --- | --- |"), "{md}");
+}

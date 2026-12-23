@@ -74,14 +74,13 @@ pub(super) fn markdown_of(w: &Walked, rels: &HashMap<String, String>) -> SlideMa
                     slide.blocks.extend(blocks);
                 }
             }
-            Item::Table { rows, first_row } => {
+            Item::Table { rows, .. } => {
                 if !rows.is_empty() {
-                    let has_header = first_row || rows.len() > 1;
                     let rows = rows
                         .into_iter()
                         .map(|r| r.into_iter().map(|c| c.text).collect())
                         .collect();
-                    slide.blocks.push(SlideBlock::table(rows, has_header));
+                    slide.blocks.push(SlideBlock::table(rows));
                 }
             }
             Item::Picture { alt, rid } => slide.blocks.push(SlideBlock::image(alt, rid)),
