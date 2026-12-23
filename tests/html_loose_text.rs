@@ -354,3 +354,18 @@ fn an_unclosed_nav_does_not_swallow_the_content() {
     assert_eq!(doc["blocks"][1]["text"], "The content.");
     assert!(doc["blocks"][1].get("region").is_none(), "{doc}");
 }
+
+#[test]
+fn semantic_mode_keeps_short_blocks() {
+    let p = html_file(
+        "short_semantic.html",
+        "<p>Oil</p><ul><li>Nut</li></ul><p>ok</p>",
+    );
+    let out = chunks_rs::get_chunks(p.to_str().unwrap(), "semantic", 3, 1, 3, 15).unwrap();
+    let _ = std::fs::remove_file(&p);
+    let all: Vec<&str> = out.iter().map(|c| c.content.as_str()).collect();
+    let all = all.join("\n");
+    for w in ["Oil", "Nut", "ok"] {
+        assert!(all.contains(w), "{w:?} missing from {all:?}");
+    }
+}

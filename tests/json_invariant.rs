@@ -992,6 +992,30 @@ fn provenance_of(f: &std::path::Path, only: &str) -> (Vec<String>, Option<String
                     failures.push(format!("{name} {m}: names no block in order: {w:?}"));
                 }
             }
+            // Word chunks name their blocks in document order (windows may
+            // overlap, so only the ends are compared between chunks).
+            if name.ends_with(".docx") {
+                let mut last = (0, 0);
+                for (i, c) in chunks.iter().enumerate() {
+                    if c.content_type == "image" {
+                        continue;
+                    }
+                    let ids: Vec<u64> = c.metadata["blocks"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_u64())
+                        .collect();
+                    let Some((&a, &z)) = ids.first().zip(ids.last()) else {
+                        continue;
+                    };
+                    if !ids.is_sorted() || a < last.0 || z < last.1 {
+                        failures.push(format!("{name} {m} #{i}: blocks out of order: {ids:?}"));
+                        break;
+                    }
+                    last = (a, z);
+                }
+            }
             for (i, c) in chunks.iter().enumerate() {
                 let Some(ids) = c.metadata.get("blocks").and_then(|v| v.as_array()) else {
                     without = Some(name.rsplit('.').next().unwrap_or("").to_string());

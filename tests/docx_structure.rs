@@ -435,9 +435,7 @@ fn a_drawing_with_no_words_survives_list_numbering() {
     );
     let (_, md, chunks) = read(&build(&body, None));
     assert_eq!(md.matches("[Image]").count(), 2, "{md}");
-    // default, structural, section, semantic. (The others skip any text under
-    // ten bytes, a bare placeholder included.)
-    for (mode, c) in MODES.iter().zip(&chunks).take(4) {
+    for (mode, c) in MODES.iter().zip(&chunks) {
         assert_eq!(c.concat().matches("[Image]").count(), 2, "{mode}: {c:?}");
     }
 }
@@ -575,4 +573,26 @@ fn a_one_row_table_has_a_separator_line() {
     let body = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc></w:tr></w:tbl>";
     let md = chunks_rs::get_markdown_from_bytes(&package(body), "a.docx").unwrap();
     assert!(md.contains("| a | b |\n| --- | --- |"), "{md}");
+}
+
+/// Short lines outside any section are cut between words, and each appears once.
+#[test]
+fn aggregated_short_lines_are_cut_between_words_and_not_repeated() {
+    let words: Vec<String> = (0..400).map(|i| format!("word{i}")).collect();
+    let blocks: Vec<serde_json::Value> = words
+        .chunks(4)
+        .enumerate()
+        .map(|(i, w)| serde_json::json!({"type": "paragraph", "id": i, "text": w.join(" ")}))
+        .collect();
+    let doc = serde_json::json!({
+        "schema": "chunk-engine/document@1", "format": "docx", "metadata": {}, "blocks": blocks,
+    });
+    let chunks =
+        chunks_rs::dispatch::chunk_document(&doc.to_string(), "default", 3, 1, 3, 5).unwrap();
+    assert!(chunks.len() > 2);
+    let seen: Vec<&str> = chunks
+        .iter()
+        .flat_map(|c| c.content.split_whitespace())
+        .collect();
+    assert_eq!(seen, words);
 }

@@ -8,9 +8,9 @@ use std::ops::Range;
 use super::provenance::split_ids;
 use super::structural_model::{
     ChunkRecordInput, ContentType, DocumentElement, MAX_SECTION_CHARS, SEMANTIC_SPLIT_MAX_BYTES,
-    SHORT_AGGREGATE_CHUNK_OVERLAP, SHORT_AGGREGATE_CHUNK_SIZE,
+    SHORT_AGGREGATE_CHUNK_SIZE,
 };
-use super::structural_text::{recursive_char_ranges, semantic_chunks};
+use super::structural_text::semantic_chunks;
 
 /// The `(footnotes, endnotes)` a single sub-chunk carries. Both are `(id, text)`
 /// pairs, and both are empty for every sub-chunk after the first — see the
@@ -34,9 +34,7 @@ pub(super) fn build_chunks_from_elements(
         let element = &elements[i];
 
         match element.content_type {
-            ContentType::HeaderFooter
-            | ContentType::FootnoteCaption
-            | ContentType::MixedContent => {}
+            ContentType::HeaderFooter | ContentType::MixedContent => {}
             ContentType::HeadingSection => {
                 flush_outside_shorts(
                     &mut chunks,
@@ -294,16 +292,12 @@ pub(super) fn flush_outside_shorts(
         return;
     }
 
-    // Windows overlap, so ids come from where each one sits. Both lists are in
-    // order: a block that ends before this window ends before all later ones.
+    // Ids come from where each part sits. Both lists are in order: a block
+    // that ends before this part ends before all later ones.
     let mut first = 0;
-    for (idx, range) in recursive_char_ranges(
-        &merged,
-        SHORT_AGGREGATE_CHUNK_SIZE,
-        SHORT_AGGREGATE_CHUNK_OVERLAP,
-    )
-    .into_iter()
-    .enumerate()
+    for (idx, range) in crate::shared::cut_ranges(&merged, SHORT_AGGREGATE_CHUNK_SIZE)
+        .into_iter()
+        .enumerate()
     {
         let (from, to) = (range.start + lead, range.end + lead);
         while spans.get(first).is_some_and(|(s, _)| s.end <= from) {
@@ -354,49 +348,28 @@ pub(super) fn flush_section(
     let mut has_paragraph = false;
     let mut has_bullets = false;
     let mut has_image = false;
-    let mut lines: Vec<&DocumentElement> = Vec::new();
-    let mut shorts: Vec<&DocumentElement> = Vec::new();
+    let mut combined = String::new();
+    let mut short_before = false;
     let mut fns = Vec::new();
     let mut ens = Vec::new();
 
-    for part in section_parts.iter() {
+    for (i, part) in section_parts.iter().enumerate() {
         collect_element_refs(part, footnote_map, endnote_map, &mut fns, &mut ens);
         match part.content_type {
-            ContentType::BulletNumberedList => {
-                has_bullets = true;
-                lines.push(part);
-            }
-            ContentType::HeadingSection => {
-                lines.push(part);
-            }
-            ContentType::ShortDisconnectedParagraph => {
-                has_paragraph = true;
-                shorts.push(part);
-            }
-            ContentType::Image => {
-                has_image = true;
-                lines.push(part);
-            }
-            _ => {
-                has_paragraph = true;
-                lines.push(part);
-            }
+            ContentType::BulletNumberedList => has_bullets = true,
+            ContentType::HeadingSection => {}
+            ContentType::Image => has_image = true,
+            _ => has_paragraph = true,
         }
+        // Reading order; neighbouring short lines share a line.
+        let short = part.content_type == ContentType::ShortDisconnectedParagraph;
+        if i > 0 {
+            combined.push(if short && short_before { ' ' } else { '\n' });
+        }
+        combined.push_str(&part.text);
+        short_before = short;
     }
 
-    let text_of = |e: &[&DocumentElement], sep| {
-        e.iter()
-            .map(|e| e.text.as_str())
-            .collect::<Vec<_>>()
-            .join(sep)
-    };
-    let mut combined = text_of(&lines, "\n");
-    if !shorts.is_empty() {
-        if !lines.is_empty() {
-            combined.push('\n');
-        }
-        combined.push_str(&text_of(&shorts, " "));
-    }
     let combined = combined.trim().to_string();
     if !combined.is_empty() {
         let content_type = if heading.is_some() && (has_paragraph || has_bullets || has_image) {
@@ -419,9 +392,8 @@ pub(super) fn flush_section(
         let mut parts =
             crate::shared::split_block_on_lines_and_sentences(&combined, MAX_SECTION_CHARS);
         super::runs::rebalance_emphasis(&mut parts);
-        let sources: Vec<(usize, &str)> = lines
+        let sources: Vec<(usize, &str)> = section_parts
             .iter()
-            .chain(&shorts)
             .flat_map(|e| e.prov.parts(&e.text))
             .collect();
         let ids = split_ids(&sources, &parts);

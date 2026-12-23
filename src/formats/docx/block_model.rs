@@ -2,10 +2,6 @@
 
 // ─── Unified DOCX paragraph parser ──────────────────────────────────────────
 
-/// Minimum paragraph length (in bytes) for flat-paragraph consumers. Mirrors
-/// the previous per-file constant.
-pub(super) const MIN_PARAGRAPH_CHARS: usize = 10;
-
 /// Per-paragraph page-break signal produced by [`parse_docx_paragraph_events`].
 /// `Explicit` indicates a `<w:br w:type="page"/>`, `Section` a `<w:sectPr>`
 /// boundary, `Rendered` a `<w:lastRenderedPageBreak/>` hint left by Word
@@ -37,7 +33,7 @@ pub(super) struct ParagraphEvent {
 
 /// A single logical paragraph emitted by [`parse_docx_indexed_paragraphs`].
 /// `index` reflects the position in the document's stream of accepted
-/// paragraphs (i.e. it skips paragraphs below `MIN_PARAGRAPH_CHARS`).
+/// paragraphs (i.e. it skips whitespace-only ones).
 #[derive(Debug, Clone)]
 pub(super) struct IndexedParagraph {
     pub index: usize,
@@ -118,7 +114,7 @@ pub(super) enum DocxBlockKind {
 }
 
 /// A raw block emitted by the canonical DOCX walker. Every consumer-specific
-/// normalization (whitespace collapsing, length filtering, image placeholder,
+/// normalization (whitespace collapsing, image placeholder,
 /// list-item prefixing, heading detection, …) is applied by callers on top of
 /// this stream.
 ///

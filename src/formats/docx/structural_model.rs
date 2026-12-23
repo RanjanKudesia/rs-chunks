@@ -49,13 +49,8 @@ fn is_complete_sentence(text: &str) -> bool {
 /// a long paragraph or image-caption block.
 pub(super) const SEMANTIC_SPLIT_MAX_BYTES: usize = 900;
 
-/// Target size (in bytes) for one chunk when aggregating short disconnected
-/// paragraphs via `recursive_char_chunks`.
+/// Most characters in one chunk of aggregated short disconnected paragraphs.
 pub(super) const SHORT_AGGREGATE_CHUNK_SIZE: usize = 700;
-
-/// Character overlap between successive `recursive_char_chunks` outputs when
-/// aggregating short disconnected paragraphs.
-pub(super) const SHORT_AGGREGATE_CHUNK_OVERLAP: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ContentType {
@@ -65,7 +60,6 @@ pub(super) enum ContentType {
     Table,
     MixedContent,
     CodeBlock,
-    FootnoteCaption,
     Image,
     LongSingleParagraph,
     ShortDisconnectedParagraph,
@@ -129,7 +123,6 @@ impl ContentType {
             ContentType::Table => "table",
             ContentType::MixedContent => "mixed_content",
             ContentType::CodeBlock => "code_block",
-            ContentType::FootnoteCaption => "footnote_caption",
             ContentType::Image => "image",
             ContentType::LongSingleParagraph => "long_single_paragraph",
             ContentType::ShortDisconnectedParagraph => "short_disconnected_paragraph",
@@ -332,10 +325,6 @@ fn classify_paragraph_content(
     has_drawing: bool,
 ) -> ContentType {
     let style_lc = style_val.map(|s| s.to_ascii_lowercase());
-    let is_caption = style_lc
-        .as_deref()
-        .map(|s| s.contains("caption"))
-        .unwrap_or(false);
     let is_code = style_lc
         .as_deref()
         .map(|s| s.contains("code"))
@@ -344,8 +333,6 @@ fn classify_paragraph_content(
 
     if heading_level.is_some() {
         ContentType::HeadingSection
-    } else if is_caption {
-        ContentType::FootnoteCaption
     } else if is_list {
         ContentType::BulletNumberedList
     } else if is_code {

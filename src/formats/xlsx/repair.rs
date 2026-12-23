@@ -22,17 +22,21 @@
 use std::io::Write;
 use zip::ZipArchive;
 
+/// The package's own relationships. calamine will not open a workbook without
+/// them, though it needs nothing from them but the usual place of the workbook.
+const PACKAGE_RELS: &str = "_rels/.rels";
+const PACKAGE_RELS_XML: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
 const WORKBOOK: &str = "xl/workbook.xml";
 const WORKBOOK_RELS: &str = "xl/_rels/workbook.xml.rels";
 /// The only relationship type calamine can turn into a readable sheet.
 const WORKSHEET_REL_SUFFIX: &str = "/worksheet";
 
-/// Rewrite a workbook so it only lists sheets calamine can open.
+/// Rewrite a workbook so it only lists sheets calamine can open, and has the
+/// package relationships it asks for.
 ///
-/// Returns `None` when there is nothing to repair, when the package cannot be
-/// read, or when *every* sheet would be dropped — an empty workbook is a worse
-/// answer than the original error, so in that case the caller should let
-/// calamine fail and report why.
+/// Returns `None` when there is nothing to repair or the package cannot be
+/// read. When *every* sheet would be dropped the list stays as it is: an empty
+/// workbook is a worse answer than calamine's own error.
 pub fn repair_ooxml_workbook_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut archive = ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
     let workbook = read_entry(&mut archive, WORKBOOK)?;
@@ -40,7 +44,11 @@ pub fn repair_ooxml_workbook_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
 
     let worksheet_ids = worksheet_rel_ids(&rels);
     let (patched, dropped, kept) = strip_unopenable_sheets(&workbook, &worksheet_ids);
-    if dropped == 0 || kept == 0 {
+    let relist = dropped > 0 && kept > 0;
+    let no_rels = !archive
+        .file_names()
+        .any(|n| n.replace('\\', "/").eq_ignore_ascii_case(PACKAGE_RELS));
+    if !relist && !no_rels {
         return None;
     }
 
@@ -49,15 +57,21 @@ pub fn repair_ooxml_workbook_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
         let mut writer = zip::ZipWriter::new(&mut out);
         for i in 0..archive.len() {
             let file = archive.by_index_raw(i).ok()?;
-            if file.name() == WORKBOOK {
+            if relist && file.name() == WORKBOOK {
                 continue;
             }
             writer.raw_copy_file(file).ok()?;
         }
-        writer
-            .start_file(WORKBOOK, zip::write::SimpleFileOptions::default())
-            .ok()?;
-        writer.write_all(patched.as_bytes()).ok()?;
+        let new = [
+            (relist, WORKBOOK, patched.as_str()),
+            (no_rels, PACKAGE_RELS, PACKAGE_RELS_XML),
+        ];
+        for (_, name, body) in new.iter().filter(|n| n.0) {
+            writer
+                .start_file(*name, zip::write::SimpleFileOptions::default())
+                .ok()?;
+            writer.write_all(body.as_bytes()).ok()?;
+        }
         writer.finish().ok()?;
     }
     Some(out.into_inner())

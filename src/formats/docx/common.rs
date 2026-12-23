@@ -36,8 +36,7 @@ pub(super) use super::block_api::{
 };
 #[allow(unused_imports)]
 pub(super) use super::block_model::{
-    docx_heading_level, DocxBlock, DocxBlockKind, IndexedParagraph, PageBreakSignal,
-    ParagraphEvent, MIN_PARAGRAPH_CHARS,
+    docx_heading_level, DocxBlock, DocxBlockKind, IndexedParagraph, PageBreakSignal, ParagraphEvent,
 };
 #[allow(unused_imports)]
 pub(super) use super::images_rels::{
