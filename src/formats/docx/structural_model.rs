@@ -49,13 +49,8 @@ fn is_complete_sentence(text: &str) -> bool {
 /// a long paragraph or image-caption block.
 pub(super) const SEMANTIC_SPLIT_MAX_BYTES: usize = 900;
 
-/// Target size (in bytes) for one chunk when aggregating short disconnected
-/// paragraphs via `recursive_char_chunks`.
+/// Most characters in one chunk of aggregated short disconnected paragraphs.
 pub(super) const SHORT_AGGREGATE_CHUNK_SIZE: usize = 700;
-
-/// Character overlap between successive `recursive_char_chunks` outputs when
-/// aggregating short disconnected paragraphs.
-pub(super) const SHORT_AGGREGATE_CHUNK_OVERLAP: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ContentType {

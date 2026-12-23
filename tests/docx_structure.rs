@@ -478,3 +478,25 @@ fn tracked_changes_are_annotations_only() {
         assert!(!out.contains("nobody") && !out.contains("ten ") && !out.contains("Ana"));
     }
 }
+
+/// Short lines outside any section are cut between words, and each appears once.
+#[test]
+fn aggregated_short_lines_are_cut_between_words_and_not_repeated() {
+    let words: Vec<String> = (0..400).map(|i| format!("word{i}")).collect();
+    let blocks: Vec<serde_json::Value> = words
+        .chunks(4)
+        .enumerate()
+        .map(|(i, w)| serde_json::json!({"type": "paragraph", "id": i, "text": w.join(" ")}))
+        .collect();
+    let doc = serde_json::json!({
+        "schema": "chunk-engine/document@1", "format": "docx", "metadata": {}, "blocks": blocks,
+    });
+    let chunks =
+        chunks_rs::dispatch::chunk_document(&doc.to_string(), "default", 3, 1, 3, 5).unwrap();
+    assert!(chunks.len() > 2);
+    let seen: Vec<&str> = chunks
+        .iter()
+        .flat_map(|c| c.content.split_whitespace())
+        .collect();
+    assert_eq!(seen, words);
+}

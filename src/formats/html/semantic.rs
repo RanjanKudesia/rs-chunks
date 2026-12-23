@@ -12,7 +12,6 @@ use crate::shared::{
 };
 
 const MAX_SEMANTIC_CHARS: usize = 1500;
-// Chunks shorter than this are UI artifacts (button labels, nav links, etc.)
 struct SemPart {
     content: String,
     reason: &'static str,

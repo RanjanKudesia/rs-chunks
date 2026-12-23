@@ -8,9 +8,9 @@ use std::ops::Range;
 use super::provenance::split_ids;
 use super::structural_model::{
     ChunkRecordInput, ContentType, DocumentElement, MAX_SECTION_CHARS, SEMANTIC_SPLIT_MAX_BYTES,
-    SHORT_AGGREGATE_CHUNK_OVERLAP, SHORT_AGGREGATE_CHUNK_SIZE,
+    SHORT_AGGREGATE_CHUNK_SIZE,
 };
-use super::structural_text::{recursive_char_ranges, semantic_chunks};
+use super::structural_text::semantic_chunks;
 
 /// The `(footnotes, endnotes)` a single sub-chunk carries. Both are `(id, text)`
 /// pairs, and both are empty for every sub-chunk after the first — see the
@@ -292,16 +292,12 @@ pub(super) fn flush_outside_shorts(
         return;
     }
 
-    // Windows overlap, so ids come from where each one sits. Both lists are in
-    // order: a block that ends before this window ends before all later ones.
+    // Ids come from where each part sits. Both lists are in order: a block
+    // that ends before this part ends before all later ones.
     let mut first = 0;
-    for (idx, range) in recursive_char_ranges(
-        &merged,
-        SHORT_AGGREGATE_CHUNK_SIZE,
-        SHORT_AGGREGATE_CHUNK_OVERLAP,
-    )
-    .into_iter()
-    .enumerate()
+    for (idx, range) in crate::shared::cut_ranges(&merged, SHORT_AGGREGATE_CHUNK_SIZE)
+        .into_iter()
+        .enumerate()
     {
         let (from, to) = (range.start + lead, range.end + lead);
         while spans.get(first).is_some_and(|(s, _)| s.end <= from) {
