@@ -201,12 +201,7 @@ pub fn chunk_document(
 /// Markdown for an EPUB structured document.
 pub fn markdown_from_document(doc: &crate::document::Document) -> String {
     let (pkg, chapters) = lower::book(doc);
-    extract::book_markdown(
-        pkg.title.as_deref(),
-        chapters
-            .iter()
-            .map(|c| crate::formats::html::to_markdown::blocks_to_markdown(&c.blocks)),
-    )
+    extract::book_markdown(pkg.title.as_deref(), chapters.into_iter().map(|c| c.blocks))
 }
 
 pub fn chunk_with_options(file_path: &str, opts: &ChunkOptions) -> Result<Vec<Chunk>> {
