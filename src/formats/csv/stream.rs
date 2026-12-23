@@ -15,7 +15,7 @@ use encoding_rs::WINDOWS_1252;
 use serde_json::json;
 
 use super::common::{
-    decode_to_utf8, detect_delimiter, serialize_row_kv, serialize_row_values, CsvEncoding,
+    decode_to_utf8, serialize_row_kv, serialize_row_values, sniff_delimiter, CsvEncoding,
     CT_ROW_GROUP, CT_ROW_WINDOW,
 };
 use crate::chunk::Chunk;
@@ -226,28 +226,9 @@ fn is_empty_row(row: &[String]) -> bool {
 }
 
 fn detect_delimiter_from_file(file_path: &str, encoding: &str) -> std::result::Result<u8, String> {
-    let mut reader = BufReader::new(open_decoded(file_path, encoding)?);
-    let mut line = String::new();
-    // As the batch path: the first line that is not a `#` one, else the first
-    // line. A file of blank lines has nothing to sniff, and no rows either.
-    let mut fallback = None;
-
-    loop {
-        line.clear();
-        let read = reader
-            .read_line(&mut line)
-            .map_err(|e| format!("Failed to read CSV line: {e}"))?;
-        if read == 0 {
-            return Ok(fallback.unwrap_or(b','));
-        }
-        if line.trim().is_empty() {
-            continue;
-        }
-        if !line.trim_start().starts_with('#') {
-            return Ok(detect_delimiter(&line));
-        }
-        fallback.get_or_insert_with(|| detect_delimiter(&line));
-    }
+    let lines = BufReader::new(open_decoded(file_path, encoding)?).lines();
+    let sniffed = sniff_delimiter(lines).map_err(|e| format!("Failed to read CSV line: {e}"))?;
+    Ok(sniffed.unwrap_or(b','))
 }
 
 fn open_csv_reader(

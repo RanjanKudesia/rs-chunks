@@ -250,3 +250,22 @@ fn streaming_a_named_encoding_equals_batch() {
         assert!(!batch[0].content.contains('\u{feff}'), "{name}");
     }
 }
+
+/// A title has no delimiter to give: the table below it does.
+#[test]
+fn the_delimiter_is_read_below_a_title() {
+    let path = std::env::temp_dir().join(format!("title_semi_{}.csv", std::process::id()));
+    std::fs::write(&path, "Pump test 2026\n\na;b\n1,5;2\n3,5;4\n").unwrap();
+    let p = path.to_str().unwrap();
+    let batch = csv::chunk(p, "row", 100, 5, 1, true, None, "auto", true).unwrap();
+    let streamed: Vec<_> = csv::stream(p, "row", 100, 5, 1, true, None, "auto", true)
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(
+        batch[0].content,
+        "Pump test 2026\na: 1,5 | b: 2\na: 3,5 | b: 4"
+    );
+    assert_eq!(streamed[0].content, batch[0].content);
+}

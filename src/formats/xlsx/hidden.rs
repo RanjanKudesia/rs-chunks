@@ -272,8 +272,15 @@ fn ooxml(part: impl Read, hidden: &mut Hidden) {
 }
 
 fn ooxml_tags(xml: &[u8], hidden: &mut Hidden) {
+    let mut seen = 0;
     for at in find(xml, b"hidden") {
-        let Some(start) = xml[..at].iter().rposition(|&b| b == b'<' || b == b'>') else {
+        let start = xml[seen..at]
+            .iter()
+            .rposition(|&b| b == b'<' || b == b'>')
+            .map(|i| seen + i);
+        seen = at;
+        // None: still in the tag or text of the one before, dealt with there.
+        let Some(start) = start else {
             continue;
         };
         if xml[start] != b'<' {

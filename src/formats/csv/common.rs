@@ -1,6 +1,7 @@
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use serde_json::Value;
 
+use crate::formats::xlsx::common::TITLE_SEARCH_ROWS;
 use crate::text_encoding::{decode_text, sniffs_utf16};
 use std::fs;
 
@@ -95,7 +96,40 @@ pub(crate) fn first_data_line(text: &str) -> Option<&str> {
     text.lines().find(|line| !is_comment_or_empty_line(line))
 }
 
+/// The delimiter of the first line that has one, a title above the table having
+/// none. A `#` line counts only when there is nothing else. `None`: every line
+/// is blank.
+pub(crate) fn sniff_delimiter<S: AsRef<str>, E>(
+    lines: impl Iterator<Item = Result<S, E>>,
+) -> Result<Option<u8>, E> {
+    let mut only_hash = None;
+    let mut seen = 0;
+    for line in lines {
+        let line = line?;
+        let line = line.as_ref();
+        if line.trim().is_empty() {
+            continue;
+        }
+        if is_comment_or_empty_line(line) {
+            only_hash.get_or_insert_with(|| detect_delimiter(line));
+            continue;
+        }
+        if let Some(delimiter) = delimiter_in(line) {
+            return Ok(Some(delimiter));
+        }
+        seen += 1;
+        if seen > TITLE_SEARCH_ROWS {
+            break;
+        }
+    }
+    Ok(if seen > 0 { Some(b',') } else { only_hash })
+}
+
 pub fn detect_delimiter(first_line: &str) -> u8 {
+    delimiter_in(first_line).unwrap_or(b',')
+}
+
+fn delimiter_in(first_line: &str) -> Option<u8> {
     let candidates = [(',', 0usize), ('\t', 1usize), (';', 2usize), ('|', 3usize)];
     let mut counts = [0usize; 4];
     let mut in_quotes = false;
@@ -129,7 +163,7 @@ pub fn detect_delimiter(first_line: &str) -> u8 {
             winner = i;
         }
     }
-    candidates[winner].0 as u8
+    (counts[winner] > 0).then_some(candidates[winner].0 as u8)
 }
 
 pub fn read_to_utf8(file_path: &str, encoding: &str) -> Result<String, String> {
