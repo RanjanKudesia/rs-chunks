@@ -2,7 +2,7 @@
 //! read: each block's `source` as written, in order; a block without one
 //! (added or edited) is rendered from its fields, set off by a blank line.
 
-use super::inline::literal;
+use super::inline::{escape_block_start, literal};
 use super::origins::{Assembled, Origin};
 use crate::document::Block;
 
@@ -55,7 +55,7 @@ pub(crate) fn render(b: &Block) -> String {
                 literal(text)
             )
         }
-        Block::Paragraph { text, .. } => literal(text),
+        Block::Paragraph { text, .. } => escape_block_start(&literal(text)).into_owned(),
         Block::Code { language, text, .. } => {
             format!("```{}\n{text}\n```", language.as_deref().unwrap_or(""))
         }
@@ -63,7 +63,7 @@ pub(crate) fn render(b: &Block) -> String {
             let mut list = super::list::MdList::default();
             let mut out = String::new();
             for it in items {
-                let text = literal(&it.text);
+                let text = escape_block_start(&literal(&it.text)).into_owned();
                 let mut lines = text.lines();
                 let first = lines.next().unwrap_or("");
                 let level = it.level.min(u8::MAX.into()) as u8;

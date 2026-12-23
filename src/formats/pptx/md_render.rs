@@ -8,12 +8,13 @@ use zip::ZipArchive;
 
 use super::md_blocks::{BlockKind, SlideMarkdownContent};
 use super::md_rels::image_hash_name;
+use crate::formats::md::inline::escape_block_start;
 
 fn escape_pipe(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
-fn render_table_md(rows: &[Vec<String>], has_header: bool) -> String {
+fn render_table_md(rows: &[Vec<String>]) -> String {
     if rows.is_empty() {
         return String::new();
     }
@@ -32,7 +33,7 @@ fn render_table_md(rows: &[Vec<String>], has_header: bool) -> String {
             out.push_str(" |");
         }
         out.push('\n');
-        if i == 0 && has_header && rows.len() > 1 {
+        if i == 0 {
             out.push('|');
             for _ in 0..max_cols {
                 out.push_str(" --- |");
@@ -64,13 +65,14 @@ pub(super) fn slide_to_markdown(slide_num: usize, slide: &SlideMarkdownContent) 
                 }
                 list.clear();
                 if !block.text.trim().is_empty() {
-                    out.push_str(block.text.trim());
+                    out.push_str(&escape_block_start(block.text.trim()));
                     out.push_str("\n\n");
                 }
                 prev_was_list = false;
             }
             BlockKind::ListItem => {
-                out.push_str(&list.line(0, block.level, block.is_numbered, None, &block.text));
+                let text = escape_block_start(&block.text);
+                out.push_str(&list.line(0, block.level, block.is_numbered, None, &text));
                 prev_was_list = true;
             }
             BlockKind::Table => {
@@ -78,7 +80,7 @@ pub(super) fn slide_to_markdown(slide_num: usize, slide: &SlideMarkdownContent) 
                     out.push('\n');
                 }
                 list.clear();
-                let rendered = render_table_md(&block.table_rows, block.table_has_header);
+                let rendered = render_table_md(&block.table_rows);
                 if !rendered.is_empty() {
                     out.push_str(&rendered);
                     out.push_str("\n\n");
@@ -136,13 +138,14 @@ pub(super) fn slide_to_markdown_with_images(
                 }
                 list.clear();
                 if !block.text.trim().is_empty() {
-                    out.push_str(block.text.trim());
+                    out.push_str(&escape_block_start(block.text.trim()));
                     out.push_str("\n\n");
                 }
                 prev_was_list = false;
             }
             BlockKind::ListItem => {
-                out.push_str(&list.line(0, block.level, block.is_numbered, None, &block.text));
+                let text = escape_block_start(&block.text);
+                out.push_str(&list.line(0, block.level, block.is_numbered, None, &text));
                 prev_was_list = true;
             }
             BlockKind::Table => {
@@ -150,7 +153,7 @@ pub(super) fn slide_to_markdown_with_images(
                     out.push('\n');
                 }
                 list.clear();
-                let rendered = render_table_md(&block.table_rows, block.table_has_header);
+                let rendered = render_table_md(&block.table_rows);
                 if !rendered.is_empty() {
                     out.push_str(&rendered);
                     out.push_str("\n\n");

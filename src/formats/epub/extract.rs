@@ -4,8 +4,10 @@
 use serde_json::json;
 
 use super::package::EpubPackage;
-use crate::formats::html::common::ChunkRecordInput;
-use crate::formats::html::to_markdown::html_to_markdown_str;
+use crate::formats::html::common::{
+    parse_html_blocks, remove_comments, ChunkRecordInput, HtmlBlock, HtmlBlockType,
+};
+use crate::formats::html::to_markdown::blocks_to_markdown;
 use crate::formats::html::{blocks_of, number, records_from_blocks};
 
 /// One content document of the book, parsed: what each mode chunks.
@@ -134,20 +136,59 @@ pub fn package_to_markdown(pkg: &EpubPackage) -> String {
         pkg.title.as_deref(),
         pkg.spine
             .iter()
-            .map(|doc| html_to_markdown_str(&String::from_utf8_lossy(&doc.bytes))),
+            .map(|doc| parse_html_blocks(&remove_comments(&String::from_utf8_lossy(&doc.bytes)))),
     )
 }
 
 /// The book title as `#`, then each chapter's markdown, `---` between.
-pub(crate) fn book_markdown(title: Option<&str>, chapters: impl Iterator<Item = String>) -> String {
+pub(crate) fn book_markdown(
+    title: Option<&str>,
+    chapters: impl Iterator<Item = Vec<HtmlBlock>>,
+) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(title) = title {
         parts.push(format!("# {title}"));
     }
-    for md in chapters {
+    for mut blocks in chapters {
+        // Under the book's title, a chapter's headings are one level further
+        // down, and a first heading that repeats the title is not written.
+        if let Some(title) = title {
+            let heading = |b: &HtmlBlock| b.block_type == HtmlBlockType::Heading;
+            if let Some(at) = blocks.iter().position(heading) {
+                if blocks[at].content.trim().to_lowercase() == title.trim().to_lowercase() {
+                    blocks.remove(at);
+                }
+            }
+            for b in blocks.iter_mut().filter(|b| heading(b)) {
+                b.heading_level = b.heading_level.saturating_add(1).min(6);
+            }
+        }
+        let md = blocks_to_markdown(&blocks);
         if !md.trim().is_empty() {
             parts.push(md.trim().to_string());
         }
     }
     parts.join("\n\n---\n\n").trim().to_string()
+}
+
+#[cfg(test)]
+mod book_markdown_tests {
+    use super::*;
+
+    #[test]
+    fn chapter_headings_sit_under_the_book_title() {
+        let chapter = |html| parse_html_blocks(html);
+        let md = book_markdown(
+            Some("Book"),
+            [
+                chapter("<h1>book</h1><p>intro</p>"),
+                chapter("<h1>One</h1><h6>deep</h6>"),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(md, "# Book\n\n---\n\nintro\n\n---\n\n## One\n\n###### deep");
+        // With no title to sit under, levels stay.
+        let md = book_markdown(None, [chapter("<h1>One</h1>")].into_iter());
+        assert_eq!(md, "# One");
+    }
 }

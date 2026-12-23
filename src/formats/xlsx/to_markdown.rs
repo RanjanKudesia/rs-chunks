@@ -4,7 +4,7 @@ fn escape_md_cell(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
-fn render_sheet_markdown(sheet_name: &str, rows: &[Vec<String>], has_header: bool) -> String {
+fn render_sheet_markdown(sheet_name: &str, rows: &[Vec<String>]) -> String {
     if rows.is_empty() {
         return String::new();
     }
@@ -23,16 +23,13 @@ fn render_sheet_markdown(sheet_name: &str, rows: &[Vec<String>], has_header: boo
     }
     out.push('\n');
 
-    if has_header && rows.len() > 1 {
-        out.push('|');
-        for _ in 0..max_cols {
-            out.push_str(" --- |");
-        }
-        out.push('\n');
+    out.push('|');
+    for _ in 0..max_cols {
+        out.push_str(" --- |");
     }
+    out.push('\n');
 
-    let data_start = if has_header { 1 } else { 0 };
-    for row in rows.iter().skip(data_start) {
+    for row in rows.iter().skip(1) {
         out.push('|');
         for col in 0..max_cols {
             let cell = row.get(col).map(String::as_str).unwrap_or("");
@@ -95,7 +92,6 @@ pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, Str
             })
             .collect();
         let header_idx = detect_header_row(&raw_rows);
-        let has_header = header_idx.map_or(raw_rows.len() > 1, |_| true);
         let ordered_rows: Vec<Vec<String>> = if let Some(h) = header_idx {
             let mut r = vec![string_rows[h].clone()];
             r.extend(string_rows[h + 1..].iter().cloned());
@@ -103,7 +99,7 @@ pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, Str
         } else {
             string_rows
         };
-        let rendered = render_sheet_markdown(sheet_name, &ordered_rows, has_header);
+        let rendered = render_sheet_markdown(sheet_name, &ordered_rows);
         if !rendered.is_empty() {
             parts.push(rendered);
         }
@@ -186,7 +182,6 @@ pub(super) fn to_markdown_with_images(
             })
             .collect();
         let header_idx = detect_header_row(&raw_rows);
-        let has_header = header_idx.map_or(raw_rows.len() > 1, |_| true);
         let ordered_rows: Vec<Vec<String>> = if let Some(h) = header_idx {
             let mut r = vec![string_rows[h].clone()];
             r.extend(string_rows[h + 1..].iter().cloned());
@@ -194,7 +189,7 @@ pub(super) fn to_markdown_with_images(
         } else {
             string_rows
         };
-        let rendered = render_sheet_markdown(sheet_name, &ordered_rows, has_header);
+        let rendered = render_sheet_markdown(sheet_name, &ordered_rows);
         if rendered.is_empty() {
             continue;
         }

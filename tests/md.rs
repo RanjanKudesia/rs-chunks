@@ -266,3 +266,42 @@ fn a_long_code_block_is_fenced_in_every_part() {
         );
     }
 }
+
+/// What another format's markdown escapes at a line start reads back here as
+/// a plain paragraph with the original text.
+#[test]
+fn an_escaped_block_start_reads_back_as_a_paragraph() {
+    for text in [
+        "# not a heading",
+        "1. not a list",
+        "12) not a list",
+        "> not a quote",
+        "- not a list",
+        "+ not a list",
+        "* not a list",
+        "| not | a table |",
+        "```not a fence",
+        "~~~not a fence",
+        "---",
+        "===",
+        "-5 degrees, #hashtag, 3.5 kg",
+    ] {
+        // A `.docx` of one paragraph with that text.
+        let md = {
+            let json = serde_json::json!({
+                "schema": "chunk-engine/document@1",
+                "format": "docx",
+                "metadata": {},
+                "blocks": [{"type": "paragraph", "id": 0, "text": text}],
+            });
+            chunks_rs::render_markdown(&json.to_string()).unwrap()
+        };
+        let read: serde_json::Value =
+            serde_json::from_str(&chunks_rs::get_json_from_bytes(md.as_bytes(), "a.md").unwrap())
+                .unwrap();
+        let blocks = read["blocks"].as_array().unwrap();
+        assert_eq!(blocks.len(), 1, "{md:?}");
+        assert_eq!(blocks[0]["type"], "paragraph", "{md:?}");
+        assert_eq!(blocks[0]["text"], text, "{md:?}");
+    }
+}

@@ -84,10 +84,10 @@ pub(super) fn render_table_markdown(state: &TableState) -> String {
         return String::new();
     }
 
-    // Number of leading rows explicitly marked as header. Fallback: treat
-    // first row as header when the table has more than one row.
+    // The separator follows the leading rows marked as header, or the first
+    // row when none is, or all are: a table without one does not read as one.
     let mut header_count = state.header_row_flags.iter().take_while(|f| **f).count();
-    if header_count == 0 && state.rows.len() > 1 {
+    if header_count == 0 || header_count >= state.rows.len() {
         header_count = 1;
     }
 
@@ -101,7 +101,7 @@ pub(super) fn render_table_markdown(state: &TableState) -> String {
             out.push_str(" |");
         }
         out.push('\n');
-        if i + 1 == header_count && header_count < state.rows.len() {
+        if i + 1 == header_count {
             out.push('|');
             for _ in 0..max_cols {
                 out.push_str(" --- |");

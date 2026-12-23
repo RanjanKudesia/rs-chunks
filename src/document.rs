@@ -435,6 +435,9 @@ pub struct Note {
     /// Block that references this note, when it could be resolved.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub block: Option<usize>,
+    /// Where in that block's text the reference sits, in characters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

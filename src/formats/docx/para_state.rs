@@ -33,6 +33,7 @@ pub(super) struct ParaState {
     pub pending_alt: Option<String>,
     pub footnote_refs: Vec<String>,
     pub endnote_refs: Vec<String>,
+    pub note_refs: Vec<super::notes::NoteRef>,
     pub num_id: Option<u32>,
     pub in_hyperlink: bool,
     pub hyperlink_rid: String,

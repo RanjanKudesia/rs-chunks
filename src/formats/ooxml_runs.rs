@@ -40,6 +40,19 @@ impl Runs {
         self.text.push(c);
     }
 
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Put `c` at byte `at` (a char boundary), in the run that ends or holds
+    /// that position.
+    pub fn insert(&mut self, at: usize, c: char) {
+        self.text.insert(at, c);
+        for m in self.marks.iter_mut().filter(|m| m.0 >= at && m.0 > 0) {
+            m.0 += c.len_utf8();
+        }
+    }
+
     /// End the current run: everything pushed since the previous close has
     /// this emphasis.
     pub fn close(&mut self, bold: bool, italic: bool) {

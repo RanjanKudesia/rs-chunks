@@ -96,10 +96,7 @@ impl DocTable {
         if max_cols == 0 {
             return String::new();
         }
-        // `.doc` records no header flag, so the DOCX fallback applies: the
-        // first row heads a table that has more than one.
-        let header_count = usize::from(self.rows.len() > 1);
-
+        // `.doc` records no header flag, so the first row heads the table.
         let mut out = String::new();
         for (i, row) in self.rows.iter().enumerate() {
             out.push('|');
@@ -109,7 +106,7 @@ impl DocTable {
                 out.push_str(" |");
             }
             out.push('\n');
-            if i + 1 == header_count && header_count < self.rows.len() {
+            if i == 0 {
                 out.push('|');
                 for _ in 0..max_cols {
                     out.push_str(" --- |");
@@ -211,7 +208,7 @@ mod tests {
         let table = DocTable {
             rows: vec![vec!["a | b".into()]],
         };
-        assert_eq!(table.to_markdown(), "| a \\| b |");
+        assert_eq!(table.to_markdown(), "| a \\| b |\n| --- |");
     }
 
     #[test]

@@ -180,7 +180,7 @@ impl Source {
                 );
                 for rows in &s.charts {
                     m.blocks.push(SlideBlock::paragraph("Chart".to_string()));
-                    m.blocks.push(SlideBlock::table(rows.clone(), true));
+                    m.blocks.push(SlideBlock::table(rows.clone()));
                 }
                 m.notes = s.notes.as_ref().and_then(|n| {
                     let text = super::md_slide_parse::markdown_of(n, &HashMap::new())

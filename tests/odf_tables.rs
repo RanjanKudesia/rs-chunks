@@ -110,3 +110,24 @@ fn build_odt(content_xml: &str) -> Vec<u8> {
     }
     buf
 }
+
+#[test]
+fn a_note_is_marked_in_the_text_and_defined_at_the_end() {
+    let note = |class: &str, text: &str| {
+        format!(
+            "<text:note text:note-class=\"{class}\"><text:note-citation>9</text:note-citation>\
+             <text:note-body><text:p>{text}</text:p></text:note-body></text:note>"
+        )
+    };
+    let data = build_odt(&format!(
+        "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" \
+         xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"><office:body><office:text>\
+         <text:p>Body word{} and{} more.</text:p></office:text></office:body></office:document-content>",
+        note("footnote", "Foot one."),
+        note("endnote", "End one."),
+    ));
+    assert_eq!(
+        chunks_rs::get_markdown_from_bytes(&data, "a.odt").unwrap(),
+        "Body word[^1] and[^e1] more.\n\n[^1]: Foot one.\n\n[^e1]: End one."
+    );
+}

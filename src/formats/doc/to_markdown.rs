@@ -1,4 +1,5 @@
 use super::text_extractor::{DocParagraph, ParagraphType};
+use crate::formats::md::inline::escape_block_start;
 
 /// Render a paragraph list to Markdown. Shared by `.doc` and `.ppt`, both of
 /// which produce `Vec<DocParagraph>`.
@@ -29,7 +30,7 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
                 // list parser reads back, so nesting survives a round trip
                 // (TECH_DEBT #12, and #27 for the same rule in the md engine).
                 let indent = "  ".repeat(p.list_level.unwrap_or(0) as usize);
-                rendered.push(format!("{indent}- {content}"));
+                rendered.push(format!("{indent}- {}", escape_block_start(content)));
             }
             ParagraphType::Table => {
                 // The content is already a Markdown pipe table — the extractor
@@ -45,7 +46,7 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
                 if content.is_empty() {
                     continue;
                 }
-                rendered.push(content.to_string());
+                rendered.push(escape_block_start(content).into_owned());
             }
         }
     }
