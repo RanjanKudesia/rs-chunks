@@ -134,3 +134,58 @@ fn an_inserted_block_without_a_chapter_is_kept() {
         assert!(chunks.iter().any(|c| c.content.contains(text)));
     }
 }
+
+fn zip_of(parts: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in parts {
+        zw.start_file(*name, SimpleFileOptions::default()).unwrap();
+        zw.write_all(data).unwrap();
+    }
+    zw.finish().unwrap().into_inner()
+}
+
+#[test]
+fn metadata_and_toc_keep_their_entities_and_images_their_own_bytes() {
+    let opf = br#"<package version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+ <dc:title>Caf&#233; &#8212; Smith &amp; Jones &amp;amp; Co</dc:title>
+ <dc:creator>Smith &amp; Sons</dc:creator></metadata>
+ <manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>
+ <item id="n" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+ <item id="a" href="a/f.png" media-type="image/png"/>
+ <item id="b" href="b/f.png" media-type="image/png"/></manifest>
+ <spine><itemref idref="c"/></spine></package>"#;
+    let bytes = zip_of(&[
+        (
+            "META-INF/container.xml",
+            br#"<container><rootfiles><rootfile full-path="p.opf"/></rootfiles></container>"#,
+        ),
+        ("p.opf", opf),
+        ("c.xhtml", b"<html><body><p>Text.</p></body></html>"),
+        (
+            "nav.xhtml",
+            br#"<html><body><nav><a href="c.xhtml">Tom &amp; Jerry</a></nav></body></html>"#,
+        ),
+        ("a/f.png", b"first"),
+        ("b/f.png", b"second"),
+    ]);
+    let pkg = chunks_rs::formats::epub::package::parse(bytes.clone()).unwrap();
+    assert_eq!(
+        pkg.title.as_deref(),
+        Some("Caf\u{e9} \u{2014} Smith & Jones &amp; Co")
+    );
+    assert_eq!(pkg.creators, ["Smith & Sons"]);
+    assert_eq!(pkg.toc[0].0, "Tom & Jerry");
+
+    let (chunks, images) =
+        chunks_rs::formats::epub::chunk_with_images_from_bytes(&bytes, "default", 3, 1, 5, 3)
+            .unwrap();
+    assert_eq!(
+        images,
+        [
+            ("f.png".to_string(), b"first".to_vec()),
+            ("f-2.png".to_string(), b"second".to_vec())
+        ]
+    );
+    assert_eq!(chunks[1].content, "f-2.png");
+    assert_eq!(chunks[1].metadata["href"], "b/f.png");
+}
