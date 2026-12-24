@@ -81,12 +81,12 @@ let (chunks, images) = pptx::chunk_with_images("deck.pptx", "default", 3, 1, 3, 
 ## Features
 
 PDF parsing is always compiled in — it is pure Rust and builds for `wasm32`.
-The default **`pdf-native`** feature adds only page *rasterisation* (via the
-`liteparse` crate / PDFium), the fallback used when a scanned PDF has no
+The default **`pdf-native`** feature adds only page *rasterisation* (via
+PDFium), the fallback used when a scanned PDF has no
 embedded page image to return. Disable default features for `wasm32`:
 
 ```toml
-rs-chunks = { version = "0.6", default-features = false }
+rs-chunks = { version = "0.7", default-features = false }
 ```
 
 PDFs still parse without it; a text-less one reports that it has no text rather
