@@ -302,3 +302,17 @@ fn a_sentence_chunk_keeps_the_paragraph_break() {
         "First one. Second one.\n\nThird one."
     );
 }
+
+/// A short line with no capitals is a heading in `.txt`, unless it ends as a
+/// sentence does.
+#[test]
+fn a_question_stays_a_heading_and_a_statement_does_not() {
+    let kind = |line: &str| {
+        let text = format!("{line}\n\nProse under it, long enough to stand.\n");
+        chunks(text.as_bytes(), "a.txt", "sentence")[0]
+            .content_type
+            .clone()
+    };
+    assert_eq!(kind("什么是统一码？"), "heading");
+    assert_ne!(kind("今天天气很好。"), "heading");
+}

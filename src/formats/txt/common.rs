@@ -251,8 +251,11 @@ pub fn classify_block(block: &str) -> ContentType {
 fn is_all_caps_non_heading(line: &str, alpha: &str) -> bool {
     let t = line.trim();
 
-    // `。` and its like end a sentence, in scripts that have no capitals.
-    if crate::sentences::last_end(t, t.len()) == Some(t.len()) {
+    // A full stop ends a sentence, in scripts that have no capitals to tell a
+    // title by. A title may well ask a question.
+    if t.trim_end_matches(['」', '』', '”', '’', '）'])
+        .ends_with(['。', '｡', '．', '।', '॥'])
+    {
         return true;
     }
 
