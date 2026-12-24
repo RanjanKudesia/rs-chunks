@@ -291,7 +291,10 @@ pub fn chunk_with_images(
             .into_iter()
             .map(|r| Chunk::new(r.content, r.content_type.as_str(), r.metadata)),
     );
-    let images = images.into_iter().map(|(n, _, b)| (n, b.to_vec())).collect();
+    let images = images
+        .into_iter()
+        .map(|(n, _, b)| (n, b.to_vec()))
+        .collect();
     Ok((chunks, images))
 }
 
@@ -351,7 +354,10 @@ pub fn chunk_with_images_from_bytes(
             .into_iter()
             .map(|r| Chunk::new(r.content, r.content_type.as_str(), r.metadata)),
     );
-    let images = images.into_iter().map(|(n, _, b)| (n, b.to_vec())).collect();
+    let images = images
+        .into_iter()
+        .map(|(n, _, b)| (n, b.to_vec()))
+        .collect();
     Ok((chunks, images))
 }
 

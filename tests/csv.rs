@@ -292,11 +292,17 @@ fn a_quote_in_a_tsv_field_is_text_unless_it_closes_at_the_fields_end() {
         text(&batch)
     };
     assert_eq!(
-        rows("open.tsv", "a\tb\n1\t\"opens\n2\tB\n3\t\"C\"\n4\t\"say \"\"hi\"\"\"\n"),
+        rows(
+            "open.tsv",
+            "a\tb\n1\t\"opens\n2\tB\n3\t\"C\"\n4\t\"say \"\"hi\"\"\"\n"
+        ),
         ["1 | \"opens", "2 | B", "3 | C", "4 | say \"hi\""]
     );
     assert_eq!(
-        rows("part.tsv", "a\tb\n\"x\" y\t\"two\nlines\"\r\n\"\"z\t\"\"\n\""),
+        rows(
+            "part.tsv",
+            "a\tb\n\"x\" y\t\"two\nlines\"\r\n\"\"z\t\"\"\n\""
+        ),
         ["\"x\" y | two\nlines", "\"\"z | ", "\""]
     );
     // Hostile: every field opens a quote that never closes, over many reads.

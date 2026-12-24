@@ -278,7 +278,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
     let mut reader = XmlReader::from_reader(opf.as_slice());
     let mut buf = Vec::new();
     let mut cur_meta: Option<Vec<u8>> = None; // which dc:* element we're inside
-    // Its text so far: an entity reference splits it into several events.
+                                              // Its text so far: an entity reference splits it into several events.
     let mut value = String::new();
     loop {
         // Entity references arrive as their own event; fold them back into text.

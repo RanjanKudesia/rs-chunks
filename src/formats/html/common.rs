@@ -826,9 +826,11 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
         let raw = &html[i..end];
         if block_type == HtmlBlockType::Table {
             // What is in the table but in no cell comes before it.
-            blocks.extend(parse_html_blocks(&outside_cells(raw)).into_iter().map(|b| {
-                HtmlBlock { region: inner, ..b }
-            }));
+            blocks.extend(
+                parse_html_blocks(&outside_cells(raw))
+                    .into_iter()
+                    .map(|b| HtmlBlock { region: inner, ..b }),
+            );
         }
         let mut cell_images = Vec::new();
         // `before` and `after` the block: the images it cannot hold itself.
@@ -1506,8 +1508,11 @@ fn decode_entity(s: &str) -> Option<(String, usize)> {
             return Some((" ".to_string(), n));
         }
         let text = crate::entities::resolve_entity(name);
-        let legacy = matches!(name, "amp" | "lt" | "gt" | "quot" | "AMP" | "LT" | "GT" | "QUOT")
-            || matches!(text.chars().next(), Some('\u{a0}'..='\u{ff}')) && text.chars().count() == 1;
+        let legacy = matches!(
+            name,
+            "amp" | "lt" | "gt" | "quot" | "AMP" | "LT" | "GT" | "QUOT"
+        ) || matches!(text.chars().next(), Some('\u{a0}'..='\u{ff}'))
+            && text.chars().count() == 1;
         legacy.then_some((text, n))
     })
 }
@@ -1543,9 +1548,7 @@ pub fn remove_comments(input: &str) -> String {
             out.push_str(&input[from..tag.end]);
             // Its end tag stays.
             from = end.map_or(i, |end| {
-                input[tag.end..end]
-                    .rfind('<')
-                    .map_or(end, |c| tag.end + c)
+                input[tag.end..end].rfind('<').map_or(end, |c| tag.end + c)
             });
         }
     }

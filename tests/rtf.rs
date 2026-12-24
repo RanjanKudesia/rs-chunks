@@ -453,12 +453,18 @@ fn deleted_runs_are_left_out() {
 
 fn text(body: &str) -> String {
     let rtf = format!("{{\\rtf1\\ansi\\ansicpg1252 {body}}}");
-    rtf::extract::extract(rtf.as_bytes()).text.trim().to_string()
+    rtf::extract::extract(rtf.as_bytes())
+        .text
+        .trim()
+        .to_string()
 }
 
 #[test]
 fn a_star_that_opens_no_group_skips_nothing() {
-    assert_eq!(text("Alpha \\* Bravo\\par Charlie"), "Alpha  Bravo\nCharlie");
+    assert_eq!(
+        text("Alpha \\* Bravo\\par Charlie"),
+        "Alpha  Bravo\nCharlie"
+    );
     assert_eq!(text("a{\\*\\unknown hidden}b{\r\n\\*\\x no}c"), "abc");
 }
 

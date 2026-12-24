@@ -204,16 +204,10 @@ fn decode_raw(bytes: &[u8]) -> (String, DetectedEncoding) {
     }
     // Before UTF-16: the little-endian mark of UTF-32 starts with UTF-16's.
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE, 0, 0]) {
-        return (
-            utf32(rest, u32::from_le_bytes),
-            DetectedEncoding::Utf32Le,
-        );
+        return (utf32(rest, u32::from_le_bytes), DetectedEncoding::Utf32Le);
     }
     if let Some(rest) = bytes.strip_prefix(&[0, 0, 0xFE, 0xFF]) {
-        return (
-            utf32(rest, u32::from_be_bytes),
-            DetectedEncoding::Utf32Be,
-        );
+        return (utf32(rest, u32::from_be_bytes), DetectedEncoding::Utf32Be);
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return (

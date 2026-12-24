@@ -146,8 +146,7 @@ fn select_body(msg: &Message) -> (String, HashSet<usize>) {
     // which stay attachments.
     let mut collected = String::new();
     for (id, part) in msg.parts.iter().enumerate() {
-        if part.attachment_name().is_some()
-            || is_non_prose_text(full_content_type(part).as_deref())
+        if part.attachment_name().is_some() || is_non_prose_text(full_content_type(part).as_deref())
         {
             continue;
         }

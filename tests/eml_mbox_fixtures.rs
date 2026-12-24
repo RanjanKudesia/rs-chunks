@@ -164,7 +164,10 @@ fn a_part_read_as_the_body_is_not_also_an_attachment() {
     for (content, text) in [
         // A boundary no line matches, one never closed, and a body that
         // mail-parser files as an attachment.
-        ("multipart/mixed; boundary=A\n\n--B\n\nkept\n--B--\n", "kept"),
+        (
+            "multipart/mixed; boundary=A\n\n--B\n\nkept\n--B--\n",
+            "kept",
+        ),
         ("multipart/mixed; boundary=A\n\n--A\n\nkept\n", "kept"),
         ("text/enriched\n\n<bold>kept</bold>\n", "kept"),
     ] {
