@@ -63,8 +63,10 @@ pub(super) enum Needs {
 
 impl Source {
     pub fn from_bytes(bytes: &[u8], needs: Needs) -> Result<Source, String> {
-        let mut archive = ZipArchive::new(Cursor::new(bytes))
-            .map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
+        let mut archive = crate::formats::zip_limits::open(
+            Cursor::new(bytes),
+            "DOCX is not a valid zip archive",
+        )?;
         let numbered = matches!(needs, Needs::BlocksNumbered | Needs::Markdown);
         let (mut blocks, pager, section_refs) =
             super::block_api::blocks_from_archive(&mut archive, false, numbered)?;

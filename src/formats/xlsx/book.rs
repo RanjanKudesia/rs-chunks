@@ -70,7 +70,7 @@ impl Book {
         let names = workbook.sheet_names().to_vec();
         let mut hidden = super::hidden::read(data, ext, workbook.sheets_metadata()).into_iter();
         let mut archive = if needs.tables {
-            zip::ZipArchive::new(std::io::Cursor::new(data.to_vec())).ok()
+            crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "").ok()
         } else {
             None
         };

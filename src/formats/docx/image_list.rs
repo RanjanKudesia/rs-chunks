@@ -12,8 +12,9 @@ use std::io::{Read, Seek};
 
 use zip::ZipArchive;
 
+use crate::formats::zip_limits::Pictures;
+
 use super::block_model::DocxBlock;
-use super::images_rels::image_hash_name;
 
 /// `(relationship id, alt text)` for each image in `b`, in document order.
 /// Each blip carries its own drawing's alt, falling back to the paragraph's.
@@ -45,18 +46,8 @@ pub(super) fn extract_named<R: Read + Seek>(
     rid: &str,
     image_rids_map: &HashMap<String, String>,
     archive: &mut ZipArchive<R>,
+    seen: &mut Pictures,
     out: &mut crate::chunk::ExtractedImages,
 ) -> Option<String> {
-    let zip_path = image_rids_map.get(rid)?;
-    let mut bytes = Vec::new();
-    archive
-        .by_name(zip_path)
-        .ok()?
-        .read_to_end(&mut bytes)
-        .ok()?;
-    let name = image_hash_name(&bytes, zip_path)?;
-    if !out.iter().any(|(n, _)| n == &name) {
-        out.push((name.clone(), bytes));
-    }
-    Some(name)
+    seen.name(archive, image_rids_map.get(rid)?, out)
 }

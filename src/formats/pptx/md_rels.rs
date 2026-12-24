@@ -145,11 +145,6 @@ pub(super) fn parse_slide_rels_with_images(
     (hyperlinks, images)
 }
 
-pub(super) fn image_hash_name(bytes: &[u8], zip_path: &str) -> Option<String> {
-    let path = zip_path.to_ascii_lowercase();
-    crate::image_naming::name_for_path(bytes, &path)
-}
-
 pub(super) fn resolve_relative_path(base_dir: &str, relative: &str) -> String {
     let mut parts: Vec<&str> = base_dir.split('/').collect();
     for segment in relative.split('/') {

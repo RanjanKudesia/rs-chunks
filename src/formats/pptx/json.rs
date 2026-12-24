@@ -12,18 +12,22 @@
 //! merged by (bold, italic, link) — what markdown wraps — and kept only when
 //! one carries formatting or a link.
 
+use crate::formats::zip_limits::Pictures;
 use std::collections::HashMap;
 
 use crate::document::{
     Block, Cell, Common, Document, ListItem, Location, Row, Slide as SlideRecord, Span, SCHEMA,
 };
 
-use super::archive::{open_pptx, PptxArchive};
+use super::archive::PptxArchive;
 use super::slide_walk::{Item, Para};
 use super::source::{Needs, Slide, Source};
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
-    let mut archive = open_pptx(bytes).map_err(|e| format!("Not a valid PPTX zip: {e}"))?;
+    let mut archive = crate::formats::zip_limits::open(
+        std::io::Cursor::new(bytes.to_vec()),
+        "Not a valid PPTX zip",
+    )?;
     let src = Source::from_archive(&mut archive, Needs::MarkdownImages)?;
     let metadata = crate::formats::opc_props::read(&mut archive);
     let mut section_of: HashMap<usize, &str> = HashMap::new();
@@ -36,6 +40,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let mut b = Builder {
         out: Vec::new(),
         next: 0,
+        pictures: Pictures::default(),
     };
     let mut slides = Vec::with_capacity(src.slides.len());
     for (s, (_, content)) in src.slides.iter().zip(contents) {
@@ -63,6 +68,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
 struct Builder {
     out: Vec<Block>,
     next: usize,
+    pictures: Pictures,
 }
 
 /// Which top-level block (`get_json`'s id) holds each piece of a slide.
@@ -79,6 +85,7 @@ pub(super) fn owners(src: &Source) -> Vec<Owners> {
     let mut b = Builder {
         out: Vec::new(),
         next: 0,
+        pictures: Pictures::default(),
     };
     src.slides.iter().map(|s| b.slide(s, None)).collect()
 }
@@ -208,11 +215,9 @@ impl Builder {
                 }
                 Item::Table { .. } => {}
                 Item::Picture { alt, rid } => {
-                    let name = rid
-                        .as_deref()
-                        .zip(archive.as_mut())
-                        .and_then(|(r, a)| Source::image_of(a, s, r))
-                        .map(|(n, _)| n);
+                    let name = rid.as_deref().zip(archive.as_mut()).and_then(|(r, a)| {
+                        Source::image_of(a, s, r, &mut self.pictures, &mut Vec::new())
+                    });
                     let common = self.common(n, None, &path);
                     self.out.push(Block::Image {
                         common,
@@ -221,10 +226,9 @@ impl Builder {
                     });
                 }
                 Item::Background { rid } => {
-                    let name = archive
-                        .as_mut()
-                        .and_then(|a| Source::image_of(a, s, rid))
-                        .map(|(n, _)| n);
+                    let name = archive.as_mut().and_then(|a| {
+                        Source::image_of(a, s, rid, &mut self.pictures, &mut Vec::new())
+                    });
                     let common = self.common(n, None, &path);
                     self.out.push(Block::Image {
                         common,

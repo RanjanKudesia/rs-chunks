@@ -12,8 +12,6 @@ mod table;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
-use zip::ZipArchive;
-
 use crate::document::{Annotations, Document, Revision, SCHEMA};
 
 use super::block_api::parse_docx_blocks_rich;
@@ -59,8 +57,8 @@ fn join(dir: &str, target: &str) -> String {
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let (mut blocks, pager, section_refs) = parse_docx_blocks_rich(bytes)?;
-    let mut archive = ZipArchive::new(Cursor::new(bytes))
-        .map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
+    let mut archive =
+        crate::formats::zip_limits::open(Cursor::new(bytes), "DOCX is not a valid zip archive")?;
     let main = resolve_main_part(&mut archive).unwrap_or_else(|| "word/document.xml".into());
     let (dir, rels) = rels_path(&main);
 
@@ -74,6 +72,8 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
 
     let mut image_names = HashMap::new();
     let targets = parse_rels_targets(&mut archive, &rels);
+    // Many relationships may lead to one part, which is read once.
+    let mut read = HashMap::new();
     for (rid, _) in blocks.iter().flat_map(|b| b.images.iter()) {
         if image_names.contains_key(rid) {
             continue;
@@ -82,14 +82,14 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
             continue;
         };
         let path = join(&dir, target);
-        let Ok(f) = archive.by_name(&path) else {
-            continue;
-        };
-        let mut data = Vec::new();
-        if f.take(MAX_IMAGE).read_to_end(&mut data).is_ok() {
-            if let Some(name) = image_hash_name(&data, &path) {
-                image_names.insert(rid.clone(), name);
-            }
+        let name = read.entry(path).or_insert_with_key(|path| {
+            let mut data = Vec::new();
+            let part = archive.by_name(path).ok()?;
+            part.take(MAX_IMAGE).read_to_end(&mut data).ok()?;
+            image_hash_name(&data, path)
+        });
+        if let Some(name) = name {
+            image_names.insert(rid.clone(), name.clone());
         }
     }
 

@@ -84,7 +84,8 @@ pub fn supported_spreadsheet_exts_display() -> String {
 /// missing, so calamine recognizes it. Returns `None` when no repair is needed.
 fn repair_ods_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     use std::io::Write;
-    let mut archive = ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut archive =
+        crate::formats::zip_limits::open_workbook(std::io::Cursor::new(bytes), "").ok()?;
     if archive.by_name("mimetype").is_ok() {
         return None; // Has mimetype — nothing to repair.
     }
@@ -122,6 +123,8 @@ pub fn open_spreadsheet(file_path: &str) -> Result<Workbook, String> {
 /// from content; `.ods` files missing their `mimetype` entry are repaired
 /// in-memory first. calamine can panic on some malformed inputs — caught here.
 pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, String> {
+    // calamine reads the parts itself, each no further than its listed size.
+    crate::formats::zip_limits::check_workbook(data)?;
     let result = catch_calamine_panic({
         let owned = repaired_bytes(data, ext);
         let ext = ext.to_string();
@@ -719,10 +722,11 @@ pub fn get_named_table_names_for_sheet(
     sheet_index_1based: usize,
     sheet_name: &str,
 ) -> Result<Vec<String>, String> {
-    let mut archive = match ZipArchive::new(std::io::Cursor::new(data.to_vec())) {
-        Ok(a) => a,
-        Err(_) => return Ok(Vec::new()), // Not a ZIP archive (e.g. XLS) — no named tables
-    };
+    let mut archive =
+        match crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "") {
+            Ok(a) => a,
+            Err(_) => return Ok(Vec::new()), // Not a ZIP archive (e.g. XLS) — no named tables
+        };
 
     // ODF (.ods) stores named ranges as `table:named-range` in content.xml,
     // attributed to a sheet by the `table:cell-range-address` prefix

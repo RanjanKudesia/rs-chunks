@@ -6,7 +6,6 @@ use calamine::Data;
 use quick_xml::events::Event;
 use quick_xml::Reader as XmlReader;
 use serde_json::json;
-use zip::ZipArchive;
 
 use super::common::{
     cell_to_string, detect_header_row, parse_range_ref, row_is_empty_public, serialize_row_kv,
@@ -82,10 +81,11 @@ fn row_slice_with_fill(row: &[Data], start_col: usize, end_col: usize) -> Vec<Da
 pub(super) type PrintAreasBySheet = HashMap<usize, Vec<(usize, usize, usize, usize)>>;
 
 pub(super) fn parse_print_areas_for_workbook(data: &[u8]) -> Result<PrintAreasBySheet, String> {
-    let mut archive = match ZipArchive::new(std::io::Cursor::new(data.to_vec())) {
-        Ok(a) => a,
-        Err(_) => return Ok(HashMap::new()), // Not a ZIP archive (e.g. XLS) — no print areas
-    };
+    let mut archive =
+        match crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "") {
+            Ok(a) => a,
+            Err(_) => return Ok(HashMap::new()), // Not a ZIP archive (e.g. XLS) — no print areas
+        };
 
     let mut workbook_xml = match archive.by_name("xl/workbook.xml") {
         Ok(entry) => entry,

@@ -2,13 +2,13 @@
 
 use std::collections::HashMap;
 
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 
 use zip::ZipArchive;
 
 use super::md_blocks::{BlockKind, SlideMarkdownContent};
-use super::md_rels::image_hash_name;
 use crate::formats::md::inline::escape_block_start;
+use crate::formats::zip_limits::Pictures;
 
 fn escape_pipe(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
@@ -118,6 +118,7 @@ pub(super) fn slide_to_markdown_with_images(
     slide: &SlideMarkdownContent,
     image_rids: &HashMap<String, String>,
     archive: &mut ZipArchive<Cursor<Vec<u8>>>,
+    seen: &mut Pictures,
     image_out: &mut crate::chunk::ExtractedImages,
 ) -> String {
     let mut out = String::new();
@@ -169,17 +170,9 @@ pub(super) fn slide_to_markdown_with_images(
                 let mut emitted = false;
                 if let Some(rid) = block.image_rid.as_deref() {
                     if let Some(zip_path) = image_rids.get(rid) {
-                        if let Ok(mut entry) = archive.by_name(zip_path) {
-                            let mut bytes = Vec::new();
-                            if entry.read_to_end(&mut bytes).is_ok() {
-                                if let Some(hash_name) = image_hash_name(&bytes, zip_path) {
-                                    if !image_out.iter().any(|(name, _)| name == &hash_name) {
-                                        image_out.push((hash_name.clone(), bytes));
-                                    }
-                                    out.push_str(&format!("![]({})\n\n", hash_name));
-                                    emitted = true;
-                                }
-                            }
+                        if let Some(hash_name) = seen.name(archive, zip_path, image_out) {
+                            out.push_str(&format!("![]({})\n\n", hash_name));
+                            emitted = true;
                         }
                     }
                 }

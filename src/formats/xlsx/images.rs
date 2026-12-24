@@ -337,12 +337,14 @@ pub fn collect_all_sheet_images(
     workbook_sheet_names: &[String],
     image_out: &mut crate::chunk::ExtractedImages,
 ) -> Vec<SheetImageInfo> {
-    let mut archive = match ZipArchive::new(std::io::Cursor::new(data.to_vec())) {
-        Ok(a) => a,
-        Err(_) => return Vec::new(),
-    };
+    let mut archive =
+        match crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "") {
+            Ok(a) => a,
+            Err(_) => return Vec::new(),
+        };
 
     let mut result = Vec::new();
+    let mut seen = crate::formats::zip_limits::Pictures::default();
 
     for (sheet_idx, sheet_name) in workbook_sheet_names.iter().enumerate() {
         let drawing_paths = parse_sheet_drawing_targets(&mut archive, sheet_idx + 1, sheet_name);
@@ -368,18 +370,9 @@ pub fn collect_all_sheet_images(
                     Some(p) => p.clone(),
                     None => continue,
                 };
-                let img_bytes = match read_zip_entry(&mut archive, &zip_path) {
-                    Some(b) => b,
-                    None => continue,
+                let Some(hash_name) = seen.name(&mut archive, &zip_path, image_out) else {
+                    continue;
                 };
-                let hash_name = match image_hash_name(&img_bytes, &zip_path) {
-                    Some(n) => n,
-                    None => continue,
-                };
-
-                if !image_out.iter().any(|(n, _)| n == &hash_name) {
-                    image_out.push((hash_name.clone(), img_bytes));
-                }
 
                 result.push(SheetImageInfo {
                     sheet_name: sheet_name.clone(),
@@ -415,10 +408,11 @@ pub fn collect_all_ods_images(
     workbook_sheet_names: &[String],
     image_out: &mut crate::chunk::ExtractedImages,
 ) -> Vec<SheetImageInfo> {
-    let mut archive = match ZipArchive::new(std::io::Cursor::new(data.to_vec())) {
-        Ok(a) => a,
-        Err(_) => return Vec::new(),
-    };
+    let mut archive =
+        match crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "") {
+            Ok(a) => a,
+            Err(_) => return Vec::new(),
+        };
 
     let content = match read_zip_entry(&mut archive, "content.xml") {
         Some(b) => b,
@@ -540,18 +534,11 @@ pub fn collect_all_ods_images(
     // Second pass: resolve each unique href from the Pictures/ folder, hash it,
     // and build the per-image SheetImageInfo list.
     let mut result = Vec::new();
+    let mut seen = crate::formats::zip_limits::Pictures::default();
     for r in refs {
-        let img_bytes = match read_zip_entry(&mut archive, &r.href) {
-            Some(b) => b,
-            None => continue,
+        let Some(hash_name) = seen.name(&mut archive, &r.href, image_out) else {
+            continue;
         };
-        let hash_name = match image_hash_name(&img_bytes, &r.href) {
-            Some(n) => n,
-            None => continue,
-        };
-        if !image_out.iter().any(|(n, _)| n == &hash_name) {
-            image_out.push((hash_name.clone(), img_bytes));
-        }
         result.push(SheetImageInfo {
             sheet_name: r.sheet_name,
             sheet_index: r.sheet_index,

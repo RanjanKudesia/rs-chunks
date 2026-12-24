@@ -8,7 +8,6 @@ use std::io::{BufReader, Read};
 
 use quick_xml::events::Event;
 use serde_json::{json, Value};
-use zip::ZipArchive;
 
 use super::common::{resolve_sheet_part, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::grid::CFB_MAGIC;
@@ -180,7 +179,9 @@ fn parts(data: &[u8], ext: &str, names: &[String], out: &mut [Hidden]) {
     if data.starts_with(CFB_MAGIC) {
         return xls(data, out);
     }
-    let Ok(mut archive) = ZipArchive::new(std::io::Cursor::new(data.to_vec())) else {
+    let Ok(mut archive) =
+        crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "")
+    else {
         return;
     };
     if ext == "ods" {

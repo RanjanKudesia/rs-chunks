@@ -6,12 +6,15 @@
 
 use crate::entities::read_event_folding_entities;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
 use quick_xml::events::Event;
 use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
 use zip::ZipArchive;
+
+use crate::formats::zip_limits::{self, MAX_XML};
 
 type Zip = ZipArchive<Cursor<Vec<u8>>>;
 
@@ -259,8 +262,8 @@ fn find_opf_path(zip: &mut Zip) -> Result<String, String> {
 }
 
 pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
-    let mut zip = ZipArchive::new(Cursor::new(file_bytes))
-        .map_err(|e| format!("Not a valid EPUB (zip) file: {e}"))?;
+    let mut zip =
+        crate::formats::zip_limits::open(Cursor::new(file_bytes), "Not a valid EPUB (zip) file")?;
 
     let opf_path = find_opf_path(&mut zip)?;
     let opf_dir = opf_path
@@ -377,6 +380,9 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
     }
 
     // ── Resolve spine → ordered XHTML docs; collect images ──
+    // The reading order may name one chapter any number of times, and each
+    // time is another copy of it.
+    let mut held = 0u64;
     for idref in &spine_idrefs {
         // One dangling href must not lose the book — an 800-chunk EPUB with a
         // single missing chapter is still overwhelmingly worth returning — but
@@ -391,11 +397,20 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
         let is_navigation =
             props.split_whitespace().any(|p| p == "nav") || looks_like_navigation(idref, href);
         match read_entry(&mut zip, &full) {
-            Some(bytes) => pkg.spine.push(EpubDoc {
-                href: full,
-                bytes,
-                is_navigation,
-            }),
+            Some(bytes) => {
+                held += bytes.len() as u64;
+                if held > MAX_XML {
+                    return Err(format!(
+                        "Refused: the book's chapters add up to more than {}",
+                        zip_limits::bytes(MAX_XML)
+                    ));
+                }
+                pkg.spine.push(EpubDoc {
+                    href: full,
+                    bytes,
+                    is_navigation,
+                })
+            }
             None => pkg.skipped_spine_items.push(full),
         }
     }
@@ -416,12 +431,16 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
         }
     }
 
+    let mut read = HashSet::new();
     for id in &manifest_order {
         let Some((href, mt, _props)) = manifest.get(id) else {
             continue;
         };
         if mt.starts_with("image/") {
             let full = resolve_href(&opf_dir, href);
+            if !read.insert(full.clone()) {
+                continue;
+            }
             if let Some(bytes) = read_entry(&mut zip, &full) {
                 pkg.images.push((full, bytes));
             }

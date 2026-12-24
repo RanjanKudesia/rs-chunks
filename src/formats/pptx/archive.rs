@@ -9,7 +9,7 @@ pub type PptxArchive = ZipArchive<Cursor<Vec<u8>>>;
 
 pub fn open_pptx(bytes: &[u8]) -> Result<PptxArchive, String> {
     let cursor = Cursor::new(bytes.to_vec());
-    ZipArchive::new(cursor).map_err(|e| format!("PPTX is not a valid zip: {e}"))
+    crate::formats::zip_limits::open(cursor, "PPTX is not a valid zip")
 }
 
 pub fn read_zip_entry(archive: &mut PptxArchive, name: &str) -> Result<Vec<u8>, String> {
@@ -27,7 +27,7 @@ pub fn read_zip_entry(archive: &mut PptxArchive, name: &str) -> Result<Vec<u8>, 
 pub fn collect_slide_names(archive: &PptxArchive) -> Vec<(usize, String)> {
     let mut slides: Vec<(usize, String)> = (0..archive.len())
         .filter_map(|i| {
-            let name = archive.name_for_index(i)?.to_string();
+            let name = archive.name_for_index(i)?.ok()?.to_string();
             parse_slide_number(&name).map(|n| (n, name))
         })
         .collect();
