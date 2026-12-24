@@ -269,3 +269,51 @@ fn the_delimiter_is_read_below_a_title() {
     );
     assert_eq!(streamed[0].content, batch[0].content);
 }
+
+fn temp(name: &str, content: &str) -> String {
+    let path = std::env::temp_dir().join(format!("{}_{name}", std::process::id()));
+    std::fs::write(&path, content).unwrap();
+    path.to_str().unwrap().to_string()
+}
+
+#[test]
+fn a_quote_in_a_tsv_field_is_text_unless_it_closes_at_the_fields_end() {
+    let rows = |name: &str, content: &str| {
+        let p = temp(name, content);
+        let batch = csv::chunk(&p, "row", 1, 5, 1, false, Some(b'\t'), "auto", true).unwrap();
+        let streamed: Vec<_> = csv::stream(&p, "row", 1, 5, 1, false, Some(b'\t'), "auto", true)
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let text = |cs: &[chunks_rs::Chunk]| -> Vec<String> {
+            cs.iter().map(|c| c.content.clone()).collect()
+        };
+        assert_eq!(text(&batch), text(&streamed));
+        text(&batch)
+    };
+    assert_eq!(
+        rows("open.tsv", "a\tb\n1\t\"opens\n2\tB\n3\t\"C\"\n4\t\"say \"\"hi\"\"\"\n"),
+        ["1 | \"opens", "2 | B", "3 | C", "4 | say \"hi\""]
+    );
+    assert_eq!(
+        rows("part.tsv", "a\tb\n\"x\" y\t\"two\nlines\"\r\n\"\"z\t\"\"\n\""),
+        ["\"x\" y | two\nlines", "\"\"z | ", "\""]
+    );
+    // Hostile: every field opens a quote that never closes, over many reads.
+    let n = 200_000;
+    let hostile = format!("a\tb\n{}", "\"x\t\"y\n".repeat(n));
+    let start = std::time::Instant::now();
+    let got = rows("hostile.tsv", &hostile);
+    assert_eq!(got.len(), n);
+    assert!(got.iter().all(|r| r == "\"x | \"y"));
+    assert!(start.elapsed().as_secs() < 60);
+}
+
+#[test]
+fn a_cell_newline_or_an_empty_header_keeps_the_markdown_table() {
+    let p = temp("cells.csv", ",name,qty\n1,\"two\r\nlines\",5\n2,pear,7\n");
+    assert_eq!(
+        csv::to_markdown(&p, None, "utf-8").unwrap(),
+        "|  | name | qty |\n| --- | --- | --- |\n| 1 | two lines | 5 |\n| 2 | pear | 7 |"
+    );
+}

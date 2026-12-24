@@ -3,9 +3,12 @@
 //! seam of the JSON-first design: built from the bytes here, from a JSON
 //! document by `lower()`.
 
+use std::io::Read;
+
 use csv::{ReaderBuilder, Trim};
 
 use super::common::{decode_to_utf8, sniff_delimiter};
+use super::tsv_quotes::TsvQuotes;
 
 #[derive(Clone)]
 pub(crate) struct Table {
@@ -40,12 +43,16 @@ impl Table {
         }
         // No `.comment(...)`: RFC 4180 defines no comment convention, so a
         // leading `#` is data (see chunker::parse_csv_to_rows).
+        let input: Box<dyn Read + '_> = match table.delimiter {
+            b'\t' => Box::new(TsvQuotes::new(text.as_bytes())),
+            _ => Box::new(text.as_bytes()),
+        };
         let mut reader = ReaderBuilder::new()
             .delimiter(table.delimiter)
             .trim(Trim::None)
             .flexible(true)
             .has_headers(false)
-            .from_reader(text.as_bytes());
+            .from_reader(input);
         for (i, record) in reader.records().enumerate() {
             let record = record.map_err(|err| {
                 if i == 0 {
