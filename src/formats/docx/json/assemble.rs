@@ -22,8 +22,6 @@ pub(super) struct Ctx<'a> {
     pub image_names: &'a HashMap<String, String>,
     /// Report `location.section` only when the document has several sections.
     pub multi_section: bool,
-    /// Report `location.page` only when the document has page information.
-    pub paged: bool,
 }
 
 /// Which JSON id each walker block (by index) became.
@@ -99,7 +97,7 @@ fn place(id: usize, section: u32, page: Option<u32>, path: &[usize], ctx: &Ctx) 
         heading_path: path.to_vec(),
         location: Location {
             section: ctx.multi_section.then_some(section),
-            page: page.filter(|_| ctx.paged),
+            page,
             ..Location::default()
         },
         ..Common::default()

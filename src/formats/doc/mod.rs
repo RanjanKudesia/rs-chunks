@@ -17,10 +17,12 @@ pub mod text_extractor;
 pub mod to_markdown;
 
 use serde_json::json;
+use std::collections::HashMap;
 
 use crate::chunk::Chunk;
 use crate::error::{ChunkError, Result};
 use crate::options::{ChunkMode, ChunkOptions};
+use crate::shared::{cover, PageSpan};
 use structural::{
     build_page_aware_chunks, build_section_chunks, build_semantic_chunks, build_sentence_chunks,
     build_sliding_window_chunks, build_structural_chunks, load_doc_paragraphs, validate_doc_path,
@@ -38,9 +40,10 @@ pub(crate) fn chunk_metadata(
     record: &ChunkRecord,
     chunk_index: usize,
     total: usize,
+    pages: &HashMap<usize, PageSpan>,
 ) -> serde_json::Value {
     let ctx = &record.context;
-    json!({
+    let mut metadata = json!({
         "source": crate::shared::file_name(source),
         "chunk_index": chunk_index,
         "total_chunks": total,
@@ -60,15 +63,26 @@ pub(crate) fn chunk_metadata(
         "table_rows": ctx.table.map(|t| t.rows),
         "table_columns": ctx.table.map(|t| t.columns),
         "table_cells": ctx.table.map(|t| t.cells),
-    })
+    });
+    // `page_number` is where the chunk starts; say so when it runs on.
+    let span = cover(record.blocks.iter().filter_map(|id| pages.get(id).copied()));
+    if let Some((start, end)) = span.filter(|(start, end)| start < end) {
+        metadata["page_start"] = start.into();
+        metadata["page_end"] = end.into();
+    }
+    metadata
 }
 
-pub(crate) fn records_to_chunks(file_path: &str, records: Vec<ChunkRecord>) -> Vec<Chunk> {
+pub(crate) fn records_to_chunks(
+    file_path: &str,
+    records: Vec<ChunkRecord>,
+    pages: &HashMap<usize, PageSpan>,
+) -> Vec<Chunk> {
     let total = records.len();
     records
         .into_iter()
         .map(|c| {
-            let metadata = chunk_metadata(file_path, &c, c.chunk_index, total);
+            let metadata = chunk_metadata(file_path, &c, c.chunk_index, total, pages);
             Chunk::new(c.content, c.content_type, metadata)
         })
         .collect()
@@ -118,6 +132,7 @@ pub fn chunk(
         paragraphs_per_page,
     )?;
     let paragraphs = load_doc_paragraphs(file_path).map_err(ChunkError::Parse)?;
+    let pages = context::block_pages(&paragraphs);
     let records = build_by_mode(
         paragraphs,
         mode,
@@ -126,7 +141,7 @@ pub fn chunk(
         sentences_per_chunk,
         paragraphs_per_page,
     )?;
-    Ok(records_to_chunks(file_path, records))
+    Ok(records_to_chunks(file_path, records, &pages))
 }
 
 fn build_by_mode(
@@ -167,6 +182,7 @@ pub fn chunk_from_bytes(
         paragraphs_per_page,
     )?;
     let paragraphs = structural::load_doc_paragraphs_bytes(data).map_err(ChunkError::Parse)?;
+    let pages = context::block_pages(&paragraphs);
     let records = build_by_mode(
         paragraphs,
         mode,
@@ -175,7 +191,7 @@ pub fn chunk_from_bytes(
         sentences_per_chunk,
         paragraphs_per_page,
     )?;
-    Ok(records_to_chunks(source, records))
+    Ok(records_to_chunks(source, records, &pages))
 }
 
 pub fn to_markdown_from_bytes(data: &[u8]) -> Result<String> {
@@ -345,6 +361,7 @@ pub fn chunk_document(
         paragraphs_per_page,
     )?;
     let (paragraphs, _, source) = json::paragraphs(doc);
+    let pages = context::block_pages(&paragraphs);
     let records = build_by_mode(
         paragraphs,
         mode,
@@ -353,7 +370,7 @@ pub fn chunk_document(
         sentences_per_chunk,
         paragraphs_per_page,
     )?;
-    Ok(records_to_chunks(&source, records))
+    Ok(records_to_chunks(&source, records, &pages))
 }
 
 /// Markdown for a `.doc` / `.ppt` structured document.

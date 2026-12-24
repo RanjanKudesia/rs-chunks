@@ -31,7 +31,7 @@ fn schema_of<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
 
 fn basis_of<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let s = String::deserialize(d)?;
-    if ["layout", "breaks", "physical"].contains(&s.as_str()) {
+    if ["layout", "breaks", "physical", "estimated"].contains(&s.as_str()) {
         Ok(s)
     } else {
         Err(serde::de::Error::custom(format!(
@@ -116,7 +116,8 @@ pub struct Metadata {
 pub struct Pagination {
     /// `layout`: the producing application's saved layout (Word's
     /// `lastRenderedPageBreak`). `breaks`: only page breaks the author forced.
-    /// `physical`: the format has real pages (PDF).
+    /// `physical`: the format has real pages (PDF). `estimated`: no saved
+    /// layout, so pages are estimated from breaks and paragraph counts.
     #[serde(deserialize_with = "basis_of")]
     pub basis: String,
     /// Page count under that basis.

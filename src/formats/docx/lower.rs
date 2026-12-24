@@ -50,9 +50,11 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         md_footer: header_line(&a.footers),
         md_comments: comment_lines(&a.comments),
     };
+    let mut blocks = super::block_api::join_heading_lines(l.out);
+    let (_, estimate) = super::page_estimate::apply(&mut blocks, doc.pagination.clone());
     Ok(Source {
-        blocks: super::block_api::join_heading_lines(l.out),
-        pagination: doc.pagination.clone(),
+        blocks,
+        estimate,
         aux,
     })
 }

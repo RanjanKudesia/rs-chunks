@@ -1,12 +1,14 @@
 use serde_json::{json, Value};
 
+use super::block_model::DocxBlock;
 use super::common::{paragraph_events, PageBreakSignal, ParagraphEvent};
+use super::page_estimate::{end_of, estimate};
 use super::provenance::split_ids;
 use super::source::{Needs, Source};
 
 const MAX_PAGE_AWARE_CHUNK_CHARS: usize = 2000;
 
-fn page_break_signal_str(signal: PageBreakSignal) -> &'static str {
+pub(super) fn page_break_signal_str(signal: PageBreakSignal) -> &'static str {
     match signal {
         PageBreakSignal::Explicit => "explicit",
         PageBreakSignal::Section => "section",
@@ -21,56 +23,27 @@ struct ChunkRecordInput {
     metadata: Value,
 }
 
+/// One group per page. With a saved layout (`ends` is `None`) the page is read
+/// from Word's own page markers, never split by paragraph count (the character
+/// cap still applies): one ended by a forced break is `explicit`, by Word's
+/// layout `rendered`, and the last page, which nothing ends, `estimated`.
+/// Without one, `ends` says what ended each estimated page.
 fn build_page_aware_chunks(
     events: Vec<ParagraphEvent>,
-    paragraphs_per_page: usize,
-    layout: bool,
+    ends: Option<&[PageBreakSignal]>,
 ) -> Vec<ChunkRecordInput> {
-    if layout {
-        return build_layout_pages(events);
-    }
-    let mut chunks = Vec::new();
-    let mut page_number = 1usize;
-    let mut page: Vec<ParagraphEvent> = Vec::new();
-    for event in events {
-        let boundary_signal = match event.signal {
-            PageBreakSignal::Explicit => Some(PageBreakSignal::Explicit),
-            PageBreakSignal::Section => Some(PageBreakSignal::Section),
-            PageBreakSignal::Rendered => Some(PageBreakSignal::Rendered),
-            PageBreakSignal::None if page.len() + 1 >= paragraphs_per_page => {
-                Some(PageBreakSignal::None)
-            }
-            PageBreakSignal::None => None,
-        };
-        page.push(event);
-        if let Some(signal) = boundary_signal {
-            chunks.extend(page_chunks(&page, page_number, signal));
-            page_number += 1;
-            page.clear();
-        }
-    }
-    if !page.is_empty() {
-        chunks.extend(page_chunks(&page, page_number, PageBreakSignal::None));
-    }
-    chunks
-}
-
-/// Word saved its layout: one group per page `rich::Pager` estimated from
-/// Word's own page markers — the page is read, not guessed, so it is never
-/// split by paragraph count (the character cap still applies). A page ended
-/// by a forced break is `explicit`, by Word's layout `rendered`; the last
-/// page, which nothing ends, stays `estimated` as it always has.
-fn build_layout_pages(events: Vec<ParagraphEvent>) -> Vec<ChunkRecordInput> {
     let mut chunks = Vec::new();
     let mut page_number = events.first().and_then(|e| e.page).unwrap_or(1);
     let mut page: Vec<ParagraphEvent> = Vec::new();
     for event in events {
         let p = event.page.unwrap_or(page_number);
         if p != page_number && !page.is_empty() {
-            let ended = if page.iter().any(|e| e.signal == PageBreakSignal::Explicit) {
-                PageBreakSignal::Explicit
-            } else {
-                PageBreakSignal::Rendered
+            let ended = match ends {
+                Some(ends) => end_of(ends, page_number as usize),
+                None if page.iter().any(|e| e.signal == PageBreakSignal::Explicit) => {
+                    PageBreakSignal::Explicit
+                }
+                None => PageBreakSignal::Rendered,
             };
             chunks.extend(page_chunks(&page, page_number as usize, ended));
             page.clear();
@@ -79,11 +52,10 @@ fn build_layout_pages(events: Vec<ParagraphEvent>) -> Vec<ChunkRecordInput> {
         page.push(event);
     }
     if !page.is_empty() {
-        chunks.extend(page_chunks(
-            &page,
-            page_number as usize,
-            PageBreakSignal::None,
-        ));
+        let ended = ends.map_or(PageBreakSignal::None, |ends| {
+            end_of(ends, page_number as usize)
+        });
+        chunks.extend(page_chunks(&page, page_number as usize, ended));
     }
     chunks
 }
@@ -231,9 +203,18 @@ fn split_long_text(text: &str, max_chars: usize) -> Vec<String> {
         .collect()
 }
 
+/// An estimated document is renumbered for the caller's `paragraphs_per_page`.
+fn text_chunks(
+    estimated: bool,
+    mut blocks: Vec<DocxBlock>,
+    paragraphs_per_page: usize,
+) -> Vec<ChunkRecordInput> {
+    let ends = estimated.then(|| estimate(&mut blocks, paragraphs_per_page));
+    build_page_aware_chunks(paragraph_events(blocks), ends.as_deref())
+}
+
 pub(super) fn chunk(src: Source, paragraphs_per_page: usize) -> Vec<crate::chunk::Chunk> {
-    let layout = src.pagination.as_ref().is_some_and(|p| p.basis == "layout");
-    build_page_aware_chunks(paragraph_events(src.blocks), paragraphs_per_page, layout)
+    text_chunks(src.estimate.is_some(), src.blocks, paragraphs_per_page)
         .into_iter()
         .map(|c| crate::chunk::Chunk::new(c.content, "page_aware", c.metadata))
         .collect()
@@ -245,8 +226,13 @@ pub(super) fn chunk_with_images(
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
     let src = Source::from_bytes(bytes, Needs::Blocks)?;
-    let layout = src.pagination.as_ref().is_some_and(|p| p.basis == "layout");
-    let items = super::common::paragraph_events_with_images(src.blocks);
+    let mut blocks = src.blocks;
+    // Put the blocks on the caller's pages before the walk below reads them.
+    let ends = src
+        .estimate
+        .is_some()
+        .then(|| estimate(&mut blocks, paragraphs_per_page));
+    let items = super::common::paragraph_events_with_images(blocks);
     let mut text_events: Vec<ParagraphEvent> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     for item in items {
@@ -264,7 +250,7 @@ pub(super) fn chunk_with_images(
             }
         }
     }
-    let text_chunks = build_page_aware_chunks(text_events, paragraphs_per_page, layout);
+    let text_chunks = build_page_aware_chunks(text_events, ends.as_deref());
     let (entries, image_out) =
         super::common::collect_image_chunks_from_items(image_items, &image_rids_map, &mut archive);
     let mut chunks: Vec<crate::chunk::Chunk> = entries

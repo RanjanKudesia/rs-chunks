@@ -116,6 +116,26 @@ impl Items<'_> {
     }
 }
 
+/// The pages of each top-level block and each image, from `location.page`. A
+/// block holding others on several pages spans them all.
+pub(crate) fn pages(doc: &Document) -> super::Pages {
+    let mut pages = super::Pages::default();
+    for b in &doc.blocks {
+        let mut items = Vec::new();
+        item(b, b.common().id, &mut items);
+        for (page, id, it) in items {
+            let Some(page) = page.or(b.common().location.page) else {
+                continue;
+            };
+            crate::shared::widen(&mut pages.blocks, id, page);
+            if let Item::Image(name) = it {
+                crate::shared::widen(&mut pages.images, name, page);
+            }
+        }
+    }
+    pages
+}
+
 pub(crate) fn loaded(doc: &Document) -> Loaded {
     let mut items = Vec::new();
     doc.blocks

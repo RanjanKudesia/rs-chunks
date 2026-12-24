@@ -790,6 +790,25 @@ pub(crate) fn file_name(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
+/// First and last page or slide (1-based) of something.
+pub(crate) type PageSpan = (u32, u32);
+
+pub(crate) fn widen<K: std::hash::Hash + Eq>(
+    map: &mut std::collections::HashMap<K, PageSpan>,
+    key: K,
+    page: u32,
+) {
+    let span = map.entry(key).or_insert((page, page));
+    *span = (span.0.min(page), span.1.max(page));
+}
+
+/// The pages from the first to the last of `spans`.
+pub(crate) fn cover(spans: impl IntoIterator<Item = PageSpan>) -> Option<PageSpan> {
+    spans
+        .into_iter()
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
 /// Set a chunk's `metadata.blocks`: the ids, ascending and without repeats,
 /// of the structured document's (`get_json`) top-level blocks it holds.
 pub(crate) fn put_blocks(metadata: &mut serde_json::Value, mut ids: Vec<usize>) {

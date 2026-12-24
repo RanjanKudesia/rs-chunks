@@ -200,7 +200,7 @@ impl Pager {
 
     /// The document's page basis: `layout` when Word saved its layout,
     /// `breaks` when only forced breaks exist, `None` with no page signal at
-    /// all (then no block has a page and nothing is guessed).
+    /// all. Anything but `layout` is replaced by `page_estimate`.
     pub fn pagination(&self) -> Option<crate::document::Pagination> {
         (self.saw_rendered || self.saw_explicit).then(|| crate::document::Pagination {
             basis: if self.saw_rendered {

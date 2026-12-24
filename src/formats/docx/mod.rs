@@ -15,6 +15,7 @@ mod lower_table;
 mod notes;
 mod numbering;
 mod page_aware;
+mod page_estimate;
 mod para_state;
 mod provenance;
 mod rich;

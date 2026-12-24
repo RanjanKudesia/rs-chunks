@@ -180,3 +180,63 @@ fn a_text_less_pdf_reports_its_error_through_the_stream() {
 fn a_non_pdf_path_is_refused_at_construction() {
     assert!(pdf::stream("notes.txt", "default", 3, 1, 3, 15).is_err());
 }
+
+/// Every chunk of a PDF says which pages it holds, the same from the file, the
+/// structured document and the stream.
+#[test]
+fn chunks_say_which_pages_they_hold() {
+    let pages = [
+        "Alpha is on the first page.",
+        "Bravo is on the second page.",
+    ];
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>".to_string(),
+    ];
+    for (i, text) in pages.iter().enumerate() {
+        let stream = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R \
+             /Resources << /Font << /F1 7 0 R >> >> >>",
+            4 + 2 * i
+        ));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+    }
+    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string());
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(bytes.len());
+        bytes.extend(format!("{} 0 obj\n{object}\nendobj\n", i + 1).bytes());
+    }
+    let xref = bytes.len();
+    let size = objects.len() + 1;
+    bytes.extend(format!("xref\n0 {size}\n0000000000 65535 f \n").bytes());
+    for offset in offsets {
+        bytes.extend(format!("{offset:010} 00000 n \n").bytes());
+    }
+    bytes.extend(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF").bytes(),
+    );
+
+    let doc = pdf::to_document_from_bytes(&bytes).expect("document");
+    for mode in MODES {
+        let file = pdf::chunk_from_bytes(&bytes, mode, 3, 1, 3, 15).expect(mode);
+        let json = pdf::chunk_document(&doc, mode, 3, 1, 3, 15).expect(mode);
+        let streamed: Vec<_> = pdf::stream_from_bytes(bytes.clone(), mode, 3, 1, 3, 15)
+            .collect::<Result<_, _>>()
+            .expect(mode);
+        for ((f, j), s) in file.iter().zip(&json).zip(&streamed) {
+            let want = |word: &str, page: u64| f.content.contains(word).then_some(page);
+            let start = want("Alpha", 1).or(want("Bravo", 2)).expect("text");
+            let end = want("Bravo", 2).or(want("Alpha", 1)).expect("text");
+            for c in [f, j, s] {
+                assert_eq!(c.metadata["page_start"], start, "{mode}: {}", c.content);
+                assert_eq!(c.metadata["page_end"], end, "{mode}: {}", c.content);
+            }
+        }
+    }
+}

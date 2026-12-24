@@ -177,7 +177,7 @@ impl BlockIds {
     }
 
     /// Parse `text` and size-bound its blocks, with the ids behind each.
-    pub(super) fn parse(
+    pub(crate) fn parse(
         &self,
         text: &str,
         loose_lists: bool,

@@ -272,3 +272,54 @@ fn chunks_hold_the_body_words_in_order() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Without a saved layout the pages are estimated, and every mode and the
+/// structured document give the same numbers.
+#[test]
+fn a_file_with_no_saved_layout_has_one_page_estimate() {
+    // Headings make `default` cut often enough to see several pages.
+    let body: String = (0..40)
+        .map(|i| {
+            if i % 10 == 0 {
+                item(&format!("Heading zz{i:02} of this part"), "Heading1")
+            } else {
+                p(&format!("Paragraph zz{i:02} has words of its own."))
+            }
+        })
+        .collect();
+    let bytes = docx(&body);
+    use chunks_rs::formats::docx;
+    let doc = docx::to_document_from_bytes(&bytes).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&doc.to_json()).unwrap();
+    assert_eq!(
+        json["pagination"],
+        serde_json::json!({ "basis": "estimated", "pages": 3, "estimated": true })
+    );
+    let pages: Vec<u64> = json["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["location"]["page"].as_u64().unwrap())
+        .collect();
+    assert_eq!((pages[0], pages[14], pages[15], pages[39]), (1, 1, 2, 3));
+
+    for mode in ["default", "page_aware"] {
+        let file = docx::chunk_from_bytes(&bytes, mode, 3, 1, 3, 15).unwrap();
+        let from_json = docx::chunk_document(&doc, mode, 3, 1, 3, 15).unwrap();
+        assert_eq!(file, from_json, "{mode}");
+        for c in &file {
+            let first = c.metadata["blocks"][0].as_u64().unwrap() as usize;
+            assert_eq!(c.metadata["page_number"], pages[first], "{mode}");
+            assert_eq!(c.metadata["page_break_type"], "estimated", "{mode}");
+        }
+        assert_eq!(file.last().unwrap().metadata["page_number"], 3, "{mode}");
+    }
+    // Another page size renumbers `page_aware`, from either route.
+    let file = docx::chunk_from_bytes(&bytes, "page_aware", 3, 1, 3, 10).unwrap();
+    assert_eq!(file.len(), 4);
+    assert_eq!(file[3].metadata["page_number"], 4);
+    assert_eq!(
+        file,
+        docx::chunk_document(&doc, "page_aware", 3, 1, 3, 10).unwrap()
+    );
+}
