@@ -12,11 +12,14 @@
 //! reference from the previous section; synthesising those copies would
 //! duplicate text the file contains once.
 
+use std::collections::HashMap;
 use std::io::{Read, Seek};
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use zip::ZipArchive;
+
+use crate::shared::{repeated, MAX_REPEATED_BYTES};
 
 use crate::document::HeaderFooter;
 
@@ -157,6 +160,10 @@ pub(crate) fn resolve<R: Read + Seek>(
     let rels = parse_rels_targets(archive, &rels_path);
     let odd_even = even_and_odd(archive);
 
+    // Any number of sections may name one part: it is read once, and the
+    // copies of its text come out of the same allowance as a table cell's.
+    let mut texts: HashMap<String, Option<String>> = HashMap::new();
+    let mut budget = MAX_REPEATED_BYTES;
     let mut resolve =
         |refs: &[(String, String)], idx: usize, title_pg: bool| -> Vec<HeaderFooter> {
             refs.iter()
@@ -167,11 +174,19 @@ pub(crate) fn resolve<R: Read + Seek>(
                     } else {
                         format!("{dir}/{target}")
                     };
-                    let xml = read_zip_entry(archive, &path, MAX_PART).ok().flatten()?;
-                    let text = extract_text_from_xml(&xml).ok()?.trim().to_string();
-                    if text.is_empty() {
-                        return None;
-                    }
+                    let text = match texts.get(&path) {
+                        Some(known) => repeated(known.as_deref()?, &mut budget)?,
+                        None => {
+                            let text = read_zip_entry(archive, &path, MAX_PART)
+                                .ok()
+                                .flatten()
+                                .and_then(|xml| extract_text_from_xml(&xml).ok())
+                                .map(|t| t.trim().to_string())
+                                .filter(|t| !t.is_empty());
+                            texts.insert(path, text.clone());
+                            text?
+                        }
+                    };
                     let unused = (kind == "even" && !odd_even) || (kind == "first" && !title_pg);
                     Some(HeaderFooter {
                         kind: kind.clone(),
