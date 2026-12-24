@@ -1,4 +1,5 @@
 use crate::entities::read_event_folding_entities;
+use crate::formats::md::common::fenced;
 use std::collections::HashMap;
 
 use super::notes::{Noted, NOTE};
@@ -251,7 +252,8 @@ fn blocks_to_markdown(
                     if style_lc.contains("code")
                         || (text.contains("```") && !raw_text.starts_with("```"))
                     {
-                        out.push_str(&format!("```\n{}\n```\n\n", text));
+                        out.push_str(&fenced("", &text));
+                        out.push_str("\n\n");
                     } else {
                         if block.page_break || block.section_break {
                             out.push_str("---\n\n");

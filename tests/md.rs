@@ -332,3 +332,12 @@ fn a_fence_closes_only_as_commonmark_says() {
         from_file.iter().map(|c| &c.content).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn a_fence_inside_notebook_code_does_not_end_the_cell() {
+    let nb = "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"cell_type\":\"code\",\"metadata\":{},\"execution_count\":1,\"source\":[\"s = \\\"\\\"\\\"\\n\",\"```\\n\",\"# not a heading\\n\",\"\\\"\\\"\\\"\"],\"outputs\":[]}]}";
+    let chunks =
+        chunks_rs::get_chunks_from_bytes(nb.as_bytes(), "a.ipynb", "default", 3, 1, 3, 15).unwrap();
+    assert_eq!(chunks.len(), 1, "{chunks:?}");
+    assert!(chunks[0].content.contains("# not a heading\n\"\"\""));
+}

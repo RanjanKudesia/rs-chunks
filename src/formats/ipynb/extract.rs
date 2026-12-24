@@ -5,6 +5,7 @@
 //! the kernel language followed by their (text) outputs; images (base64 in outputs
 //! and markdown attachments) are extracted. The markdown then feeds the MD chunker.
 
+use crate::formats::md::common::fenced;
 use base64::Engine;
 use serde_json::Value;
 
@@ -213,7 +214,8 @@ pub fn extract(bytes: &[u8]) -> Result<IpynbDoc, String> {
             "code" => {
                 doc.code_cell_count += 1;
                 if !source.trim().is_empty() {
-                    md.push_str(&format!("```{lang}\n{}\n```\n\n", source.trim_end()));
+                    md.push_str(&fenced(&lang, source.trim_end()));
+                    md.push_str("\n\n");
                 }
                 render_outputs(cell, &mut md, &mut doc.images, &mut image_counter);
             }
@@ -255,7 +257,8 @@ fn render_outputs(
             "stream" => {
                 let text = out.get("text").map(join_source).unwrap_or_default();
                 if !text.trim().is_empty() {
-                    md.push_str(&format!("```\n{}\n```\n\n", cap(text.trim_end())));
+                    md.push_str(&fenced("", &cap(text.trim_end())));
+                    md.push_str("\n\n");
                 }
             }
             "execute_result" | "display_data" => {
@@ -306,7 +309,8 @@ fn render_outputs(
                     md.push_str(&format!("{}\n\n", cap(text.trim())));
                 } else if let Some(t) = data.and_then(|d| d.get("text/plain")).map(join_source) {
                     if !t.trim().is_empty() {
-                        md.push_str(&format!("```\n{}\n```\n\n", cap(t.trim_end())));
+                        md.push_str(&fenced("", &cap(t.trim_end())));
+                        md.push_str("\n\n");
                     }
                 }
             }
@@ -323,7 +327,8 @@ fn render_outputs(
                     .unwrap_or_default();
                 let tb = strip_ansi(&tb);
                 if !tb.trim().is_empty() {
-                    md.push_str(&format!("```\n{}\n```\n\n", cap(tb.trim())));
+                    md.push_str(&fenced("", &cap(tb.trim())));
+                    md.push_str("\n\n");
                 }
             }
             _ => {} // unknown/malformed output type — skip gracefully
