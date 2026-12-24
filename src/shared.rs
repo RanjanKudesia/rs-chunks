@@ -452,7 +452,7 @@ pub(crate) fn split_fenced(content: &str, max: usize) -> Vec<String> {
             .map(str::to_string)
             .collect();
     }
-    let closes = |line: &str| line.trim_start().starts_with("```");
+    let closes = |line: &str| crate::formats::md::common::closes_fence(line, fence.len());
     let body = match body.rsplit_once('\n') {
         Some((code, last)) if closes(last) => code,
         None if closes(body) => "",
