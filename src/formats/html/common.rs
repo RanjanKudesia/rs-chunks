@@ -202,12 +202,7 @@ fn images_in(html: &str) -> Vec<(HtmlImage, bool)> {
             out.push((image_of(&html[i..tag.end]), seen_text));
         }
         i = if !tag.is_closing && is_ignored_container(&tag.name) {
-            if is_rawtext_element(&tag.name) {
-                find_rawtext_end(html, tag.end, &tag.name)
-            } else {
-                find_matching_tag_end(html, tag.end, &tag.name)
-            }
-            .unwrap_or(html.len())
+            ignored_end(html, &tag)
         } else {
             tag.end
         };
@@ -566,6 +561,20 @@ pub fn find_block_end(s: &str, from: usize, tag: &str) -> (usize, bool) {
     (s.len(), false)
 }
 
+/// Where an ignored element ends. `<svg/>`, or XHTML's `<script/>`, is the whole
+/// element: there is no end tag to look for.
+fn ignored_end(html: &str, tag: &ParsedTag) -> usize {
+    if tag.is_self_closing {
+        return tag.end;
+    }
+    if is_rawtext_element(&tag.name) {
+        find_rawtext_end(html, tag.end, &tag.name)
+    } else {
+        find_matching_tag_end(html, tag.end, &tag.name)
+    }
+    .unwrap_or(html.len())
+}
+
 pub fn is_ignored_container(tag: &str) -> bool {
     matches!(
         tag,
@@ -758,12 +767,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
             // Flush first: a <script> body must not be swept into the text
             // gathered around it.
             flush_loose!();
-            i = if is_rawtext_element(&tag.name) {
-                find_rawtext_end(html, tag.end, &tag.name)
-            } else {
-                find_matching_tag_end(html, tag.end, &tag.name)
-            }
-            .unwrap_or(html.len());
+            i = ignored_end(html, &tag);
             continue;
         }
         if tag.name == "hr" {
@@ -820,15 +824,17 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
         // yielded 611 characters out of 53 KB. Infer the implicit close instead.
         let (end, _explicit) = find_block_end(html, tag.end, &tag.name);
         let raw = &html[i..end];
+        if block_type == HtmlBlockType::Table {
+            // What is in the table but in no cell comes before it.
+            blocks.extend(parse_html_blocks(&outside_cells(raw)).into_iter().map(|b| {
+                HtmlBlock { region: inner, ..b }
+            }));
+        }
         let mut cell_images = Vec::new();
         // `before` and `after` the block: the images it cannot hold itself.
         let (content, before, after) = if block_type == HtmlBlockType::Table {
             let mut outside = (Vec::new(), Vec::new());
             let content = render_table_with(raw, "\n", Some((&mut cell_images, &mut outside)));
-            // With no text there is no table block to hold them.
-            if content.is_none() {
-                outside.0 = images_in(raw).into_iter().map(|(img, _)| img).collect();
-            }
             (content, outside.0, outside.1)
         } else {
             let (after, before): (Vec<_>, Vec<_>) =
@@ -1085,6 +1091,51 @@ fn extract_blocks_skipping_nested<'a>(html: &'a str, tag: &str, container: &str)
     out
 }
 
+/// What a table holds outside its cells, as markup of its own that goes before
+/// it, as browsers place it: the stray text, then each caption as a paragraph.
+/// The table's own tags are dropped, so the result holds no table.
+fn outside_cells(raw: &str) -> String {
+    let inner = extract_inner_html(raw, "table").unwrap_or_else(|| raw.to_string());
+    let captions = extract_blocks_skipping_nested(&inner, "caption", "table");
+    let mut taken = captions.clone();
+    for tr in extract_blocks_skipping_nested(&inner, "tr", "table") {
+        taken.extend(extract_blocks_skipping_nested(tr, "th", "table"));
+        taken.extend(extract_blocks_skipping_nested(tr, "td", "table"));
+    }
+    taken.sort_by_key(|t| t.as_ptr());
+    let mut rest = String::new();
+    let mut from = 0;
+    for t in taken {
+        let at = t.as_ptr() as usize - inner.as_ptr() as usize;
+        rest.push_str(&inner[from.min(at)..at]);
+        from = from.max(at + t.len());
+    }
+    rest.push_str(&inner[from..]);
+    let mut out = String::new();
+    let mut i = 0;
+    while let Some(k) = rest[i..].find('<') {
+        let at = i + k;
+        out.push_str(&rest[i..at]);
+        let tag = parse_tag_at(&rest, at);
+        i = tag.as_ref().map_or(at + 1, |t| t.end);
+        match tag.as_ref().map(|t| t.name.as_str()) {
+            Some("table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "caption") => {
+                out.push_str("<br>")
+            }
+            _ => out.push_str(&rest[at..i]),
+        }
+    }
+    out.push_str(&rest[i..]);
+    for caption in captions {
+        if let Some(text) = extract_inner_html(caption, "caption") {
+            out.push_str("<p>");
+            out.push_str(&text);
+            out.push_str("</p>");
+        }
+    }
+    out
+}
+
 /// Images outside a table's cells: before it and after it.
 type Outside = (Vec<HtmlImage>, Vec<HtmlImage>);
 
@@ -1099,7 +1150,7 @@ type Outside = (Vec<HtmlImage>, Vec<HtmlImage>);
 /// row's line, or a single outer row looks like several.
 ///
 /// `images`, when asked for, gets those of the cells the text keeps (each
-/// with its `cell`) and, apart, those of dropped cells and the caption.
+/// with its `cell`) and, apart, those of dropped cells.
 fn render_table_with(
     raw: &str,
     row_sep: &str,
@@ -1188,11 +1239,6 @@ fn render_table_with(
         })
         .collect();
     if let Some((in_cells, outside)) = images {
-        for cap in extract_blocks_skipping_nested(&inner, "caption", "table") {
-            outside
-                .0
-                .extend(images_in(cap).into_iter().map(|(img, _)| img));
-        }
         for (row, at, mut image) in found {
             let cell = texts.get(row).and_then(|cells| {
                 let i = if aligned {
@@ -1247,11 +1293,10 @@ fn cell_text(raw: &str) -> String {
         own_text = own_text.replace(*nested, " ");
     }
     let mut parts = vec![lines_of(&own_text, |_| false)];
-    parts.extend(
-        nested_tables
-            .iter()
-            .filter_map(|t| render_table_with(t, " / ", None)),
-    );
+    for table in &nested_tables {
+        parts.push(lines_of(&outside_cells(table), |_| false));
+        parts.extend(render_table_with(table, " / ", None));
+    }
     parts.retain(|p| !p.is_empty());
     parts.join(" ")
 }
@@ -1323,7 +1368,11 @@ pub fn strip_tags(input: &str, breaks: fn(&str) -> bool) -> String {
             }
             if let Some(tag) = parse_tag_at(input, i) {
                 if separates(&tag.name) {
-                    out.push(if breaks(&tag.name) { '\n' } else { ' ' });
+                    let c = if breaks(&tag.name) { '\n' } else { ' ' };
+                    // Two block tags in a row are one break; two `<br>` are two.
+                    if c != '\n' || tag.name == "br" || !out.ends_with('\n') {
+                        out.push(c);
+                    }
                 }
                 i = tag.end;
                 continue;
@@ -1368,14 +1417,15 @@ pub fn normalize_inline_text(input: &str) -> String {
         .join("\n")
 }
 
+/// Code as written: indentation and blank lines stay, but not the blank lines
+/// around it.
 pub fn normalize_code_text(input: &str) -> String {
     input
         .lines()
-        .map(|l| l.trim_end().to_string())
-        .filter(|l| !l.trim().is_empty())
+        .map(str::trim_end)
         .collect::<Vec<_>>()
         .join("\n")
-        .trim()
+        .trim_matches('\n')
         .to_string()
 }
 
@@ -1405,81 +1455,100 @@ pub fn is_noise_text(text: &str) -> bool {
 
 pub(crate) fn decode_html_entities(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    let chars: Vec<char> = input.chars().collect();
-    let mut i = 0usize;
-    while i < chars.len() {
-        if chars[i] != '&' {
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-        let mut j = i + 1;
-        while j < chars.len() && j - i <= 12 && chars[j] != ';' {
-            j += 1;
-        }
-        if j < chars.len() && chars[j] == ';' {
-            let entity: String = chars[i + 1..j].iter().collect();
-            if let Some(decoded) = decode_entity(&entity) {
-                out.push_str(&decoded);
-                i = j + 1;
-                continue;
+    let mut rest = input;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        match decode_entity(rest) {
+            Some((text, used)) => {
+                out.push_str(&text);
+                rest = &rest[used..];
             }
+            None => out.push('&'),
         }
-        out.push(chars[i]);
-        i += 1;
     }
+    out.push_str(rest);
     out
 }
 
-fn decode_entity(entity: &str) -> Option<String> {
-    match entity {
-        "amp" => Some("&".to_string()),
-        "lt" => Some("<".to_string()),
-        "gt" => Some(">".to_string()),
-        "quot" => Some("\"".to_string()),
-        "apos" | "#39" => Some("'".to_string()),
-        // These four are deliberately lossy: HTML is flattened to plain text,
-        // and a non-breaking space or a bullet glyph reads better normalised.
-        // Everything else should be its real character.
-        "nbsp" => Some(" ".to_string()),
-        "bull" => Some("*".to_string()),
-        "mdash" | "ndash" | "minus" => Some("-".to_string()),
-        _ => {
-            // Numeric references and the rest of the named table live in the
-            // shared resolver, so HTML gets the same coverage as the XML
-            // walkers instead of its own short list — "&copy;" used to survive
-            // into the output verbatim.
-            let resolved = crate::entities::resolve_entity(entity);
-            // The resolver echoes "&name;" back for anything it doesn't know;
-            // returning None there keeps the original text untouched.
-            (resolved != format!("&{entity};")).then_some(resolved)
-        }
+/// The reference at the start of `s`, just past its `&`: the text it stands for
+/// and how much of `s` it takes. Without the `;` only the names HTML has always
+/// allowed that way are read: those of Latin-1 and `amp`, `lt`, `gt`, `quot`.
+fn decode_entity(s: &str) -> Option<(String, usize)> {
+    // The longest HTML name has 31 characters.
+    let len = s
+        .bytes()
+        .take(32)
+        .position(|b| !(b.is_ascii_alphanumeric() || b == b'#'))
+        .unwrap_or(s.len().min(32));
+    if s[len..].starts_with(';') {
+        let name = &s[..len];
+        let text = match name {
+            // These are deliberately lossy: HTML is flattened to plain text,
+            // and a non-breaking space or a bullet glyph reads better normalised.
+            // Everything else should be its real character.
+            "nbsp" => Some(" ".to_string()),
+            "bull" => Some("*".to_string()),
+            "mdash" | "ndash" | "minus" => Some("-".to_string()),
+            _ => {
+                // The resolver echoes "&name;" back for anything it does not
+                // know; the text is then left as it was.
+                let resolved = crate::entities::resolve_entity(name);
+                (resolved != format!("&{name};")).then_some(resolved)
+            }
+        };
+        return text.map(|t| (t, len + 1));
     }
+    // `&copy2010` is © and 2010: the longest legacy name that starts `s`.
+    (2..=len.min(6)).rev().find_map(|n| {
+        let name = &s[..n];
+        if name == "nbsp" {
+            return Some((" ".to_string(), n));
+        }
+        let text = crate::entities::resolve_entity(name);
+        let legacy = matches!(name, "amp" | "lt" | "gt" | "quot" | "AMP" | "LT" | "GT" | "QUOT")
+            || matches!(text.chars().next(), Some('\u{a0}'..='\u{ff}')) && text.chars().count() == 1;
+        legacy.then_some((text, n))
+    })
 }
 
+/// `input` without its comments, and without what its scripts and styles hold:
+/// neither is text. A `<!--` inside those, a `<textarea>`, a title or a quoted
+/// attribute opens no comment.
 pub fn remove_comments(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i..].starts_with(b"<!--") {
-            // Skip everything inside the comment.
-            i += 4;
-            while i < bytes.len() && !bytes[i..].starts_with(b"-->") {
-                i += 1;
+    // `input[..from]` is dealt with.
+    let (mut from, mut i) = (0, 0);
+    while let Some(k) = input[i..].find('<') {
+        let at = i + k;
+        if let Some(after) = skip_non_element_markup(input, at) {
+            if input[at..].starts_with("<!--") {
+                out.push_str(&input[from..at]);
+                from = after;
             }
-            if bytes[i..].starts_with(b"-->") {
-                i += 3;
-            }
+            i = after;
             continue;
         }
-        // Non-comment run: advance until the next comment start and push as-is.
-        // '<' is ASCII so byte positions of "<!--" are valid char boundaries.
-        let text_start = i;
-        while i < bytes.len() && !bytes[i..].starts_with(b"<!--") {
-            i += 1;
+        let Some(tag) = parse_tag_at(input, at) else {
+            i = at + 1;
+            continue;
+        };
+        i = tag.end;
+        if tag.is_closing || tag.is_self_closing || !is_rawtext_element(&tag.name) {
+            continue;
         }
-        out.push_str(&input[text_start..i]);
+        let end = find_rawtext_end(input, tag.end, &tag.name);
+        i = end.unwrap_or(input.len());
+        if matches!(tag.name.as_str(), "script" | "style") {
+            out.push_str(&input[from..tag.end]);
+            // Its end tag stays.
+            from = end.map_or(i, |end| {
+                input[tag.end..end]
+                    .rfind('<')
+                    .map_or(end, |c| tag.end + c)
+            });
+        }
     }
+    out.push_str(&input[from..]);
     out
 }

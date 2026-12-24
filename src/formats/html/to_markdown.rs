@@ -81,12 +81,7 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
         }
     }
 
-    let mut result = parts.join("\n\n");
-    while result.contains("\n\n\n") {
-        result = result.replace("\n\n\n", "\n\n");
-    }
-
-    result.trim().to_string()
+    parts.join("\n\n").trim().to_string()
 }
 
 pub(crate) fn html_to_markdown_str(html: &str) -> String {
