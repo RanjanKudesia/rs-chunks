@@ -450,3 +450,48 @@ fn deleted_runs_are_left_out() {
     let md = chunks_rs::get_markdown_from_bytes(rtf, "a.rtf").unwrap();
     assert_eq!(md, "Kept text here.\nBack.", "{md:?}");
 }
+
+fn text(body: &str) -> String {
+    let rtf = format!("{{\\rtf1\\ansi\\ansicpg1252 {body}}}");
+    rtf::extract::extract(rtf.as_bytes()).text.trim().to_string()
+}
+
+#[test]
+fn a_star_that_opens_no_group_skips_nothing() {
+    assert_eq!(text("Alpha \\* Bravo\\par Charlie"), "Alpha  Bravo\nCharlie");
+    assert_eq!(text("a{\\*\\unknown hidden}b{\r\n\\*\\x no}c"), "abc");
+}
+
+#[test]
+fn a_unicode_fallback_is_one_character_and_stops_at_a_brace() {
+    // A control word or symbol is the whole fallback character.
+    assert_eq!(text("\\uc1 X\\u233\\tab Y"), "XéY");
+    assert_eq!(text("\\uc1 X\\u233\\~Y"), "XéY");
+    assert_eq!(text("\\uc3 X\\u233{\\i }YZ"), "XéYZ");
+    assert_eq!(text("\\uc3 {X\\u233}YZ"), "XéYZ");
+    assert_eq!(text("\\uc1 X\\u233\\bin3 {{{Y"), "XéY");
+    assert_eq!(text("\\uc2 X\\u233\\'3f?Y"), "XéY");
+}
+
+#[test]
+fn a_hyperlink_target_keeps_its_backslashes_and_not_its_switches() {
+    let link = |inst: &str| {
+        text(&format!(
+            "{{\\field{{\\*\\fldinst {{HYPERLINK {inst}}}}}{{\\fldrslt t}}}}"
+        ))
+    };
+    assert_eq!(link(r#""http://a/x" \\l "s2""#), "[t](http://a/x#s2)");
+    assert_eq!(link(r#"\\o "a tip" "http://a/z""#), "[t](http://a/z)");
+    assert_eq!(link(r#"\\l "s2""#), "t");
+    assert_eq!(link(r#""C:\\dir\\f.txt""#), r"[t](C:\dir\f.txt)");
+    assert_eq!(link(r#""C:\\\\dir\\\\f.txt""#), r"[t](C:\dir\f.txt)");
+    assert_eq!(link(r#""\\\\server\\share\\f""#), r"[t](\\server\share\f)");
+}
+
+#[test]
+fn a_link_without_a_result_is_not_given_to_the_next_field() {
+    let got = text(
+        "{\\field{\\*\\fldinst HYPERLINK \"http://a\"}}x {\\field{\\*\\fldinst PAGE}{\\fldrslt 7}}",
+    );
+    assert_eq!(got, "x 7");
+}

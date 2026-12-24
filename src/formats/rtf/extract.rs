@@ -174,18 +174,23 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
     while i < n {
         match bytes[i] {
             b'{' => {
+                // A group boundary ends the fallback run after a `\uN`.
+                ctx.uc_pending = 0;
                 let top = stack.last().unwrap().clone();
                 flush_raw_at_boundary(&mut raw, &top, &mut ctx);
                 stack.push(top);
                 i += 1;
             }
             b'}' => {
+                ctx.uc_pending = 0;
                 let top = stack.last().unwrap().clone();
                 flush_raw_at_boundary(&mut raw, &top, &mut ctx);
                 if top.in_listtext {
                     end_listtext(&mut ctx);
                 }
-                if top.in_fldinst {
+                // The instruction may be split over inner groups, so it is
+                // read when the outermost one closes.
+                if top.in_fldinst && !stack.iter().rev().nth(1).is_some_and(|p| p.in_fldinst) {
                     end_fldinst(&mut ctx);
                 }
                 if let Some(url) = &top.link {
@@ -205,9 +210,7 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
                 }
                 let next = bytes[i + 1];
                 if next.is_ascii_alphabetic() {
-                    let (word, num, consumed) = read_control_word(bytes, i);
-                    handle_control_word(word, num, &mut stack, &mut raw, &mut ctx);
-                    i = consumed;
+                    let (word, num, mut consumed) = read_control_word(bytes, i);
                     // `\binN` is followed by exactly N *raw* bytes (RTF spec,
                     // "Pictures"). They are not text and — the part that
                     // matters — they are not RTF either: a `{` or `}` among
@@ -217,8 +220,14 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
                     // every paragraph after the image.
                     if word == b"bin" {
                         let count = num.unwrap_or(0).max(0) as usize;
-                        i = i.saturating_add(count).min(n);
+                        consumed = consumed.saturating_add(count).min(n);
                     }
+                    if ctx.uc_pending > 0 {
+                        ctx.uc_pending -= 1; // a control word is one fallback character
+                    } else {
+                        handle_control_word(word, num, &mut stack, &mut raw, &mut ctx);
+                    }
+                    i = consumed;
                 } else if next == b'\'' && i + 4 <= n {
                     if let Some(byte) = read_hex_byte(&bytes[i + 2..i + 4]) {
                         if ctx.uc_pending > 0 {
@@ -229,7 +238,11 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
                     }
                     i += 4;
                 } else {
-                    handle_control_symbol(next, &mut stack, &mut raw, &mut ctx);
+                    if ctx.uc_pending > 0 {
+                        ctx.uc_pending -= 1; // and so is a control symbol
+                    } else if next != b'*' || opens_group(&bytes[..i]) {
+                        handle_control_symbol(next, &mut stack, &mut raw, &mut ctx);
+                    }
                     i += 2;
                 }
             }
@@ -342,21 +355,57 @@ fn writable(top: &GroupState) -> bool {
     !top.deleted && (!top.skip || top.in_listtext || top.in_fldinst)
 }
 
-/// Close a `\listtext` group: its glyph becomes a markdown marker.
 /// Close a `\fldinst`. `HYPERLINK "target"` yields a link target; any other
 /// field type (PAGE, TOC, REF, …) yields nothing and stays invisible.
 fn end_fldinst(ctx: &mut Ctx) {
     let inst = std::mem::take(&mut ctx.fldinst);
-    let Some(rest) = inst.trim().strip_prefix("HYPERLINK") else {
-        return;
-    };
-    // Switches may follow (`\l "anchor"`); the target is the first quoted run.
-    let url = rest.trim().trim_matches('"').trim();
-    if !url.is_empty() && !url.starts_with('\\') {
-        ctx.pending_link = Some(url.to_string());
+    if let Some(args) = inst.trim().strip_prefix("HYPERLINK") {
+        ctx.pending_link = hyperlink_target(args);
     }
 }
 
+/// The first argument of a `HYPERLINK` instruction, with the `\l` anchor
+/// appended. Other switches and their arguments are not part of the target. An
+/// anchor alone points inside this document and makes no link.
+fn hyperlink_target(args: &str) -> Option<String> {
+    let (mut url, mut anchor, mut switch) = (None, None, None);
+    let mut rest = args.trim_start();
+    while !rest.is_empty() {
+        let mut chars = rest.chars();
+        if let (Some('\\'), Some(c)) = (chars.next(), chars.next()) {
+            if c.is_ascii_alphabetic() {
+                switch = Some(c);
+                rest = chars.as_str().trim_start();
+                continue;
+            }
+        }
+        let (arg, tail) = match rest.strip_prefix('"') {
+            Some(q) => q.split_once('"').unwrap_or((q, "")),
+            None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
+        };
+        match switch.take() {
+            Some('l') => anchor = Some(arg),
+            Some('o' | 't') => {}
+            _ => url = url.or(Some(arg)),
+        }
+        rest = tail.trim_start();
+    }
+    let url = url.filter(|u| !u.is_empty())?;
+    // Field syntax writes `\` for one backslash; a writer that did not escape
+    // leaves an odd run somewhere and is taken as written.
+    let escaped = url.split(|c| c != '\\').all(|run| run.len() % 2 == 0);
+    let url = if escaped {
+        url.replace(r"\\", r"\")
+    } else {
+        url.to_string()
+    };
+    Some(match anchor {
+        Some(a) => format!("{url}#{a}"),
+        None => url,
+    })
+}
+
+/// Close a `\listtext` group: its glyph becomes a markdown marker.
 fn end_listtext(ctx: &mut Ctx) {
     let marker = marker_for(&ctx.listtext);
     ctx.listtext.clear();
@@ -364,6 +413,12 @@ fn end_listtext(ctx: &mut Ctx) {
     if !ctx.out.has_line_prefix() {
         ctx.out.set_line_prefix(marker);
     }
+}
+
+/// Whether a `\*` here is the first thing in its group. Anywhere else it marks
+/// no destination, and skipping would drop the rest of the enclosing group.
+fn opens_group(before: &[u8]) -> bool {
+    before.iter().rev().find(|b| !matches!(b, b'\r' | b'\n')) == Some(&b'{')
 }
 
 fn handle_control_symbol(next: u8, stack: &mut [GroupState], raw: &mut Vec<u8>, ctx: &mut Ctx) {
@@ -402,6 +457,8 @@ fn push_literal(raw: &mut Vec<u8>, top: &GroupState, ctx: &mut Ctx, ch: char) {
     }
     if top.in_listtext {
         ctx.listtext.push(ch);
+    } else if top.in_fldinst {
+        ctx.fldinst.push(ch);
     } else if !top.skip {
         let fmt = ctx.fmt(top);
         ctx.out.push_char(ch, fmt);
@@ -476,6 +533,8 @@ fn handle_control_word(
             stack[top_idx].skip = true;
             stack[top_idx].in_listtext = true;
         }
+        // A target whose field had no result is not this field's.
+        b"field" => ctx.pending_link = None,
         // The target lives ONLY in `\fldinst`, so capture it instead of
         // skipping the group: `[text](url)` was losing every url because
         // `\fldinst` sat in the blanket skip-destination list.
