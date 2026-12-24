@@ -396,11 +396,11 @@ impl OdsAt {
     }
 }
 
-fn le16(b: &[u8], at: usize) -> Option<usize> {
+pub(super) fn le16(b: &[u8], at: usize) -> Option<usize> {
     Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?) as usize)
 }
 
-fn le32(b: &[u8], at: usize) -> Option<usize> {
+pub(super) fn le32(b: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize)
 }
 
@@ -453,8 +453,11 @@ fn xlsb(mut part: impl Read, hidden: &mut Hidden) {
     }
 }
 
+pub(super) const BOF: usize = 0x0809;
+pub(super) const EOF: usize = 0x000A;
+
 /// The records of a BIFF stream from `at`: id and body.
-fn biff(stream: &[u8], mut at: usize) -> impl Iterator<Item = (usize, &[u8])> {
+pub(super) fn biff(stream: &[u8], mut at: usize) -> impl Iterator<Item = (usize, &[u8])> {
     std::iter::from_fn(move || {
         let (id, len) = (le16(stream, at)?, le16(stream, at.checked_add(2)?)?);
         let body = stream.get(at + 4..at + 4 + len)?;
@@ -466,8 +469,6 @@ fn biff(stream: &[u8], mut at: usize) -> impl Iterator<Item = (usize, &[u8])> {
 /// BIFF8: `ROW` (`fDyZero`) and `COLINFO` (`fHidden`) of each sheet, found by
 /// the offsets in `BoundSheet8`, which lists them in the order calamine does.
 fn xls(data: &[u8], out: &mut [Hidden]) {
-    const BOF: usize = 0x0809;
-    const EOF: usize = 0x000A;
     let Ok(mut file) = cfb::CompoundFile::open(std::io::Cursor::new(data)) else {
         return;
     };

@@ -1,4 +1,4 @@
-use super::grid::{check_ods, GridBudget, CFB_MAGIC, MAX_CELLS};
+use super::grid::{check_ods, check_xls, GridBudget, CFB_MAGIC, MAX_CELLS};
 use calamine::{Data, Reader, XlsOptions};
 use quick_xml::events::Event;
 use quick_xml::name::QName;
@@ -125,12 +125,13 @@ pub fn open_spreadsheet(file_path: &str) -> Result<Workbook, String> {
 pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, String> {
     // calamine reads the parts itself, each no further than its listed size.
     crate::formats::zip_limits::check_workbook(data)?;
+    // An `.xls` under another name is read as one too, within the same limits.
+    let is_xls = data.starts_with(CFB_MAGIC) && (check_xls(data)? || ext == "xls");
     let result = catch_calamine_panic({
         let owned = repaired_bytes(data, ext);
-        let ext = ext.to_string();
         move || {
             // An encrypted .xlsx or .xlsb is such a container too: not for this reader.
-            if ext == "xls" && owned.starts_with(CFB_MAGIC) {
+            if is_xls {
                 // Read whole at open, every sheet's grid included.
                 let mut options = XlsOptions::default();
                 options.max_cells = MAX_CELLS;
