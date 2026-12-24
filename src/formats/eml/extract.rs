@@ -3,6 +3,7 @@
 //! pipeline so both email formats share output shape and the Markdown chunker.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 
 use mail_parser::{Address, Encoding, Message, MessageParser, MessagePart, MimeHeaders, PartType};
 
@@ -113,8 +114,10 @@ fn plain_words<'t>(part: Option<&MessagePart>, text: &'t str) -> Cow<'t, str> {
 
 /// Select the best readable body, as Markdown: text/plain (its characters
 /// are text, never markup), then HTML, then a last-resort concatenation of
-/// any text parts (covers delivery-status reports).
-fn select_body(msg: &Message) -> String {
+/// any text parts (covers delivery-status reports). With it come the ids of the
+/// parts that last resort read, which are then not attachments as well.
+fn select_body(msg: &Message) -> (String, HashSet<usize>) {
+    let mut used = HashSet::new();
     // For an HTML-only message mail-parser offers its own rendering as the
     // text body, which runs table cells and headings together
     // (`Hello AnnThanksQty5`). The engine's reader keeps them apart.
@@ -127,7 +130,7 @@ fn select_body(msg: &Message) -> String {
                 // The declared charset can be wrong; check the result before
                 // trusting it. (#72)
                 let t = redecode_if_charset_mismatched(msg, t).unwrap_or_else(|| t.to_string());
-                return literal(plain_words(part, &t).trim());
+                return (literal(plain_words(part, &t).trim()), used);
             }
         }
     }
@@ -135,14 +138,17 @@ fn select_body(msg: &Message) -> String {
         let html = redecode_if_charset_mismatched(msg, &html).unwrap_or_else(|| html.to_string());
         let md = html_to_markdown_str(&html);
         if !md.trim().is_empty() {
-            return md.trim().to_string();
+            return (md.trim().to_string(), used);
         }
     }
     // Fallback: gather every text part in document order — except
-    // styling/scripting resources (see `is_non_prose_text`).
+    // styling/scripting resources (see `is_non_prose_text`) and named files,
+    // which stay attachments.
     let mut collected = String::new();
-    for part in &msg.parts {
-        if is_non_prose_text(full_content_type(part).as_deref()) {
+    for (id, part) in msg.parts.iter().enumerate() {
+        if part.attachment_name().is_some()
+            || is_non_prose_text(full_content_type(part).as_deref())
+        {
             continue;
         }
         if let PartType::Text(t) = &part.body {
@@ -152,10 +158,11 @@ fn select_body(msg: &Message) -> String {
                     collected.push_str("\n\n");
                 }
                 collected.push_str(&t);
+                used.insert(id);
             }
         }
     }
-    literal(&collected)
+    (literal(&collected), used)
 }
 
 fn image_ext(mime: Option<&str>) -> &'static str {
@@ -295,6 +302,7 @@ fn full_content_type(part: &mail_parser::MessagePart) -> Option<String> {
 }
 
 pub fn document_from_message(msg: &Message) -> EmlDocument {
+    let (body, in_body) = select_body(msg);
     let mut doc = EmlDocument {
         subject: msg
             .subject()
@@ -308,13 +316,17 @@ pub fn document_from_message(msg: &Message) -> EmlDocument {
         message_id: msg.message_id().map(|s| s.to_string()),
         in_reply_to: header_ids(msg.in_reply_to()),
         references: header_ids(msg.references()),
-        body: select_body(msg),
+        body,
         ..Default::default()
     };
 
     // Attachments (incl. nested messages and images).
     let mut img_counter = 0usize;
-    for part in msg.attachments() {
+    for &id in &msg.attachments {
+        let id = id as usize;
+        let Some(part) = msg.parts.get(id).filter(|_| !in_body.contains(&id)) else {
+            continue;
+        };
         match &part.body {
             PartType::Message(nested) => {
                 let nested_doc = document_from_message(nested);
