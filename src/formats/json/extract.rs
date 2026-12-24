@@ -86,17 +86,9 @@ fn render_kv(key: &str, value: &Value, indent: usize, depth: usize, out: &mut Ve
     }
 }
 
+/// A subtree as inline JSON, whole: the chunker splits what is over its limit.
 fn compact(v: &Value) -> String {
-    let s = serde_json::to_string(v).unwrap_or_default();
-    // Bound pathological single-value blowups.
-    if s.len() > 4000 {
-        literal(&format!(
-            "{}…",
-            &s[..crate::shared::floor_char_boundary(&s, 4000)]
-        ))
-    } else {
-        literal(&s)
-    }
+    literal(&serde_json::to_string(v).unwrap_or_default())
 }
 
 /// Render one record as a single self-contained markdown block (one bullet list
