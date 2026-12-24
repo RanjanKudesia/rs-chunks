@@ -88,6 +88,7 @@ fn starts_with_bom(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xEF, 0xBB, 0xBF])
         || bytes.starts_with(&[0xFF, 0xFE])
         || bytes.starts_with(&[0xFE, 0xFF])
+        || bytes.starts_with(&[0, 0, 0xFE, 0xFF])
 }
 
 /// Find the encoding named by a `<meta>` tag in the document's first 1 KiB.
