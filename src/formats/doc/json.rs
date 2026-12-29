@@ -44,6 +44,7 @@ pub(crate) fn document(
     let mut in_list = false;
     let mut notes = std::collections::HashMap::new();
     let mut annotations = Annotations::default();
+    let mut listed = Listed::default();
     for p in paragraphs {
         if p.notes {
             let text = p.content.trim_start_matches(NOTES_LABEL).to_string();
@@ -140,7 +141,7 @@ pub(crate) fn document(
             }),
         }
         if !p.marks.is_empty() {
-            annotate(&mut out, p, &mut annotations);
+            annotate(&mut out, p, &mut annotations, &mut listed);
         }
     }
     number_notes(&mut annotations);
@@ -179,7 +180,15 @@ pub(crate) fn document(
 
 /// Put the marks of `p`, the paragraph last pushed, on its block (or list
 /// item) and record each note it refers to.
-fn annotate(out: &mut [Block], p: &DocParagraph, annotations: &mut Annotations) {
+/// Where each note id is in [`Annotations`]' footnotes and endnotes.
+type Listed = [HashMap<String, usize>; 2];
+
+fn annotate(
+    out: &mut [Block],
+    p: &DocParagraph,
+    annotations: &mut Annotations,
+    listed: &mut Listed,
+) {
     let common = match out.last_mut() {
         Some(Block::List { items, .. }) if p.paragraph_type == ParagraphType::ListItem => {
             match items.last_mut() {
@@ -196,24 +205,22 @@ fn annotate(out: &mut [Block], p: &DocParagraph, annotations: &mut Annotations) 
             continue;
         };
         let id = id.split(']').next().unwrap_or(id);
-        let (ids, list, id) = match id.strip_prefix('e') {
-            Some(id) => (&mut common.endnotes, &mut annotations.endnotes, id),
-            None => (&mut common.footnotes, &mut annotations.footnotes, id),
+        let [foot, end] = &mut *listed;
+        let (ids, list, listed, id) = match id.strip_prefix('e') {
+            Some(id) => (&mut common.endnotes, &mut annotations.endnotes, end, id),
+            None => (&mut common.footnotes, &mut annotations.footnotes, foot, id),
         };
         ids.push(id.to_string());
-        let n = match list.iter().position(|n| n.id == id) {
-            Some(n) => n,
-            None => {
-                list.push(Note {
-                    hidden: false,
-                    id: id.to_string(),
-                    text: String::new(),
-                    block: None,
-                    offset: None,
-                });
-                list.len() - 1
-            }
-        };
+        let n = *listed.entry(id.to_string()).or_insert_with(|| {
+            list.push(Note {
+                hidden: false,
+                id: id.to_string(),
+                text: String::new(),
+                block: None,
+                offset: None,
+            });
+            list.len() - 1
+        });
         if definition && i == 0 {
             list[n].text = p.content.clone();
         } else {
@@ -429,4 +436,30 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
         .unwrap_or("")
         .to_string();
     (out, live_total, source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Time in proportion to the notes, not to their square. The limit is for
+    /// release builds.
+    #[test]
+    fn many_notes_are_listed_in_time() {
+        let mut out = vec![Block::Paragraph {
+            common: Common::default(),
+            text: "x".into(),
+            spans: Vec::new(),
+        }];
+        let mut p = DocParagraph::plain("x".into(), ParagraphType::Normal, None);
+        let (mut annotations, mut listed) = (Annotations::default(), Listed::default());
+        let t = std::time::Instant::now();
+        for n in 0..100_000 {
+            p.marks = vec![(1, format!("[^{n}]"))];
+            annotate(&mut out, &p, &mut annotations, &mut listed);
+        }
+        println!("doc notes: {:?}", t.elapsed());
+        assert!(cfg!(debug_assertions) || t.elapsed().as_secs() < 5);
+        assert_eq!(annotations.footnotes.len(), 100_000);
+    }
 }

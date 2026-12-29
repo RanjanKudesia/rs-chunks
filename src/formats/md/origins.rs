@@ -11,7 +11,9 @@
 //! to every mode: a chunk of part of it names them all.) Places are counted in non-whitespace characters:
 //! decoding changes line endings and blank lines, never those.
 
-use super::common::{bounded, MdBlock, MdBlockType};
+use std::collections::HashMap;
+
+use super::common::{bounded, is_list_item_line, MdBlock, MdBlockType};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Origin {
@@ -135,6 +137,34 @@ pub(crate) fn own_origins(raw: &str) -> Vec<Origin> {
         .zip(own_ids(&blocks))
         .map(|((start, end), id)| Origin { start, end, id })
         .collect()
+}
+
+/// Where each of `raw`'s blocks and list items starts, in ink, by the id
+/// `json::Builder` gives it.
+pub(crate) fn own_starts(raw: &str) -> HashMap<usize, usize> {
+    let blocks = super::common::parse_markdown_blocks_unbounded(raw);
+    let contents: Vec<&str> = blocks.iter().map(|b| b.content.as_str()).collect();
+    let mut out = HashMap::new();
+    for ((b, (start, _)), id) in blocks
+        .iter()
+        .zip(places(raw, &contents))
+        .zip(own_ids(&blocks))
+    {
+        out.entry(id).or_insert(start);
+        if b.block_type != MdBlockType::List {
+            continue;
+        }
+        // Items as `list_items` cuts them: the first line, then each marker.
+        let (mut at, mut item) = (start, id);
+        for l in b.content.lines().filter(|l| !l.trim().is_empty()) {
+            if item == id || is_list_item_line(l) {
+                item += 1;
+                out.insert(item, at);
+            }
+            at += ink(l);
+        }
+    }
+    out
 }
 
 /// Ids as `json::Builder` gives them: one per block, and a list's items take

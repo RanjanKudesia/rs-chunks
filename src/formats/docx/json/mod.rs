@@ -12,7 +12,7 @@ mod table;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 
-use crate::document::{Annotations, Document, Revision, SCHEMA};
+use crate::document::{Annotations, Document, Note, Revision, SCHEMA};
 
 use super::block_api::parse_docx_blocks_rich;
 use super::docx_aux::read_zip_entry;
@@ -85,23 +85,35 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
                 .map(move |r| Revision { block, ..r.clone() })
         })
         .collect();
+    // Each note's place in its list, by id, so a reference finds its note
+    // without a search.
+    let by_id = |notes: &[Note]| {
+        let mut out: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, n) in notes.iter().enumerate() {
+            out.entry(n.id.clone()).or_default().push(i);
+        }
+        out
+    };
+    let (foot, end) = (by_id(&footnotes), by_id(&endnotes));
     for (idx, b) in blocks.iter().enumerate() {
         let Some(&id) = anchors.get(&idx) else {
             continue;
         };
-        for (notes, refs, end) in [
-            (&mut footnotes, &b.footnote_refs, false),
-            (&mut endnotes, &b.endnote_refs, true),
+        // Where each note is referred to in this block's text.
+        let mut offsets: HashMap<(bool, &str), usize> = HashMap::new();
+        for (end, note, at) in b.notes.iter().flat_map(|r| &r.at) {
+            offsets.entry((*end, note.as_str())).or_insert(*at);
+        }
+        for (notes, listed, refs, end) in [
+            (&mut footnotes, &foot, &b.footnote_refs, false),
+            (&mut endnotes, &end, &b.endnote_refs, true),
         ] {
-            for n in notes
-                .iter_mut()
-                .filter(|n| n.block.is_none() && refs.contains(&n.id))
-            {
-                n.block = Some(id);
-                n.offset = b.notes.as_ref().and_then(|r| {
-                    let at = r.at.iter().find(|a| a.0 == end && a.1 == n.id);
-                    at.map(|a| a.2)
-                });
+            for &i in refs.iter().filter_map(|r| listed.get(r)).flatten() {
+                let n = &mut notes[i];
+                if n.block.is_none() {
+                    n.block = Some(id);
+                    n.offset = offsets.get(&(end, n.id.as_str())).copied();
+                }
             }
         }
         if let Some(r) = b.rich.as_deref() {

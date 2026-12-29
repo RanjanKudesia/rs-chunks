@@ -65,9 +65,15 @@ pub(super) fn attach(blocks: &mut [DocxBlock], runs: &Runs, mut refs: Vec<NoteRe
     if lines.is_empty() {
         lines.push(carried);
     }
+    // In order of place, so the characters are counted once.
+    let (mut from, mut chars) = (lead, 0);
     let at: Vec<_> = refs
         .iter()
-        .map(|r| (r.end, r.id.clone(), text[lead..r.at].chars().count()))
+        .map(|r| {
+            chars += text[from..r.at].chars().count();
+            from = r.at;
+            (r.end, r.id.clone(), chars)
+        })
         .collect();
     let mut refs = refs.into_iter();
     for (block, line) in blocks.iter_mut().zip(lines) {

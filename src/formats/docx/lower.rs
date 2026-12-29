@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use crate::document::{Annotations, Block, Common, Document, Row, Span};
+use crate::document::{Block, Common, Document, Note, Row, Span};
 
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
 use super::lower_table::{chart_text, grid, table_images};
@@ -30,7 +30,10 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         links: HashMap::new(),
         ids: HashMap::new(),
         top: 0,
-        notes: &doc.annotations,
+        offsets: [
+            offsets_of(&doc.annotations.footnotes),
+            offsets_of(&doc.annotations.endnotes),
+        ],
         repeat_budget: crate::shared::MAX_REPEATED_BYTES,
     };
     for b in &doc.blocks {
@@ -38,8 +41,7 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         l.block(b);
     }
     let a = &doc.annotations;
-    let notes =
-        |n: &[crate::document::Note]| n.iter().map(|n| (n.id.clone(), n.text.clone())).collect();
+    let notes = |n: &[Note]| n.iter().map(|n| (n.id.clone(), n.text.clone())).collect();
     let aux = Aux {
         footnotes: notes(&a.footnotes),
         endnotes: notes(&a.endnotes),
@@ -72,7 +74,21 @@ struct Lower<'a> {
     ids: HashMap<usize, usize>,
     /// Id of the top-level block being lowered: what chunks name.
     top: usize,
-    notes: &'a Annotations,
+    /// The offset of each footnote (`[0]`) and endnote (`[1]`) by its id and
+    /// block, so a reference finds it without a search.
+    offsets: [Offsets<'a>; 2],
+}
+
+type Offsets<'a> = HashMap<(&'a str, usize), Option<usize>>;
+
+fn offsets_of(notes: &[Note]) -> Offsets<'_> {
+    let mut out = Offsets::new();
+    for n in notes {
+        if let Some(block) = n.block {
+            out.entry((n.id.as_str(), block)).or_insert(n.offset);
+        }
+    }
+    out
 }
 
 /// A paragraph's chunk text, one string per soft-line segment.
@@ -166,27 +182,33 @@ impl Lower<'_> {
     /// The references of the block `c` stands for, at the byte offsets in
     /// `text` the document gives (at the end where it gives none).
     fn note_refs(&self, c: &Common, text: &str) -> Vec<NoteRef> {
-        [
-            (&c.footnotes, &self.notes.footnotes, false),
-            (&c.endnotes, &self.notes.endnotes, true),
-        ]
-        .into_iter()
-        .flat_map(|(ids, notes, end)| {
-            ids.iter().map(move |id| {
-                let at = notes
-                    .iter()
-                    .find(|n| n.id == *id && n.block == Some(c.id))
-                    .and_then(|n| n.offset)
-                    .and_then(|o| text.char_indices().nth(o))
-                    .map_or(text.len(), |(at, _)| at);
+        if c.footnotes.is_empty() && c.endnotes.is_empty() {
+            return Vec::new();
+        }
+        // Where each character starts.
+        let chars: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        [(&c.footnotes, false), (&c.endnotes, true)]
+            .into_iter()
+            .flat_map(|(ids, end)| ids.iter().map(move |id| (end, id)))
+            .map(|(end, id)| {
+                let at = self
+                    .note_offset(end, id, c.id)
+                    .and_then(|o| chars.get(o).copied())
+                    .unwrap_or(text.len());
                 NoteRef {
                     at,
                     end,
                     id: id.clone(),
                 }
             })
-        })
-        .collect()
+            .collect()
+    }
+
+    fn note_offset(&self, end: bool, id: &str, block: usize) -> Option<usize> {
+        self.offsets[usize::from(end)]
+            .get(&(id, block))
+            .copied()
+            .flatten()
     }
 
     /// A table's footnote and endnote references, at the offsets the JSON
@@ -197,19 +219,14 @@ impl Lower<'_> {
         }
         // The end of the last cell.
         let total = text_chars(rows).saturating_sub(1);
-        let refs: Vec<(bool, String, usize)> = [
-            (&c.footnotes, &self.notes.footnotes, false),
-            (&c.endnotes, &self.notes.endnotes, true),
-        ]
-        .into_iter()
-        .flat_map(|(ids, notes, end)| {
-            ids.iter().map(move |id| {
-                let note = notes.iter().find(|n| n.id == *id && n.block == Some(c.id));
-                let at = note.and_then(|n| n.offset).unwrap_or(total).min(total);
-                (end, id.clone(), at)
+        let refs: Vec<(bool, String, usize)> = [(&c.footnotes, false), (&c.endnotes, true)]
+            .into_iter()
+            .flat_map(|(ids, end)| ids.iter().map(move |id| (end, id)))
+            .map(|(end, id)| {
+                let at = self.note_offset(end, id, c.id);
+                (end, id.clone(), at.unwrap_or(total).min(total))
             })
-        })
-        .collect();
+            .collect();
         let mut at: Vec<(usize, usize)> = (0..).zip(&refs).map(|(i, r)| (r.2, i)).collect();
         at.sort_unstable();
         let mut marked = rows.to_vec();

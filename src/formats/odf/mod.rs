@@ -288,8 +288,23 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
         &styles,
     )
     .map_err(ChunkError::Parse)?;
-    let inked = |at: Option<usize>| at.and_then(|at| markdown.get(..at)).map_or(usize::MAX, ink);
-    let mut breaks: Vec<usize> = found.breaks.iter().map(|(_, at)| inked(*at)).collect();
+    // The offsets are in order, so the ink is counted once, going forward; one
+    // that steps back takes the count of the one before it.
+    let (mut from, mut inked) = (0, 0);
+    let mut breaks: Vec<usize> = found
+        .breaks
+        .iter()
+        .map(|(_, at)| {
+            let Some(at) = at.filter(|&at| markdown.is_char_boundary(at)) else {
+                return usize::MAX;
+            };
+            if at > from {
+                inked += ink(&markdown[from..at]);
+                from = at;
+            }
+            inked
+        })
+        .collect();
     let end = breaks.pop().unwrap_or(usize::MAX);
     for image in found.images {
         if !container.images.iter().any(|(n, _)| *n == image.0) {

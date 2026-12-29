@@ -175,17 +175,44 @@ pub(crate) fn set_pages(doc: &mut Document, markdown: &str, breaks: &[usize], en
     if breaks.is_empty() {
         return;
     }
-    let pages: std::collections::HashMap<usize, u32> =
-        crate::formats::md::origins::own_origins(markdown)
-            .iter()
-            .filter(|o| o.start < end)
-            .map(|o| {
-                let before = breaks.partition_point(|&b| b <= o.start);
-                (o.id, before as u32 + 1)
-            })
-            .collect();
+    let page = |at: usize| (at < end).then(|| breaks.partition_point(|&b| b <= at) as u32 + 1);
+    // A block, or a list item, is on the page it starts on.
+    let starts = crate::formats::md::origins::own_starts(markdown);
     for b in &mut doc.blocks {
         let common = b.common_mut();
-        common.location.page = pages.get(&common.id).copied();
+        common.location.page = starts.get(&common.id).copied().and_then(page);
+        if let Block::List { items, .. } = b {
+            for item in items {
+                let common = &mut item.common;
+                common.location.page = starts.get(&common.id).copied().and_then(page);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_and_its_items_are_on_the_pages_they_start_on() {
+        let markdown = "- one\n- two\n- three\n\nafter\n";
+        let mut doc = Document {
+            schema: SCHEMA.into(),
+            format: "odt".into(),
+            metadata: Default::default(),
+            pagination: None,
+            blocks: crate::formats::md::json::blocks(markdown, false),
+            annotations: Default::default(),
+        };
+        // A page starts at "- two", in ink, and another at "after".
+        set_pages(&mut doc, markdown, &[4, 14], usize::MAX);
+        let Block::List { common, items, .. } = &doc.blocks[0] else {
+            panic!("a list");
+        };
+        assert_eq!(common.location.page, Some(1));
+        let pages: Vec<_> = items.iter().map(|i| i.common.location.page).collect();
+        assert_eq!(pages, [Some(1), Some(2), Some(2)]);
+        assert_eq!(doc.blocks[1].common().location.page, Some(3));
     }
 }
