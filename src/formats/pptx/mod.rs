@@ -192,7 +192,9 @@ fn chunk_source(
             })
             .collect();
         provenance::stamp(src, mode, &mut records);
-        to_chunks(records)
+        let mut chunks = to_chunks(records);
+        crate::shared::flag_cut_names(&mut chunks);
+        chunks
     })
     .map_err(ChunkError::Parse)
 }

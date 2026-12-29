@@ -31,6 +31,9 @@ fn inject_message_metadata(chunks: &mut [Chunk], infos: &[MboxMessageInfo]) {
     let by_index: std::collections::HashMap<u64, &MboxMessageInfo> =
         infos.iter().map(|i| (i.index as u64, i)).collect();
     let mut current: Option<u64> = None;
+    // A message's fields, cut once for all its chunks.
+    let mut cut: std::collections::HashMap<u64, (serde_json::Value, bool)> = Default::default();
+    let copies = chunks.len();
 
     for chunk in chunks.iter_mut() {
         if let Some(n) = message_number_of(chunk.content.trim()) {
@@ -47,14 +50,25 @@ fn inject_message_metadata(chunks: &mut [Chunk], infos: &[MboxMessageInfo]) {
         let Some(info) = by_index.get(&n) else {
             continue;
         };
-        if let Some(map) = chunk.metadata.as_object_mut() {
+        let (fields, short) = cut.entry(n).or_insert_with(|| {
+            crate::shared::cut_copied(
+                &serde_json::json!({
+                    "message_subject": info.subject,
+                    "message_from": info.from,
+                    "message_date": info.date,
+                    "message_id": info.message_id,
+                    "in_reply_to": info.in_reply_to,
+                    "references": info.references,
+                }),
+                copies,
+            )
+        });
+        if let (Some(map), Some(fields)) = (chunk.metadata.as_object_mut(), fields.as_object()) {
             map.insert("message_index".into(), serde_json::json!(n));
-            map.insert("message_subject".into(), serde_json::json!(info.subject));
-            map.insert("message_from".into(), serde_json::json!(info.from));
-            map.insert("message_date".into(), serde_json::json!(info.date));
-            map.insert("message_id".into(), serde_json::json!(info.message_id));
-            map.insert("in_reply_to".into(), serde_json::json!(info.in_reply_to));
-            map.insert("references".into(), serde_json::json!(info.references));
+            map.extend(fields.clone());
+            if *short {
+                map.insert("metadata_truncated".into(), true.into());
+            }
         }
     }
 }

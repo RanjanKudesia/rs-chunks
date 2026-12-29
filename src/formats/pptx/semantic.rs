@@ -125,7 +125,7 @@ impl SemAccum {
             metadata: json!({
                 "slide_range":           [first_slide, last_slide],
                 "slide_count":           slide_count,
-                "slide_title":           first_title,
+                "slide_title":           first_title.as_deref().map(crate::shared::label),
                 "section_heading":       self.section_heading,
                 "merge_reasons":         reasons_out,
                 "primary_merge_reason":  primary,
@@ -183,7 +183,11 @@ fn decide_merge(text: &str, accum: &SemAccum, bkws: &HashSet<String>) -> Option<
 fn build_section_map(sections: &[(String, Vec<usize>)]) -> HashMap<usize, String> {
     sections
         .iter()
-        .flat_map(|(name, positions)| positions.iter().map(|&pos| (pos, name.clone())))
+        .flat_map(|(name, positions)| {
+            positions
+                .iter()
+                .map(|&pos| (pos, crate::shared::label(name)))
+        })
         .collect()
 }
 
@@ -226,14 +230,14 @@ pub fn build_semantic_chunks(src: &super::source::Source) -> Result<Vec<ChunkRec
         if slide.is_section_divider() {
             flush(&mut accum, &mut result, &mut chunk_index, total_slides);
             if let Some(ref title) = slide.title {
-                current_section = Some(title.clone());
+                current_section = Some(crate::shared::label(title));
                 result.push(ChunkRecordInput {
                     content_type: ContentType::Semantic,
                     content: title.clone(),
                     metadata: json!({
                         "slide_range":          [slide_num, slide_num],
                         "slide_count":          1,
-                        "slide_title":          title,
+                        "slide_title":          crate::shared::label(title),
                         "section_heading":      current_section,
                         "merge_reasons":        ["section_divider"],
                         "primary_merge_reason": "section_divider",

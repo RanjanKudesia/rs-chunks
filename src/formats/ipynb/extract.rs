@@ -136,6 +136,8 @@ pub fn extract(bytes: &[u8]) -> Result<IpynbDoc, String> {
             .pointer("/kernelspec/language")
             .and_then(|v| v.as_str())
             .or_else(|| meta.pointer("/language_info/name").and_then(|v| v.as_str()))
+            // A language's name is short, and every code cell repeats it.
+            .filter(|l| l.len() <= 64)
             .map(String::from);
         doc.kernel = meta
             .pointer("/kernelspec/display_name")

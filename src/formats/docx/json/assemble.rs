@@ -111,7 +111,7 @@ fn common(b: &DocxBlock, id: usize, section: u32, path: &[usize], ctx: &Ctx) -> 
         style: b
             .heading_style
             .as_deref()
-            .map(|s| ctx.styles.name(s).unwrap_or(s).to_string()),
+            .map(|s| crate::shared::label(ctx.styles.name(s).unwrap_or(s))),
         bookmarks: rich.map(|r| r.bookmarks.clone()).unwrap_or_default(),
         footnotes: b.footnote_refs.clone(),
         endnotes: b.endnote_refs.clone(),
@@ -296,7 +296,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                 heading_level: level,
                 style: level
                     .and(b.heading_style.as_deref())
-                    .map(|s| ctx.styles.name(s).unwrap_or(s).to_string()),
+                    .map(|s| crate::shared::label(ctx.styles.name(s).unwrap_or(s))),
                 ..place(id, section, page, &path, ctx)
             }
         };

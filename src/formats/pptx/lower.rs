@@ -52,7 +52,9 @@ pub(super) fn source(doc: &Document) -> Source {
         let rec = records.get(&n);
         if let Some(name) = rec.and_then(|r| r.section.clone()) {
             match sections.last_mut() {
-                Some((last, nums)) if *last == name => nums.push(n),
+                Some((last, nums)) if *last == name || crate::shared::label(last) == name => {
+                    nums.push(n)
+                }
                 _ => sections.push((name, vec![n])),
             }
         }

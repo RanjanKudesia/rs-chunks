@@ -15,7 +15,7 @@ use super::archive::{
 };
 use super::md_blocks::{SlideBlock, SlideMarkdownContent};
 use super::slide_model::SlideContent;
-use super::slide_walk::{walk, Walked};
+use super::slide_walk::{walk, Item, Para, Walked};
 
 pub(super) struct Slide {
     /// The JSON document's ids, when rebuilt from one.
@@ -55,6 +55,28 @@ pub(super) enum Needs {
     Markdown,
     /// `get_markdown(list_images)`: also each slide's image relationships.
     MarkdownImages,
+}
+
+/// A link's target is copied to every run of the link: past the budget a run
+/// keeps its text and loses the link.
+fn limit_links(slides: &mut [Slide]) {
+    let mut budget = crate::shared::MAX_REPEATED_BYTES;
+    for s in slides {
+        let links = &s.links;
+        let mut limit = |p: &mut Para| {
+            for r in &mut p.runs {
+                let url = r.link_rid.as_ref().and_then(|id| links.get(id));
+                if url.is_some_and(|u| !crate::shared::link_fits(u.len(), 1, &mut budget)) {
+                    r.link_rid = None;
+                }
+            }
+        };
+        for item in &mut s.walked.items {
+            if let Item::Shape { paras, .. } = item {
+                paras.iter_mut().for_each(&mut limit);
+            }
+        }
+    }
 }
 
 impl Source {
@@ -118,6 +140,7 @@ impl Source {
                 images,
             });
         }
+        limit_links(&mut slides);
         let sections =
             super::presentation::parse_presentation_sections(archive).unwrap_or_default();
         let title = match needs {

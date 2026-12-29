@@ -20,7 +20,7 @@ pub fn build_structural_chunks(
         if full_text.is_empty() {
             continue;
         }
-        let title = slide.title;
+        let title = slide.title.as_deref().map(crate::shared::label);
         if full_text.len() <= MAX_CHUNK_CHARS {
             raw.push((full_text, slide_num, title));
         } else {

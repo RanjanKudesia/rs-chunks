@@ -116,9 +116,14 @@ fn build_records(
         paragraphs_per_page,
         &loaded.ids,
     )?;
+    let (metadata, cut) = crate::shared::cut_copied(&loaded.metadata, records.len());
     let mut out = Vec::with_capacity(records.len());
     for spanned in records.into_iter() {
-        out.push(stamp(spanned, &loaded.metadata, loaded.records.as_deref()));
+        let mut record = stamp(spanned, &metadata, loaded.records.as_deref());
+        if cut {
+            record.metadata["metadata_truncated"] = true.into();
+        }
+        out.push(record);
     }
     Ok(out)
 }

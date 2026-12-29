@@ -211,7 +211,7 @@ fn build_section_chunks(blocks: Vec<DocumentBlock>) -> Vec<ChunkRecordInput> {
             } else {
                 Vec::new()
             };
-            path.push(heading.clone());
+            path.push(crate::shared::label(&heading));
 
             sections.push(SectionState {
                 heading: heading.clone(),
@@ -294,7 +294,7 @@ fn emit_section_chunks(
 
     for (idx, (content, ids)) in splits.into_iter().zip(ids).enumerate() {
         let mut metadata = json!({
-            "section_heading": heading,
+            "section_heading": crate::shared::label(&heading),
             "section_level": level,
             "section_heading_level": level,
             "heading_path": path.join(" > "),
