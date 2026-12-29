@@ -11,7 +11,7 @@
 //!   chunk reports as `source` (the path for `get_json(path)`).
 
 use crate::document::{
-    Block, Cell, Common, Document, ListItem, Location, Pagination, Row, Slide, SCHEMA,
+    Block, Cell, Common, Document, ListItem, Location, Pagination, Row, Slide, Span, SCHEMA,
 };
 
 use super::tables::DocTable;
@@ -88,7 +88,7 @@ pub(crate) fn document(
                     level,
                     text: p.content.clone(),
                     marker: None,
-                    spans: Vec::new(),
+                    spans: hidden_span(p),
                     common: common(None),
                 };
                 if let Some(Block::List { items, .. }) = out.last_mut() {
@@ -102,7 +102,7 @@ pub(crate) fn document(
                     common,
                     level: *l as u32,
                     text: p.content.clone(),
-                    spans: Vec::new(),
+                    spans: hidden_span(p),
                     numbering: None,
                 });
             }
@@ -130,7 +130,7 @@ pub(crate) fn document(
             ParagraphType::Normal => out.push(Block::Paragraph {
                 common: common(None),
                 text: p.content.clone(),
-                spans: Vec::new(),
+                spans: hidden_span(p),
             }),
         }
     }
@@ -165,6 +165,16 @@ pub(crate) fn document(
             .collect();
     }
     doc
+}
+
+/// The one span that says a paragraph is hidden.
+fn hidden_span(p: &DocParagraph) -> Vec<Span> {
+    let span = || Span {
+        text: p.content.clone(),
+        hidden: true,
+        ..Span::default()
+    };
+    p.hidden.then(span).into_iter().collect()
 }
 
 fn cell(t: &str) -> Cell {
@@ -278,11 +288,19 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
             ..DocParagraph::plain(content, paragraph_type, page_index)
         };
         match b {
-            Block::Heading { level, text, .. } => out.push(para(
-                text.clone(),
-                ParagraphType::Heading((*level).min(u8::MAX as u32) as u8),
-            )),
-            Block::Paragraph { text, .. } => out.push(para(text.clone(), ParagraphType::Normal)),
+            Block::Heading {
+                level, text, spans, ..
+            } => out.push(DocParagraph {
+                hidden: spans.iter().any(|s| s.hidden),
+                ..para(
+                    text.clone(),
+                    ParagraphType::Heading((*level).min(u8::MAX as u32) as u8),
+                )
+            }),
+            Block::Paragraph { text, spans, .. } => out.push(DocParagraph {
+                hidden: spans.iter().any(|s| s.hidden),
+                ..para(text.clone(), ParagraphType::Normal)
+            }),
             Block::PageBreak { .. } => out.push(para(String::new(), ParagraphType::PageBreak)),
             Block::List { items, .. } => {
                 for it in items {
@@ -296,6 +314,7 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
                         DocParagraph::plain(it.text.clone(), ParagraphType::ListItem, page_index);
                     p.block = Some(c.id);
                     p.list_level = Some(it.level.min(u8::MAX as u32) as u8);
+                    p.hidden = it.spans.iter().any(|s| s.hidden);
                     out.push(p);
                 }
             }

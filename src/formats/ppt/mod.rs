@@ -3,6 +3,7 @@
 //! Document stream.
 
 pub mod cfb_reader;
+mod drawing;
 pub mod images;
 mod persist;
 pub mod records;
@@ -55,6 +56,8 @@ pub(super) struct DeckInfo {
     total_slides: usize,
     /// The slides of each structured-document block.
     slides: std::collections::HashMap<usize, PageSpan>,
+    /// The structured-document blocks that hold a hidden shape's text.
+    hidden: std::collections::HashSet<usize>,
 }
 
 impl DeckInfo {
@@ -62,6 +65,7 @@ impl DeckInfo {
         DeckInfo {
             titles: slide_titles(paragraphs),
             slides: block_pages(paragraphs),
+            hidden: hidden_blocks(paragraphs),
             // The live slide list is the true denominator; the paragraph
             // derivation undercounts when a trailing slide carries no text.
             total_slides: live_total.unwrap_or_else(|| {
@@ -113,8 +117,20 @@ impl DeckInfo {
         if let Some((first, last)) = span.filter(|(first, last)| first < last) {
             metadata["slide_range"] = serde_json::json!([first, last]);
         }
+        if record.blocks.iter().any(|id| self.hidden.contains(id)) {
+            metadata["has_hidden_text"] = true.into();
+        }
         metadata
     }
+}
+
+fn hidden_blocks(paragraphs: &[DocParagraph]) -> std::collections::HashSet<usize> {
+    if !paragraphs.iter().any(|p| p.hidden) {
+        return Default::default();
+    }
+    let positioned = crate::formats::doc::context::position(paragraphs.to_vec());
+    let hidden = positioned.iter().filter(|p| p.paragraph.hidden);
+    hidden.map(|p| p.json_id).collect()
 }
 
 fn ppt_records_to_chunks(

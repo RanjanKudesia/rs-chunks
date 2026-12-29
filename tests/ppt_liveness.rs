@@ -99,9 +99,35 @@ fn deck() -> Vec<u8> {
 
 /// `current_user`: without that stream there is no persist directory to read.
 fn deck_with(current_user: bool) -> Vec<u8> {
+    build(current_user, false)
+}
+
+/// A shape whose properties say `fHidden`, around `inside`.
+fn hidden_shape(inside: Vec<u8>) -> Vec<u8> {
+    let mut property = 0x03BFu16.to_le_bytes().to_vec();
+    property.extend(0x0002_0002u32.to_le_bytes());
+    let body = [
+        record(0x13, 0xF00B, &property),
+        record(0xF, 0xF00D, &inside),
+    ]
+    .concat();
+    record(0xF, 0xF004, &body)
+}
+
+/// `hide`: the first slide's box and the second's title are in hidden shapes.
+fn build(current_user: bool, hide: bool) -> Vec<u8> {
     let slide = |notes_id: u32, boxes: &[&str]| {
         let mut body = record(2, 0x03EF, &words(&[0, 0, 0, 0, notes_id, 0]));
-        boxes.iter().for_each(|b| body.extend(text(b)));
+        for b in boxes {
+            match hide && *b == "Box on the first slide" {
+                true => body.extend(hidden_shape(text(b))),
+                false => body.extend(text(b)),
+            }
+        }
+        // A placeholder showing the slide's first outline text.
+        if hide && notes_id == 900 {
+            body.extend(hidden_shape(record(0, 0x0F9E, &words(&[0]))));
+        }
         record(0xF, 0x03EE, &body)
     };
     let persist = |id: u32, slide_id: u32| record(0, 0x03F3, &words(&[id, 0, 0, slide_id, 0]));
@@ -246,6 +272,47 @@ fn notes_are_read_without_a_persist_directory() {
                 .iter()
                 .map(|c| (&c.content, &c.metadata))
                 .collect::<Vec<_>>()
+        )
+    );
+}
+
+#[test]
+fn text_of_a_hidden_shape_is_marked() {
+    let data = build(true, true);
+    assert_eq!(
+        ppt::to_markdown_from_bytes(&data).unwrap(),
+        ppt::to_markdown_from_bytes(&deck()).unwrap()
+    );
+    let doc = ppt::to_document_from_bytes(&data, "d.ppt").unwrap();
+    let json = serde_json::to_value(&doc).unwrap();
+    let marked: Vec<&str> = json["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["spans"][0]["hidden"] == true)
+        .filter_map(|b| b["text"].as_str())
+        .collect();
+    assert_eq!(marked, ["Box on the first slide", "Outline title"]);
+
+    let chunks = ppt::chunk_from_bytes(&data, "d.ppt", "sentence", 3, 1, 1, 3).unwrap();
+    let hidden: Vec<bool> = chunks
+        .iter()
+        .map(|c| c.metadata["has_hidden_text"] == true)
+        .collect();
+    let expected: Vec<bool> = chunks
+        .iter()
+        .map(|c| c.content.contains("Box on") || c.content.contains("Outline title"))
+        .collect();
+    assert_eq!(hidden, expected);
+    let again = ppt::chunk_document(&doc, "sentence", 3, 1, 1, 3).unwrap();
+    assert_eq!(
+        format!(
+            "{:?}",
+            again.iter().map(|c| &c.metadata).collect::<Vec<_>>()
+        ),
+        format!(
+            "{:?}",
+            chunks.iter().map(|c| &c.metadata).collect::<Vec<_>>()
         )
     );
 }
