@@ -265,6 +265,11 @@ pub(crate) fn split_lines_below(
     parts
 }
 
+/// `f` at the 15 significant digits Excel keeps.
+pub(super) fn round15(f: f64) -> f64 {
+    format!("{f:.14e}").parse().unwrap_or(f)
+}
+
 pub fn cell_to_string(cell: &Data) -> String {
     match cell {
         Data::String(s) => s.clone(),
@@ -294,8 +299,7 @@ pub fn cell_to_string(cell: &Data) -> String {
                 // the saturating cast unreachable.
                 format!("{}", f as i64)
             } else {
-                let snapped: f64 = format!("{f:.14e}").parse().unwrap_or(f);
-                format!("{snapped}")
+                round15(f).to_string()
             }
         }
         Data::Int(i) => i.to_string(),

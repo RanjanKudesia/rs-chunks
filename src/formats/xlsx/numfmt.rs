@@ -1,6 +1,8 @@
 //! Excel number format codes: a number as the sheet shows it (en-US).
 //! Dates and times are not rendered here; [`NumFmt::time_kind`] tells which is which.
 
+use super::common::round15;
+
 /// Longer codes are cut (Excel's own limit).
 const MAX_CODE: usize = 255;
 /// Most decimal places shown.
@@ -395,7 +397,7 @@ fn render(toks: &[Tok], v: f64) -> Option<(String, bool)> {
         let mut out = String::new();
         for t in &body {
             match t {
-                Tok::General => out.push_str(&v.to_string()),
+                Tok::General => out.push_str(&round15(v).to_string()),
                 Tok::Lit(c) => out.push(*c),
                 Tok::Point => out.push('.'),
                 Tok::Digit(d) => out.push(char::from(*d)),
