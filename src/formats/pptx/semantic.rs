@@ -138,8 +138,14 @@ impl SemAccum {
     }
 }
 
-fn decide_merge(text: &str, accum: &SemAccum, bkws: &HashSet<String>) -> Option<&'static str> {
-    if accum.char_count + text.len() + 2 > MAX_SEMANTIC_CHARS {
+/// `size` is the text's with its list numbers: the limit counts them.
+fn decide_merge(
+    text: &str,
+    size: usize,
+    accum: &SemAccum,
+    bkws: &HashSet<String>,
+) -> Option<&'static str> {
+    if accum.char_count + size + 2 > MAX_SEMANTIC_CHARS {
         return None;
     }
     if accum.ends_with_conclusive {
@@ -257,12 +263,14 @@ pub fn build_semantic_chunks(src: &super::source::Source) -> Result<Vec<ChunkRec
         if text.is_empty() {
             continue;
         }
-        let bkws = tokenize_keywords(&text);
+        // Decided by the words: list numbers are not among them.
+        let words = crate::list_number::unnumbered(&text);
+        let bkws = tokenize_keywords(&words);
         // Nor does it join that section's chunk.
         let reason = accum
             .as_ref()
             .filter(|a| current_section.is_some() || a.section_heading.is_none())
-            .and_then(|a| decide_merge(&text, a, &bkws));
+            .and_then(|a| decide_merge(&words, text.len(), a, &bkws));
         let unit = SlideUnit {
             slide_num,
             slide_title: slide.title,

@@ -60,6 +60,80 @@ pub(crate) fn document(format: &str, loaded: &Loaded, messages: &[MboxMessageInf
     doc
 }
 
+/// Move the numbers marked in a document's list lines to the items' `marker`:
+/// sources and texts are as the markdown has them.
+pub(crate) fn unmark(doc: &mut Document) {
+    let drop = |s: &mut String| {
+        if let std::borrow::Cow::Owned(without) = crate::list_number::unnumbered(s) {
+            *s = without;
+        }
+    };
+    for b in &mut doc.blocks {
+        if let Some(source) = &mut b.common_mut().source {
+            drop(source);
+        }
+        // A list line can end a paragraph.
+        if let Block::Paragraph { text, .. } = b {
+            drop(text);
+        }
+        let Block::List { items, .. } = b else {
+            continue;
+        };
+        for item in items {
+            item.marker = None;
+            // Its own mark leads; one further on is another line's.
+            if let Some(("", number, text)) = crate::list_number::split_mark(&item.text) {
+                item.marker = (!number.is_empty()).then(|| number.to_string());
+                item.text = text.to_string();
+            }
+            drop(&mut item.text);
+        }
+    }
+}
+
+/// The inverse: each item's `marker` marked in its line, for chunking. An item
+/// of a numbered list without one gets no number.
+pub(crate) fn marked(doc: &Document) -> Document {
+    let mut doc = doc.clone();
+    let rtf = doc.format == "rtf";
+    for b in &mut doc.blocks {
+        let Block::List {
+            common,
+            ordered,
+            items,
+        } = b
+        else {
+            continue;
+        };
+        let Some(source) = &mut common.source else {
+            for item in items {
+                if *ordered || item.marker.is_some() {
+                    let number = item.marker.as_deref().unwrap_or("");
+                    item.text = crate::list_number::mark(number, &item.text);
+                }
+            }
+            continue;
+        };
+        let mut items = items.iter();
+        let lines = source.split('\n').map(|line| {
+            if !crate::formats::md::common::is_list_item_line(line) {
+                let own = rtf.then(|| crate::list_number::own_line(line)).flatten();
+                return own.unwrap_or_else(|| line.to_string());
+            }
+            let marker = items.next().and_then(|i| i.marker.as_deref());
+            let numbered = line.trim_start().starts_with(|c: char| c.is_ascii_digit());
+            match marker.or(numbered.then_some("")) {
+                Some(n) => {
+                    crate::list_number::mark_item(line, n).unwrap_or_else(|| line.to_string())
+                }
+                None => line.to_string(),
+            }
+        });
+        *source = lines.collect::<Vec<_>>().join("\n");
+    }
+    doc
+}
+
 /// Which message of a mailbox, or slide of an `.odp`, each block is on: the
 /// `## Message N` / `## Slide N` headings the markdown is assembled with say so.
 fn number(blocks: &mut [Block], source_type: &serde_json::Value) {

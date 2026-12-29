@@ -4,6 +4,7 @@ mod breaks;
 mod changes;
 pub mod container;
 mod extras;
+mod lists;
 mod slide_images;
 mod table;
 pub mod text;
@@ -69,7 +70,7 @@ fn chunk_loaded(
 ) -> Result<Vec<Chunk>> {
     let file = load_tracked(data, filename)?;
     let mut chunks = chunk_odp(
-        &file.loaded,
+        file.chunked(),
         mode,
         window_size,
         overlap,
@@ -77,17 +78,15 @@ fn chunk_loaded(
         paragraphs_per_page,
     )?;
     stamp_running(&mut chunks, mode, &file.annotations);
-    Ok(paged(chunks, &file.loaded, &file.breaks))
+    Ok(paged(chunks, &file))
 }
 
 /// Name each chunk's pages, as a PDF's chunks do, where the file has breaks.
-fn paged(chunks: Vec<Chunk>, loaded: &Loaded, (breaks, end): &(Vec<usize>, usize)) -> Vec<Chunk> {
-    if breaks.is_empty() {
+fn paged(chunks: Vec<Chunk>, file: &File) -> Vec<Chunk> {
+    if file.breaks.0.is_empty() {
         return chunks;
     }
-    let mut doc = crate::formats::pipeline_json::document("odt", loaded, &[]);
-    crate::formats::pipeline_json::set_pages(&mut doc, &loaded.markdown, breaks, *end);
-    pdf::paged(chunks, &pdf::lower::pages(&doc))
+    pdf::paged(chunks, &pdf::lower::pages(&file.document()))
 }
 
 /// The header and footer go where DOCX puts them: in the structural chunks'
@@ -266,8 +265,10 @@ fn slide_number_of(text: &str) -> Option<u64> {
 type At<T> = Vec<(T, Option<usize>)>;
 
 struct File {
-    /// The body: what the chunk modes read.
+    /// The body.
     loaded: Loaded,
+    /// What the chunk modes read where list numbers make it differ.
+    marked: Option<Loaded>,
     changes: At<crate::document::Revision>,
     comments: At<Comment>,
     /// A presentation's pictures, slide by slide.
@@ -278,6 +279,21 @@ struct File {
     breaks: (Vec<usize>, usize),
     /// Headers, footers and comments.
     annotations: Annotations,
+}
+
+impl File {
+    fn chunked(&self) -> &Loaded {
+        self.marked.as_ref().unwrap_or(&self.loaded)
+    }
+
+    /// The document's blocks, with their pages.
+    fn document(&self) -> Document {
+        let mut doc = crate::formats::pipeline_json::document("odt", self.chunked(), &[]);
+        crate::formats::pipeline_json::unmark(&mut doc);
+        let (breaks, end) = &self.breaks;
+        crate::formats::pipeline_json::set_pages(&mut doc, &self.loaded.markdown, breaks, *end);
+        doc
+    }
 }
 
 fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
@@ -339,6 +355,13 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
             "source_type": "odp", "title": title, "creator": creator, "slide_count": slide_count,
         }),
     };
+    let marked = found.marked.map(|markdown| Loaded {
+        markdown,
+        images: container.images.clone(),
+        metadata: metadata.clone(),
+        records: None,
+        ids: Default::default(),
+    });
     let loaded = Loaded {
         markdown,
         images: container.images,
@@ -354,6 +377,7 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
     };
     Ok(File {
         loaded,
+        marked,
         changes,
         comments: found.comments,
         shown: found.shown,
@@ -433,7 +457,7 @@ pub fn chunk_with_images_from_bytes(
 ) -> Result<crate::chunk::ChunksWithImages> {
     let file = load_tracked(data, filename)?;
     let (mut chunks, images) = pipeline::chunk_with_images(
-        &file.loaded,
+        file.chunked(),
         mode,
         window_size,
         overlap,
@@ -444,7 +468,7 @@ pub fn chunk_with_images_from_bytes(
     if let Some(total) = file.loaded.metadata.get("slide_count") {
         slide_images::stamp(&mut chunks, &file.shown, total);
     }
-    Ok((paged(chunks, &file.loaded, &file.breaks), images))
+    Ok((paged(chunks, &file), images))
 }
 
 pub fn to_markdown_with_images_from_bytes(
@@ -480,17 +504,15 @@ pub fn stream(
 
 /// The structured document (`get_json`): see `formats::pipeline_json`.
 pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::document::Document> {
+    let file = load_tracked(data, filename)?;
+    let mut doc = file.document();
     let File {
-        loaded,
         changes,
         comments,
         merges,
-        breaks: (breaks, end),
         annotations,
         ..
-    } = load_tracked(data, filename)?;
-    let mut doc = crate::formats::pipeline_json::document("odt", &loaded, &[]);
-    crate::formats::pipeline_json::set_pages(&mut doc, &loaded.markdown, &breaks, end);
+    } = file;
     doc.annotations.headers = annotations.headers;
     doc.annotations.footers = annotations.footers;
     // Where each block starts in the markdown, its sources joined.
@@ -555,7 +577,8 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    let mut loaded = crate::formats::pipeline_json::loaded(doc).0;
+    let marked = crate::formats::pipeline_json::marked(doc);
+    let mut loaded = crate::formats::pipeline_json::loaded(&marked).0;
     if let Some(map) = loaded.metadata.as_object_mut() {
         // Only what the file route reports: user-defined properties are not
         // part of chunk metadata.

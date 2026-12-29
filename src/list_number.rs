@@ -1,6 +1,8 @@
 //! List numbers as a document shows them, for the formats that store a counter
 //! and a style instead of the printed number.
 
+use std::borrow::Cow;
+
 /// `a`..`z`, `aa`, `bb`: Word, PowerPoint and OpenDocument repeat the letter.
 pub(crate) fn letters(n: u32) -> String {
     // Word stops at 30 letters.
@@ -13,7 +15,6 @@ pub(crate) fn letters(n: u32) -> String {
 }
 
 /// `a`..`z`, `aa`, `ab`: HTML counts as spreadsheet columns do.
-#[allow(dead_code)]
 pub(crate) fn columns(mut n: u32) -> String {
     let mut out = Vec::new();
     while n > 0 {
@@ -56,12 +57,100 @@ pub(crate) fn roman(mut n: u32) -> String {
 
 /// A list item's line in chunk text: its number, then its text. A bullet says
 /// nothing the text does not, so callers pass `None` for one.
-#[allow(dead_code)]
 pub(crate) fn line(number: Option<&str>, text: &str) -> String {
     match number {
         Some(n) if !n.is_empty() => format!("{n} {text}"),
         _ => text.to_string(),
     }
+}
+
+/// `t` when it reads as a number: `1.` `1.1` `(iv)` `viii.` `aa)`. A letter
+/// needs its punctuation, as `o` alone is a bullet.
+pub(crate) fn printed(t: &str) -> Option<&str> {
+    let core = t.strip_prefix('(').unwrap_or(t);
+    let bare = core.strip_suffix(['.', ')']);
+    let punctuated = bare.is_some() || core != t;
+    let core = bare.unwrap_or(core);
+    if core.is_empty() || t.len() > 32 {
+        return None;
+    }
+    let digits = core
+        .split('.')
+        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    let all = |f: &dyn Fn(u8) -> bool| core.bytes().all(f);
+    let cased = all(&|b| b.is_ascii_lowercase()) || all(&|b| b.is_ascii_uppercase());
+    let first = core.as_bytes()[0];
+    let letters = all(&|b| b == first) && core.len() <= 3;
+    let roman = all(&|b| b"ivxlcdm".contains(&b.to_ascii_lowercase()));
+    (digits || punctuated && cased && (letters || roman)).then_some(t)
+}
+
+/// A line that starts with a printed number but no list marker (`a.`, `(1)`),
+/// marked so that it is not wrapped onto the list item above it.
+pub(crate) fn own_line(line: &str) -> Option<String> {
+    let first = line.split_whitespace().next()?;
+    let item = crate::formats::md::common::is_list_item_line(line);
+    (!item && printed(first).is_some()).then(|| mark("", line))
+}
+
+/// A number held in text that is still to be chunked: with no space in it, no
+/// splitter cuts it from its item, and what reads the words can leave it out.
+/// Noncharacters, so no document means anything else by them.
+const OPEN: char = '\u{FDEE}';
+const CLOSE: char = '\u{FDEF}';
+
+/// `text` with `number` before it; an empty number says it has none.
+pub(crate) fn mark(number: &str, text: &str) -> String {
+    format!("{OPEN}{number}{CLOSE}{text}")
+}
+
+/// What is before the first mark, its number, and what follows it.
+pub(crate) fn split_mark(text: &str) -> Option<(&str, &str, &str)> {
+    let (before, rest) = text.split_once(OPEN)?;
+    let (number, after) = rest.split_once(CLOSE)?;
+    Some((before, number, after))
+}
+
+/// Every mark of `text` replaced by what `write` makes of its number and the
+/// text up to the next one.
+fn marks(text: &str, write: impl Fn(&str, &str) -> String) -> Cow<'_, str> {
+    if !text.contains(OPEN) {
+        return text.into();
+    }
+    let mut parts = text.split(OPEN);
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        match part.split_once(CLOSE) {
+            Some((number, after)) => out.push_str(&write(number, after)),
+            None => out.push_str(part),
+        }
+    }
+    out.into()
+}
+
+/// `text` as a chunk holds it: every number written out.
+pub(crate) fn shown(text: &str) -> Cow<'_, str> {
+    marks(text, |number, after| line(Some(number), after))
+}
+
+/// `text` without its numbers: what decides by the words reads this.
+pub(crate) fn unnumbered(text: &str) -> Cow<'_, str> {
+    marks(text, |_, after| after.to_string())
+}
+
+/// A markdown list line with its number marked after the list marker, which
+/// stays as it is. `None` for a line that is not a list item.
+pub(crate) fn mark_item(item: &str, number: &str) -> Option<String> {
+    if !crate::formats::md::common::is_list_item_line(item) {
+        return None;
+    }
+    // `100.000` reads as an item but has no marker to put a number after.
+    let text = crate::formats::md::common::strip_list_prefix(item);
+    if text.len() == item.trim_start().len() {
+        return None;
+    }
+    let at = item.len() - text.len();
+    Some(format!("{}{}", &item[..at], mark(number, &item[at..])))
 }
 
 #[cfg(test)]

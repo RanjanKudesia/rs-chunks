@@ -2,6 +2,7 @@
 //! Every mode builds directly from the package bytes.
 
 mod archive;
+mod autonum;
 pub(crate) mod chart;
 mod classify;
 pub mod common;
@@ -192,6 +193,12 @@ fn chunk_source(
             })
             .collect();
         provenance::stamp(src, mode, &mut records);
+        // After what compares and sizes the text: the numbers were marked.
+        for r in &mut records {
+            if let std::borrow::Cow::Owned(shown) = crate::list_number::shown(&r.content) {
+                r.content = shown;
+            }
+        }
         let mut chunks = to_chunks(records);
         crate::shared::flag_cut_names(&mut chunks);
         chunks

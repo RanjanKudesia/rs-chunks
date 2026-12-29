@@ -41,6 +41,11 @@ pub(super) struct Para {
     pub numbered: bool,
     /// `<a:buNone/>`: the author turned the bullet off.
     pub explicit_none: bool,
+    /// `<a:buAutoNum>`: its type and start, until the body is numbered.
+    pub auto: Option<(String, u32)>,
+    /// The number the slide shows, and its count.
+    pub marker: Option<String>,
+    pub number: Option<u32>,
 }
 
 impl Para {
@@ -235,6 +240,10 @@ impl State {
                     p.has_bullet = name != b"buNone";
                     p.numbered = name == b"buAutoNum";
                     p.explicit_none |= name == b"buNone";
+                    p.auto = p.numbered.then(|| {
+                        let start = attr(e, b"startAt").and_then(|v| v.parse().ok());
+                        (attr(e, b"type").unwrap_or_default(), start.unwrap_or(1))
+                    });
                 }
             }
             b"rPr" => {
@@ -448,6 +457,10 @@ impl State {
             b"sp" if self.sp_depth > 0 => {
                 self.sp_depth -= 1;
                 if self.sp_depth == 0 {
+                    // Headings are not numbered.
+                    if !self.sp_is_title {
+                        super::autonum::number(&mut self.shape_paras);
+                    }
                     w.items.push(Item::Shape {
                         is_title: self.sp_is_title,
                         paras: std::mem::take(&mut self.shape_paras),

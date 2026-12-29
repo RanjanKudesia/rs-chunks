@@ -189,7 +189,9 @@ pub(super) fn stamp(src: &Source, mode: &str, records: &mut [ChunkRecordInput]) 
     let mut cursor = (0, 0);
     let mut window = None;
     for r in records {
-        let chunk: String = r.content.chars().filter(|c| !c.is_whitespace()).collect();
+        // The slides' own text has no list numbers.
+        let words = crate::list_number::unnumbered(&r.content);
+        let chunk: String = words.chars().filter(|c| !c.is_whitespace()).collect();
         let bound = |k: usize| r.metadata["slide_range"][k].as_u64().unwrap_or(0);
         let place = |n: u64| slides.iter().position(|s| s.number == n);
         let (Some(first), Some(last)) = (place(bound(0)), place(bound(1))) else {

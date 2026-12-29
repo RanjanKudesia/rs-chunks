@@ -11,6 +11,7 @@ use super::breaks::BreakStyles;
 use super::changes::Changes;
 use super::container::OdfKind;
 use super::extras::{inline_image, read_element};
+use super::lists::Lists;
 use super::table::{cell_repeat, cell_span, row_repeat, Merge, TableState};
 use crate::document::{Comment, Revision};
 use crate::formats::md::common::is_list_item_line;
@@ -55,7 +56,9 @@ struct Walker {
     heading_level: Option<u8>,
     list_depth: usize,
     in_list_item: bool,
-    ordered_stack: Vec<bool>,
+    lists: Lists,
+    /// The number of each block that is a numbered list's line.
+    numbers: Vec<(usize, String)>,
     /// Numbers and indents list items so nested ones stay nested.
     list: MdList,
     /// The open frame's picture: its block, file name, and whether that names
@@ -69,8 +72,6 @@ struct Walker {
     framed_table: bool,
     /// Original basename → hashed image key, from the container.
     image_names: std::collections::HashMap<String, String>,
-    /// `<text:list-style>` name -> numbers its items.
-    list_styles: std::collections::HashMap<String, bool>,
     /// Open tables, innermost last.
     ///
     /// Was `Option<TableState>`: a nested `table:table` OVERWROTE the outer
@@ -113,6 +114,8 @@ pub(super) struct Extras {
     pub images: crate::chunk::ExtractedImages,
     /// Where a presentation's slides show each picture.
     pub shown: Vec<super::slide_images::Shown>,
+    /// The markdown with its list numbers marked, where it has any.
+    pub marked: Option<String>,
     /// The header and footer declarations of a presentation.
     pub headers: Vec<String>,
     pub footers: Vec<String>,
@@ -141,7 +144,8 @@ impl Walker {
             heading_level: None,
             list_depth: 0,
             in_list_item: false,
-            ordered_stack: Vec::new(),
+            lists: Lists::default(),
+            numbers: Vec::new(),
             list: MdList::default(),
             image: None,
             description: String::new(),
@@ -149,7 +153,6 @@ impl Walker {
             in_frame: false,
             framed_table: false,
             image_names: std::collections::HashMap::new(),
-            list_styles: std::collections::HashMap::new(),
             tables: Vec::new(),
             notes: Vec::new(),
             note_counts: [0; 2],
@@ -233,6 +236,10 @@ impl Walker {
         // panicking outright when the stale index lands mid-codepoint.
         self.link = None;
         let level = self.heading_level.take();
+        // Counted with or without text: the document numbers an empty item.
+        let listed = self.in_list_item && self.list_depth > 0;
+        let item = (listed && self.tables.is_empty() && !self.in_note_body)
+            .then(|| self.lists.paragraph());
         // A cell's or a note's paragraph is no block of its own.
         if self.tables.is_empty() && !self.in_note_body {
             let at = (!content.is_empty()).then_some(self.blocks.len());
@@ -244,11 +251,16 @@ impl Walker {
         if let Some(lvl) = level {
             let hashes = "#".repeat((lvl as usize).clamp(1, 6));
             self.blocks.push(format!("{hashes} {content}"));
-        } else if self.in_list_item && self.list_depth > 0 {
-            let ordered = self.ordered_stack.last().copied().unwrap_or(false);
+        } else if listed {
+            let (ordered, number, marker) =
+                item.map_or((false, None, None), |i| (i.ordered, i.number, i.marker));
             let level = self.list_depth.min(u8::MAX as usize) as u8 - 1;
             let content = escape_block_start(&content);
-            let line = self.list.line(0, level, ordered, None, &content);
+            let line = self.list.line(0, level, ordered, number, &content);
+            if ordered {
+                let number = marker.unwrap_or_default();
+                self.numbers.push((self.blocks.len(), number));
+            }
             self.blocks.push(line.trim_end().to_string());
             return;
         } else {
@@ -407,36 +419,18 @@ fn join_blocks(blocks: &[String]) -> String {
     out
 }
 
-/// Map each `<text:list-style>` name to whether it numbers its items.
-///
-/// ODF puts the marker style in a definition elsewhere in the document, so a
-/// `<text:list>` on its own cannot say whether it is ordered. The walker
-/// hardcoded `false`, and every numbered list rendered as bullets —
-/// odftoolkit_Bullets_and_Numbering.odt has four numbered lists and one
-/// bulleted one, and all five came out identical.
-fn ordered_list_styles(content_xml: &str) -> std::collections::HashMap<String, bool> {
-    let mut out = std::collections::HashMap::new();
-    let mut rest = content_xml;
-    while let Some(start) = rest.find("<text:list-style") {
-        let after = &rest[start..];
-        let Some(name_at) = after.find("style:name=\"") else {
-            break;
-        };
-        let name_rest = &after[name_at + 12..];
-        let Some(name_end) = name_rest.find('"') else {
-            break;
-        };
-        let name = name_rest[..name_end].to_string();
-        let body_end = after.find("</text:list-style>").unwrap_or(after.len());
-        let numbered = after[..body_end].contains("<text:list-level-style-number");
-        out.insert(name, numbered);
-        rest = &after[body_end.min(after.len())..];
-        if rest.is_empty() {
-            break;
-        }
-        rest = &rest[1..];
+/// The markdown as the chunk modes read it: each numbered line's number marked.
+fn marked(blocks: &[String], numbers: &[(usize, String)]) -> Option<String> {
+    if numbers.is_empty() {
+        return None;
     }
-    out
+    let mut blocks: Vec<String> = blocks.iter().map(|b| settle(b)).collect();
+    for (at, number) in numbers {
+        if let Some(line) = crate::list_number::mark_item(&blocks[*at], number) {
+            blocks[*at] = line;
+        }
+    }
+    Some(join_blocks(&blocks).trim().to_string())
 }
 
 /// The markdown, the slide count, and each tracked change with the byte of the
@@ -499,7 +493,9 @@ pub(super) fn walk(
     let mut reader = XmlReader::from_str(content_xml);
     reader.config_mut().trim_text(false);
     let mut w = Walker::new();
-    w.list_styles = ordered_list_styles(content_xml);
+    if content_xml.contains("<text:list ") || content_xml.contains("<text:list>") {
+        w.lists.read(styles_xml);
+    }
     let paged = kind == OdfKind::Text;
     let mut styles = BreakStyles::default();
     // Most files have no style that breaks a page.
@@ -562,6 +558,7 @@ pub(super) fn walk(
             Ok(Event::Start(e)) => {
                 depth += 1;
                 let name = e.name();
+                w.lists.style(&e);
                 match local(name.as_ref()) {
                     name @ (b"change" | b"change-start" | b"change-end") => {
                         w.changes.mark(name, &e)
@@ -587,18 +584,16 @@ pub(super) fn walk(
                     // What the author wrote about the frame. `draw:name` is an
                     // automatic "Image1", so it is not alt text.
                     b"title" | b"desc" if w.in_frame => w.in_description = true,
+                    b"text-box" if kind == OdfKind::Presentation => w.lists.text_box(),
                     b"list" => {
                         w.list_depth += 1;
-                        // A nested list usually omits the style name and
-                        // continues its parent's, so inherit rather than
-                        // falling back to "bullet".
-                        let inherited = w.ordered_stack.last().copied().unwrap_or(false);
-                        let ordered = attr(&e, b"text:style-name")
-                            .and_then(|n| w.list_styles.get(&n).copied())
-                            .unwrap_or(inherited);
-                        w.ordered_stack.push(ordered);
+                        w.lists.open(&e);
                     }
-                    b"list-item" => w.in_list_item = true,
+                    b"list-item" => {
+                        w.in_list_item = true;
+                        w.lists.item(&e);
+                    }
+                    b"list-header" => w.lists.no_item(),
                     b"table" => {
                         if paged && w.tables.is_empty() {
                             let (before, _) = styles.of(attr(&e, b"table:style-name"));
@@ -684,12 +679,15 @@ pub(super) fn walk(
                     }
                     b"list" => {
                         w.list_depth = w.list_depth.saturating_sub(1);
-                        w.ordered_stack.pop();
+                        w.lists.close();
                         if w.list_depth == 0 {
                             w.in_list_item = false;
                         }
                     }
-                    b"list-item" => w.in_list_item = w.list_depth > 0,
+                    b"list-item" => {
+                        w.in_list_item = w.list_depth > 0;
+                        w.lists.no_item();
+                    }
                     b"table-cell" | b"covered-table-cell" => {
                         if let Some(t) = w.tables.last_mut() {
                             let cell = collapse_ws(&t.cell_text);
@@ -718,7 +716,14 @@ pub(super) fn walk(
             Ok(Event::Empty(e)) => match local(e.name().as_ref()) {
                 b"tab" | b"s" => w.push_text(" "),
                 b"soft-page-break" if paged && !w.in_note_body => w.soft_page_break(),
+                b"list-style" | b"list-level-style-number" => w.lists.style(&e),
                 b"line-break" => w.push_text("\n"),
+                // An empty paragraph is still an item's first.
+                b"p" if w.in_list_item && w.list_depth > 0 && w.tables.is_empty() => {
+                    if !w.in_note_body {
+                        w.lists.paragraph();
+                    }
+                }
                 b"image" => w.image(&e),
                 name @ (b"change" | b"change-start" | b"change-end") => w.changes.mark(name, &e),
                 // An empty ODF cell is written `<table:table-cell/>`, which
@@ -766,6 +771,7 @@ pub(super) fn walk(
 
     let changes = offsets(&w.blocks, std::mem::take(&mut w.changes).finish());
     let mut extras = w.extras;
+    extras.marked = marked(&w.blocks, &w.numbers);
     extras.comments = offsets(&w.blocks, extras.comments);
     extras.merges = offsets(&w.blocks, extras.merges);
     if !extras.breaks.is_empty() {

@@ -72,7 +72,8 @@ pub(super) fn slide_to_markdown(slide_num: usize, slide: &SlideMarkdownContent) 
             }
             BlockKind::ListItem => {
                 let text = escape_block_start(&block.text);
-                out.push_str(&list.line(0, block.level, block.is_numbered, None, &text));
+                let item = (block.level, block.is_numbered, block.number);
+                out.push_str(&list.line(0, item.0, item.1, item.2, &text));
                 prev_was_list = true;
             }
             BlockKind::Table => {
@@ -146,7 +147,8 @@ pub(super) fn slide_to_markdown_with_images(
             }
             BlockKind::ListItem => {
                 let text = escape_block_start(&block.text);
-                out.push_str(&list.line(0, block.level, block.is_numbered, None, &text));
+                let item = (block.level, block.is_numbered, block.number);
+                out.push_str(&list.line(0, item.0, item.1, item.2, &text));
                 prev_was_list = true;
             }
             BlockKind::Table => {

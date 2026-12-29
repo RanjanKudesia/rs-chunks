@@ -8,8 +8,10 @@
 
 use std::borrow::Cow;
 
+use crate::formats::md::common::is_list_item_line;
 use crate::formats::md::inline::{escape_block_start, mark, settle};
 use crate::formats::md::origins::ink;
+use crate::list_number::{mark as mark_number, mark_item, own_line, split_mark, unnumbered};
 
 /// Character formatting carried by a run.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -42,6 +44,8 @@ pub struct Out {
     open_pos: usize,
     /// Emitted at the next line start, before any visible text.
     prefix: Option<String>,
+    /// The number of the list item that prefix starts.
+    number: Option<String>,
     /// Byte index in `text` where an open link's label begins.
     link_label_start: Option<usize>,
     /// Where the document's own text starts on the current line.
@@ -55,6 +59,13 @@ impl Out {
     /// any prefix not yet emitted.
     pub fn set_line_prefix(&mut self, prefix: String) {
         self.prefix = Some(prefix);
+        self.number = None;
+    }
+
+    /// Queue a list marker whose line chunk text starts with `number`.
+    pub fn set_item_prefix(&mut self, prefix: String, number: Option<String>) {
+        self.prefix = Some(prefix);
+        self.number = number;
     }
 
     pub fn has_line_prefix(&self) -> bool {
@@ -199,21 +210,47 @@ impl Out {
         self.text.len()
     }
 
-    /// The text, and how many non-whitespace characters come before each new
-    /// page.
-    pub fn finish(mut self) -> (String, Vec<usize>) {
+    /// The text, the same with its list numbers marked where it has any, and
+    /// how many non-whitespace characters come before each new page.
+    pub fn finish(mut self) -> (String, Option<String>, Vec<usize>) {
         self.end_text();
         let (mut from, mut inked) = (0, 0);
         let breaks = self
             .breaks
             .iter()
             .map(|&at| {
-                inked += ink(&settle(&self.text[from..at]));
+                inked += ink(&settle(&unnumbered(&self.text[from..at])));
                 from = at;
                 inked
             })
             .collect();
-        (normalize(&settle(&self.text)), breaks)
+        let text = normalize(&settle(&unnumbered(&self.text)));
+        if split_mark(&self.text).is_none() {
+            return (text, None, breaks);
+        }
+        // Escaped as written, then each mark moved to the same line of `text`:
+        // a mark adds no line and leaves none blank.
+        let marked = normalize(&settle(&self.text));
+        let (mut list, mut blank) = (false, false);
+        let marked = text
+            .split('\n')
+            .zip(marked.split('\n'))
+            .map(|(line, marked)| {
+                // Where the list the line is in ends.
+                if is_list_item_line(line) {
+                    list = true;
+                } else if blank && !line.is_empty() && own_line(line).is_none() {
+                    list = false;
+                }
+                blank = line.is_empty();
+                split_mark(marked)
+                    .and_then(|(_, number, _)| mark_item(line, number))
+                    .or_else(|| list.then(|| own_line(line)).flatten())
+                    .unwrap_or_else(|| line.to_string())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        (text, Some(marked), breaks)
     }
 
     /// The line, or the document's part of it, is complete: close what is
@@ -238,6 +275,9 @@ impl Out {
             self.text.push('\n');
         }
         self.text.push_str(&prefix);
+        if let Some(number) = self.number.take() {
+            self.text.push_str(&mark_number(&number, ""));
+        }
     }
 
     fn open_span(&mut self, want: Fmt) {

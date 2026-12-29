@@ -7,13 +7,17 @@
 //! has exactly one bullet syntax, so the glyph is discarded and the *kind* of
 //! marker is what survives.
 
-/// Convert captured `\listtext` content into a markdown list marker.
-pub fn marker_for(listtext: &str) -> String {
+/// Convert captured `\listtext` content into a markdown list marker, and the
+/// number chunk text shows where that marker's line is a list item.
+pub fn marker_for(listtext: &str) -> (String, Option<String>) {
     let t = listtext.trim_matches(|c: char| c.is_whitespace() || c == '\u{00A0}');
-    match ordered_marker(t) {
+    let prefix = match ordered_marker(t) {
         Some(m) => format!("{m} "),
         None => "- ".to_string(),
-    }
+    };
+    let number = crate::list_number::printed(t)
+        .filter(|_| crate::formats::md::common::is_list_item_line(&format!("{prefix}x")));
+    (prefix, number.map(str::to_string))
 }
 
 /// Recognise an ordered marker: `1.` `12)` `a.` `(b)` — the writer's own numbering

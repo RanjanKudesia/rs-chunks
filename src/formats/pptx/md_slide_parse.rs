@@ -56,7 +56,10 @@ pub(super) fn markdown_of(w: &Walked, rels: &HashMap<String, String>) -> SlideMa
                         let text = md_text(p, rels);
                         let inferred = !is_title && !p.explicit_none;
                         if p.has_bullet || (inferred && !p.numbered) {
-                            SlideBlock::list_item(text, p.level, p.numbered)
+                            SlideBlock {
+                                number: p.number,
+                                ..SlideBlock::list_item(text, p.level, p.numbered)
+                            }
                         } else {
                             SlideBlock::paragraph(text)
                         }

@@ -181,8 +181,19 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                 push_para(p, any_hidden(spans), &mut shape, &mut w);
             }
             Block::List { ordered, items, .. } => {
+                // The count before, per level: it reads `i.` after `h.`.
+                let mut counts = HashMap::new();
                 for it in items {
+                    let marker = it.marker.clone().filter(|_| *ordered);
+                    let number = marker.as_deref().and_then(|m| {
+                        let n = super::autonum::counted(m, counts.get(&it.level).copied())?;
+                        counts.insert(it.level, n);
+                        Some(n)
+                    });
                     let p = Para {
+                        marker,
+                        number,
+                        auto: None,
                         runs: runs(&it.text, &it.spans, &mut links),
                         level: it.level.min(u8::MAX as u32) as u8,
                         has_bullet: true,

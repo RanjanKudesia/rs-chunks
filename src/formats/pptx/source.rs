@@ -190,6 +190,8 @@ impl Source {
                         .filter(|p| !p.is_empty())
                         .collect::<Vec<_>>()
                         .join("\n");
+                    // Written out here: a JSON document keeps notes as text.
+                    let text = crate::list_number::shown(&text).into_owned();
                     (!text.is_empty()).then_some(text)
                 });
                 (s.number, c)
