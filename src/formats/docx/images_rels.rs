@@ -1,4 +1,4 @@
-//! Image placeholders, `document.xml.rels` parsing and image-chunk assembly.
+//! Image placeholders, relationship parsing and image-chunk assembly.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
@@ -169,7 +169,53 @@ pub(super) fn parse_rels_targets<R: std::io::Read + std::io::Seek>(
     out
 }
 
-pub(super) fn parse_rels_xml_images(xml: &str) -> HashMap<String, String> {
+/// The main part's folder and its relationships part.
+pub(super) fn rels_path(main: &str) -> (String, String) {
+    let (dir, file) = main.rsplit_once('/').unwrap_or(("", main));
+    let rels = if dir.is_empty() {
+        format!("_rels/{file}.rels")
+    } else {
+        format!("{dir}/_rels/{file}.rels")
+    };
+    (dir.to_string(), rels)
+}
+
+/// Relationship target -> archive path, relative to the main part's folder.
+pub(super) fn join(dir: &str, target: &str) -> String {
+    if let Some(abs) = target.strip_prefix('/') {
+        return abs.to_string();
+    }
+    let mut parts: Vec<&str> = if dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('/').collect()
+    };
+    for seg in target.split('/') {
+        match seg {
+            ".." => {
+                parts.pop();
+            }
+            "." | "" => {}
+            s => parts.push(s),
+        }
+    }
+    parts.join("/")
+}
+
+/// `r:embed` -> image part path, from the main part's relationships.
+pub(super) fn image_rids<R: std::io::Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+) -> HashMap<String, String> {
+    let main = resolve_main_part(archive).unwrap_or_else(|| "word/document.xml".into());
+    let (dir, rels) = rels_path(&main);
+    let mut xml = String::new();
+    if let Ok(mut f) = archive.by_name(&rels) {
+        let _ = f.read_to_string(&mut xml);
+    }
+    parse_rels_xml_images(&xml, &dir)
+}
+
+fn parse_rels_xml_images(xml: &str, dir: &str) -> HashMap<String, String> {
     let mut images = HashMap::new();
     let mut reader = Reader::from_str(xml);
     let mut buf = Vec::new();
@@ -203,14 +249,7 @@ pub(super) fn parse_rels_xml_images(xml: &str) -> HashMap<String, String> {
                     }
 
                     if rel_type.ends_with("/image") && !id.is_empty() && !target.is_empty() {
-                        let normalized = if let Some(stripped) = target.strip_prefix("../") {
-                            format!("word/{stripped}")
-                        } else if target.starts_with("word/") {
-                            target
-                        } else {
-                            format!("word/{target}")
-                        };
-                        images.insert(id, normalized);
+                        images.insert(id, join(dir, &target));
                     }
                 }
             }
@@ -237,20 +276,12 @@ pub(super) type DocxArchiveWithRids = (
 );
 
 /// Open a DOCX zip from bytes and read the `r:embed` → image-part-path map from
-/// `word/_rels/document.xml.rels`. Shared by the `*_with_images` chunkers.
+/// the main part's relationships. Shared by the `*_with_images` chunkers.
 pub(super) fn open_docx_archive_with_rids(bytes: &[u8]) -> Result<DocxArchiveWithRids, String> {
-    use std::io::Read;
     let cursor = std::io::Cursor::new(bytes.to_vec());
     let mut archive =
         zip::ZipArchive::new(cursor).map_err(|e| format!("Not a valid DOCX ZIP: {e}"))?;
-    let image_rids_map = match archive.by_name("word/_rels/document.xml.rels") {
-        Ok(mut f) => {
-            let mut xml = String::new();
-            let _ = f.read_to_string(&mut xml);
-            parse_rels_xml_images(&xml)
-        }
-        Err(_) => std::collections::HashMap::new(),
-    };
+    let image_rids_map = image_rids(&mut archive);
     Ok((archive, image_rids_map))
 }
 

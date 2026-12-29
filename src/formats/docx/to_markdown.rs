@@ -10,11 +10,7 @@ use quick_xml::events::Event as XmlEvent;
 use quick_xml::Reader as XmlReader;
 use zip::ZipArchive;
 
-use super::common::{
-    docx_heading_level, image_placeholder, parse_rels_xml_images, DocxBlock, DocxBlockKind,
-};
-use super::structural::read_zip_entry;
-use super::structural_model::MAX_DOCX_AUX_XML_BYTES;
+use super::common::{docx_heading_level, image_placeholder, DocxBlock, DocxBlockKind};
 
 // ── _rels/document.xml.rels parser ───────────────────────────────────────────
 
@@ -337,14 +333,7 @@ pub(super) fn to_markdown_with_images(
     let src = Source::from_bytes(bytes, Needs::Markdown)?;
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("Not a valid DOCX zip: {e}"))?;
-    let image_rids_map = read_zip_entry(
-        &mut archive,
-        "word/_rels/document.xml.rels",
-        MAX_DOCX_AUX_XML_BYTES,
-    )?
-    .as_deref()
-    .map(parse_rels_xml_images)
-    .unwrap_or_default();
+    let image_rids_map = super::images_rels::image_rids(&mut archive);
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
     let body = blocks_to_markdown(&src.blocks, &src.aux, &mut |rid, alt| {
         let name = rid.and_then(|rid| {

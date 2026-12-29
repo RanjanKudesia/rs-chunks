@@ -315,6 +315,7 @@ mod span_tests {
         let row = Row {
             before: 0,
             cells: vec![Cell {
+                hidden: false,
                 text: "x".into(),
                 kind: None,
                 colspan: u32::MAX,

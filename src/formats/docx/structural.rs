@@ -7,7 +7,6 @@
 //! and re-exports the helpers other DOCX modes use.
 
 use super::block_model::PageBreakSignal;
-pub(super) use super::docx_aux::read_zip_entry;
 use super::page_aware::page_break_signal_str;
 use super::page_estimate::end_of;
 use super::structural_build::build_chunks_from_elements;

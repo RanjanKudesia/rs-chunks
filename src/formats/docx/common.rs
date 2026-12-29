@@ -41,7 +41,7 @@ pub(super) use super::block_model::{
 #[allow(unused_imports)]
 pub(super) use super::images_rels::{
     collect_image_chunks_from_items, image_hash_name, image_placeholder,
-    open_docx_archive_with_rids, parse_rels_xml_images, text_with_image_marker,
+    open_docx_archive_with_rids, text_with_image_marker,
 };
 #[allow(unused_imports)]
 pub(super) use super::xml_text::{collapse_whitespace, qname_eq};
