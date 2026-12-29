@@ -3,6 +3,7 @@
 //! sliding_window.
 
 mod book;
+mod comments;
 pub mod common;
 mod grid;
 mod hidden;
@@ -199,6 +200,7 @@ fn needs(mode: &str) -> book::Needs {
         tables: mode == "table",
         table_names: mode == "sheet",
         print_areas: mode == "page_aware",
+        comments: false,
     }
 }
 

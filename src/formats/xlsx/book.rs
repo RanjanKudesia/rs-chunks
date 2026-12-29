@@ -29,6 +29,8 @@ pub(crate) struct Needs {
     pub table_names: bool,
     /// `page_aware`: `_xlnm.Print_Area`.
     pub print_areas: bool,
+    /// The structured document and Markdown: cell comments.
+    pub comments: bool,
 }
 
 /// One grid the modes read: a sheet, or, for a JSON document that holds
@@ -70,7 +72,9 @@ impl Book {
         let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
         let mut budget = super::grid::GridBudget::default();
         let names = workbook.sheet_names().to_vec();
-        let mut hidden = super::hidden::read(data, ext, workbook.sheets_metadata()).into_iter();
+        let mut limits = needs.comments.then(super::comments::Limits::default);
+        let mut hidden =
+            super::hidden::read(data, ext, workbook.sheets_metadata(), limits.as_mut()).into_iter();
         let mut archive = if needs.tables {
             crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "").ok()
         } else {

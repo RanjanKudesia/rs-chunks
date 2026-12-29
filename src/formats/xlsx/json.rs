@@ -15,7 +15,7 @@
 use calamine::Data;
 
 use crate::document::{
-    Block, Cell, Common, Document, Location, NamedRange, Row, Sheet, SheetTable, SCHEMA,
+    Block, Cell, Comment, Common, Document, Location, NamedRange, Row, Sheet, SheetTable, SCHEMA,
 };
 
 use super::book::{Book, Needs};
@@ -30,6 +30,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
             tables: true,
             table_names: false,
             print_areas: true,
+            comments: true,
         },
     )?;
     let names = book.sheet_names();
@@ -47,6 +48,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
 
     let mut blocks = Vec::new();
     let mut sheets = Vec::new();
+    let mut comments = Vec::new();
     for (i, s) in book.sheets.iter().enumerate() {
         let location = |range: Option<String>| Location {
             sheet: Some(s.name.clone()),
@@ -91,6 +93,21 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                 });
             }
         }
+        // A sheet's comments name its table block, as a Word comment names
+        // its paragraphs; a sheet without cells has none to name.
+        let table = blocks.last_mut().filter(|b| b.common().id == i);
+        let ids: Vec<String> = s.hidden.comments.iter().map(|c| c.id.clone()).collect();
+        let block: Vec<usize> = table
+            .map(|b| {
+                b.common_mut().comments = ids;
+                vec![i]
+            })
+            .unwrap_or_default();
+        comments.extend(s.hidden.comments.iter().map(|c| Comment {
+            sheet: Some(s.name.clone()),
+            blocks: block.clone(),
+            ..c.clone()
+        }));
         sheets.push(Sheet {
             name: s.name.clone(),
             hidden: s.hidden.sheet.clone(),
@@ -168,6 +185,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
         annotations: Default::default(),
     };
     doc.annotations.sheets = sheets;
+    doc.annotations.comments = comments;
     Ok(doc)
 }
 

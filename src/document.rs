@@ -478,6 +478,11 @@ pub struct Comment {
     pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub resolved: bool,
+    /// Spreadsheets: the sheet, and the cell ("B7").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cell: Option<String>,
 }
 
 /// A tracked change. The document is the accepted view: inserted and moved-in

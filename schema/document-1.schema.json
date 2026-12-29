@@ -1383,6 +1383,14 @@
         },
         "resolved": {
           "const": true
+        },
+        "sheet": {
+          "type": "string",
+          "description": "Spreadsheets: the sheet the comment is on."
+        },
+        "cell": {
+          "type": "string",
+          "description": "Spreadsheets: the commented cell, \"B7\"."
         }
       },
       "required": [

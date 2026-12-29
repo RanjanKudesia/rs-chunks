@@ -83,7 +83,7 @@ fn parse_sheets_for_streaming(
     let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
 
     let workbook_sheet_names = workbook.sheet_names().to_vec();
-    let hidden = super::hidden::read(data, ext, workbook.sheets_metadata());
+    let hidden = super::hidden::read(data, ext, workbook.sheets_metadata(), None);
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {

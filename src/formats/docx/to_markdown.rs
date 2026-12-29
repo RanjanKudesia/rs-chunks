@@ -306,6 +306,12 @@ fn surround(aux: &Aux, body: String) -> String {
     with_surrounds(&aux.md_header, &aux.md_footer, &aux.md_comments, body)
 }
 
+/// A comment as one quoted line, or nothing for an empty one.
+pub(crate) fn comment_quote(label: &str, text: &str) -> Option<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then(|| format!("> **{label}:** {text}"))
+}
+
 /// The body between what stands around it: the header line above; below, the
 /// footer line and then each comment with its author.
 pub(crate) fn with_surrounds(
@@ -316,9 +322,8 @@ pub(crate) fn with_surrounds(
 ) -> String {
     let quote = |line: &str| (!line.is_empty()).then(|| format!("> {line}"));
     let comments = comments.iter().filter_map(|(author, text)| {
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let by = author.as_ref().map_or(String::new(), |a| format!(" ({a})"));
-        (!text.is_empty()).then(|| format!("> **Comment{by}:** {text}"))
+        comment_quote(&format!("Comment{by}"), text)
     });
     quote(header)
         .into_iter()
