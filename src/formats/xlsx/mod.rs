@@ -10,6 +10,7 @@ mod hidden;
 pub mod images;
 mod json;
 mod lower;
+mod numfmt;
 mod ods_formats;
 mod page_aware;
 pub mod repair;
