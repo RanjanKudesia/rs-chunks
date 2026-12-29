@@ -8,9 +8,8 @@ use quick_xml::Reader as XmlReader;
 use serde_json::json;
 
 use super::common::{
-    cell_to_string, detect_header_row, parse_range_ref, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, split_lines_below, stamp_last, Title, XlsxChunkRecord,
-    CT_PAGE_AWARE,
+    cell_to_string, detect_header_row, parse_range_ref, row_is_empty_public, row_line,
+    split_lines_below, stamp_last, widest, Title, XlsxChunkRecord, CT_PAGE_AWARE,
 };
 
 fn clean_range_ref(raw: &str) -> Option<String> {
@@ -191,6 +190,7 @@ pub fn build_page_aware_chunks(
     }
 
     let mut chunks = Vec::new();
+    let mut allow = crate::shared::Allowance::default();
     let mut chunk_index = 0usize;
 
     let mut first_sheet_error: Option<String> = None;
@@ -263,11 +263,7 @@ pub fn build_page_aware_chunks(
                     if skip_empty_rows && row_is_empty_public(row) {
                         continue;
                     }
-                    let line = if include_headers {
-                        serialize_row_kv(&headers, row)
-                    } else {
-                        serialize_row_values_public(row, col_count)
-                    };
+                    let line = row_line(&headers, row, include_headers, col_count, &mut allow);
                     data_lines.push(line);
                     line_rows.push(first_row + rid);
                 }
@@ -290,7 +286,7 @@ pub fn build_page_aware_chunks(
                         content,
                         content_type: CT_PAGE_AWARE.to_string(),
                         metadata: json!({
-                            "sheet_name": sheet_name,
+                            "sheet_name": allow.label(&sheet_name),
                             "sheet_index": sheet_index,
                             "blocks": [sheet.table_id],
                             "has_print_area": true,
@@ -301,7 +297,7 @@ pub fn build_page_aware_chunks(
                             "end_col": end_col,
                             "row_count": row_count,
                             "col_count": col_count,
-                            "header_row": &headers,
+                            "header_row": allow.header_row(&headers, widest(region_row_refs, first_row, &shown, 0)),
                             "region_index": region_index,
                             "chunk_index": chunk_index,
                             "is_split": is_split,
@@ -341,11 +337,7 @@ pub fn build_page_aware_chunks(
                 if skip_empty_rows && row_is_empty_public(&filled) {
                     continue;
                 }
-                let line = if include_headers {
-                    serialize_row_kv(&headers, &filled)
-                } else {
-                    serialize_row_values_public(&filled, col_count)
-                };
+                let line = row_line(&headers, &filled, include_headers, col_count, &mut allow);
                 data_lines.push(line);
                 line_rows.push(first_row + rid);
             }
@@ -371,7 +363,7 @@ pub fn build_page_aware_chunks(
                     content,
                     content_type: CT_PAGE_AWARE.to_string(),
                     metadata: json!({
-                        "sheet_name": sheet_name,
+                        "sheet_name": allow.label(&sheet_name),
                         "sheet_index": sheet_index,
                         "blocks": [sheet.table_id],
                         "has_print_area": false,
@@ -382,7 +374,7 @@ pub fn build_page_aware_chunks(
                         "end_col": end_col,
                         "row_count": row_count,
                         "col_count": col_count,
-                        "header_row": &headers,
+                        "header_row": allow.header_row(&headers, widest(table_rows, first_row, &shown, 0)),
                         "region_index": split_part,
                         "chunk_index": chunk_index,
                         "is_split": is_split,

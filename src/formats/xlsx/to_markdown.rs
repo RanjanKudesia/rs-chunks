@@ -60,17 +60,13 @@ pub(super) fn to_markdown(data: &[u8], ext: &str) -> Result<String, String> {
 pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, String> {
     let mut parts: Vec<String> = Vec::new();
 
-    let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     for sheet in &book.sheets {
         let sheet_name = &sheet.name;
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
         let range = match sheet.range() {
-            Ok(range) => {
-                readable_sheets += 1;
-                range
-            }
+            Ok(range) => range,
             Err(e) => {
                 first_sheet_error.get_or_insert(e);
                 continue;
@@ -85,7 +81,7 @@ pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, Str
     // Nothing came out and a sheet failed to read: not an empty workbook,
     // it is an unreadable one — surface the first failure rather than
     // returning success with no chunks.
-    if readable_sheets == 0 {
+    if parts.is_empty() {
         if let Some(e) = first_sheet_error {
             return Err(e);
         }
@@ -114,17 +110,13 @@ pub(super) fn to_markdown_with_images(
     }
 
     let mut parts: Vec<String> = Vec::new();
-    let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     for sheet in &book.sheets {
         let (sheet_idx, sheet_name) = (sheet.index, &sheet.name);
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
         let range = match sheet.range() {
-            Ok(range) => {
-                readable_sheets += 1;
-                range
-            }
+            Ok(range) => range,
             Err(e) => {
                 first_sheet_error.get_or_insert(e);
                 continue;
@@ -158,7 +150,7 @@ pub(super) fn to_markdown_with_images(
     // Nothing came out and a sheet failed to read: not an empty workbook,
     // it is an unreadable one — surface the first failure rather than
     // returning success with no chunks.
-    if readable_sheets == 0 {
+    if parts.is_empty() {
         if let Some(e) = first_sheet_error {
             return Err(e);
         }

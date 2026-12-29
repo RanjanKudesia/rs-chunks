@@ -2,8 +2,8 @@ use calamine::Data;
 use serde_json::json;
 
 use super::common::{
-    cell_to_string, detect_header_row, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, stamp_last, Title, XlsxChunkRecord, CT_SLIDING_WINDOW,
+    cell_to_string, detect_header_row, filled, row_is_empty_public, row_line, stamp_last, Title,
+    XlsxChunkRecord, CT_SLIDING_WINDOW,
 };
 
 fn build_headers(
@@ -43,6 +43,7 @@ pub fn build_sliding_window_chunks(
     }
 
     let mut chunks = Vec::new();
+    let mut allow = crate::shared::Allowance::default();
     let mut chunk_index = 0usize;
     let step = window_size - overlap;
 
@@ -104,13 +105,7 @@ pub fn build_sliding_window_chunks(
 
             let mut content = window
                 .iter()
-                .map(|(_, cells)| {
-                    if include_headers {
-                        serialize_row_kv(&headers, cells)
-                    } else {
-                        serialize_row_values_public(cells, col_count)
-                    }
-                })
+                .map(|(_, cells)| row_line(&headers, cells, include_headers, col_count, &mut allow))
                 .collect::<Vec<_>>()
                 .join("\n");
 
@@ -124,7 +119,7 @@ pub fn build_sliding_window_chunks(
                 content,
                 content_type: CT_SLIDING_WINDOW.to_string(),
                 metadata: json!({
-                    "sheet_name": sheet_name,
+                    "sheet_name": allow.label(&sheet_name),
                     "sheet_index": sheet_index,
                     "blocks": [sheet.table_id],
                     "window_size": window_size,
@@ -133,7 +128,7 @@ pub fn build_sliding_window_chunks(
                     "window_index": window_index,
                     "start_row": start_row,
                     "end_row": end_row,
-                    "header_row": headers,
+                    "header_row": allow.header_row(&headers, window.iter().map(|r| filled(r.1)).max().unwrap_or(0)),
                     "col_count": col_count,
                     "chunk_index": chunk_index,
                 }),

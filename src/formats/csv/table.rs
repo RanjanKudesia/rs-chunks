@@ -5,7 +5,7 @@
 
 use csv::{ReaderBuilder, Trim};
 
-use super::common::{decode_to_utf8, sniff_delimiter};
+use super::common::{cell_records, decode_to_utf8, sniff_delimiter};
 use super::tsv_quotes::StrayQuotes;
 
 #[derive(Clone)]
@@ -42,13 +42,13 @@ impl Table {
         // No `.comment(...)`: RFC 4180 defines no comment convention, so a
         // leading `#` is data (see chunker::parse_csv_to_rows).
         let input = StrayQuotes::new(text.as_bytes(), table.delimiter);
-        let mut reader = ReaderBuilder::new()
+        let reader = ReaderBuilder::new()
             .delimiter(table.delimiter)
             .trim(Trim::None)
             .flexible(true)
             .has_headers(false)
             .from_reader(input);
-        for (i, record) in reader.records().enumerate() {
+        for (i, record) in cell_records(reader).enumerate() {
             let record = record.map_err(|err| {
                 if i == 0 {
                     format!("Failed to read CSV header: {err}")
@@ -56,9 +56,7 @@ impl Table {
                     format!("Failed to read CSV row: {err}")
                 }
             })?;
-            table
-                .records
-                .push(record.iter().map(str::to_string).collect());
+            table.records.push(record);
         }
         Ok(table)
     }

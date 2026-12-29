@@ -1,5 +1,7 @@
+use crate::shared::Allowance;
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use serde_json::Value;
+use std::borrow::Cow;
 
 use crate::formats::xlsx::common::TITLE_SEARCH_ROWS;
 use crate::text_encoding::{decode_text, sniffs_utf16};
@@ -191,28 +193,78 @@ pub fn first_data_line_of(bytes: &[u8], encoding: &str) -> Result<Option<String>
     Ok(first_data_line(&text).map(|line| line.to_string()))
 }
 
-fn row_label(headers: &[String], idx: usize) -> String {
-    headers
-        .get(idx)
-        .cloned()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| format!("Column {}", idx + 1))
+fn row_label(headers: &[String], idx: usize) -> Cow<'_, str> {
+    match headers.get(idx) {
+        // The length first: trimming a long blank name on every row is slow.
+        Some(name) if name.len() > 256 || !name.trim().is_empty() => name.into(),
+        _ => format!("Column {}", idx + 1).into(),
+    }
 }
 
 pub fn serialize_row_kv(headers: &[String], row: &[String]) -> String {
-    let width = headers.len().max(row.len());
-    (0..width)
-        .map(|idx| {
-            format!(
-                "{}: {}",
-                row_label(headers, idx),
-                row.get(idx).cloned().unwrap_or_default()
-            )
+    kv_row(headers, row, &mut Allowance(usize::MAX))
+}
+
+/// `row` as `label: value` entries, then empty ones for the columns it lacks
+/// while the allowance lasts: a wide header over many short rows is else
+/// columns times rows of output.
+fn kv_row(headers: &[String], row: &[String], allow: &mut Allowance) -> String {
+    let mut entries: Vec<String> = row
+        .iter()
+        .enumerate()
+        .map(|(idx, value)| format!("{}: {value}", allow.label(&row_label(headers, idx))))
+        .collect();
+    for idx in row.len()..headers.len() {
+        let name = row_label(headers, idx);
+        // With the ": " after it and the " | " before it.
+        if !allow.take(name.len().min(256) + 5) {
+            break;
+        }
+        entries.push(format!("{}: ", allow.label(&name)));
+    }
+    entries.join(" | ")
+}
+
+/// The rows of one chunk as text.
+pub(crate) fn rows_text(
+    headers: &[String],
+    rows: &[Vec<String>],
+    include_headers: bool,
+    allow: &mut Allowance,
+) -> String {
+    rows.iter()
+        .map(|row| {
+            allow.earn(row.iter().map(String::len).sum(), row.len());
+            if include_headers {
+                kv_row(headers, row, allow)
+            } else {
+                serialize_row_values(row)
+            }
         })
         .collect::<Vec<_>>()
-        .join(" | ")
+        .join("\n")
 }
 
 pub fn serialize_row_values(row: &[String]) -> String {
     row.join(" | ")
+}
+
+/// The records of `reader`, each as its cells. Not `Reader::records`: that
+/// copies the whole buffer of the widest record so far for every record after
+/// it, which is that width times the number of rows.
+pub(crate) fn cell_records<R: std::io::Read>(
+    mut reader: csv::Reader<R>,
+) -> impl Iterator<Item = csv::Result<Vec<String>>> {
+    let mut record = csv::StringRecord::new();
+    std::iter::from_fn(move || match reader.read_record(&mut record) {
+        Ok(false) => None,
+        Ok(true) => {
+            let cells = record.iter().map(str::to_string).collect();
+            if record.len() > 1024 || record.as_slice().len() > 64 << 10 {
+                record = csv::StringRecord::new();
+            }
+            Some(Ok(cells))
+        }
+        Err(err) => Some(Err(err)),
+    })
 }

@@ -3,20 +3,7 @@
 use serde_json::json;
 
 use super::chunker::{normalize_headers, parse_csv_to_rows, prefix_title};
-use super::common::{serialize_row_kv, serialize_row_values, CsvChunkRecord, CT_ROW_WINDOW};
-
-fn build_chunk_content(headers: &[String], rows: &[Vec<String>], include_headers: bool) -> String {
-    rows.iter()
-        .map(|row| {
-            if include_headers {
-                serialize_row_kv(headers, row)
-            } else {
-                serialize_row_values(row)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+use super::common::{rows_text, CsvChunkRecord, CT_ROW_WINDOW};
 
 fn delimiter_str(delimiter: u8) -> String {
     char::from(delimiter).to_string()
@@ -49,6 +36,7 @@ pub(crate) fn build_sliding_window_chunks(
     let mut cursor = 0usize;
 
     let mut headers = headers;
+    let mut allow = crate::shared::Allowance::default();
     while cursor < data_rows.len() {
         let end = (cursor + window_size).min(data_rows.len());
         let window = &data_rows[cursor..end];
@@ -58,7 +46,7 @@ pub(crate) fn build_sliding_window_chunks(
         if widest > headers.len() {
             headers = normalize_headers(headers, widest);
         }
-        let mut content = build_chunk_content(&headers, window, include_headers);
+        let mut content = rows_text(&headers, window, include_headers, &mut allow);
         prefix_title(&mut title, &mut content);
         chunks.push(CsvChunkRecord {
             content,
@@ -70,7 +58,7 @@ pub(crate) fn build_sliding_window_chunks(
                 "row_start": row_start,
                 "row_end": row_end,
                 "actual_row_count": window.len(),
-                "header_row": headers,
+                "header_row": allow.header_row(&headers, window.iter().map(Vec::len).max().unwrap_or(0)),
                 "has_header": has_header,
                 "col_count": headers.len(),
                 "delimiter_detected": delimiter_str(delimiter),

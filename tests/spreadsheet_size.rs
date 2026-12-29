@@ -230,6 +230,57 @@ fn a_cell_past_the_edge_of_a_sheet_is_refused() {
         out.start_file(name, SimpleFileOptions::default()).unwrap();
         out.write_all(&body).unwrap();
     }
-    let error = refused(&out.finish().unwrap().into_inner(), "xlsb");
+    let file = out.finish().unwrap().into_inner();
+    let error = refused(&file, "xlsb");
     assert!(error.contains("a sheet ends at"), "{error}");
+    // The other sheets are empty, and an empty string would hide the loss.
+    assert!(chunks_rs::dispatch::get_markdown_from_bytes(&file, "f.xlsb").is_err());
+}
+
+#[test]
+fn a_long_column_name_is_repeated_only_so_far() {
+    let name = "n".repeat(1 << 20);
+    let rows: String = std::iter::once(
+        r#"<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>h</t></is></c></row>"#
+            .to_string(),
+    )
+    .chain((2..500).map(|r| {
+        format!(r#"<row r="{r}"><c r="A{r}"><v>1</v></c><c r="B{r}"><v>7</v></c></row>"#)
+    }))
+    .collect();
+    let path = std::env::temp_dir().join(format!("long_name_{}.xlsx", std::process::id()));
+    std::fs::write(&path, xlsx(&[rows], &name)).unwrap();
+    let path = path.to_str().unwrap();
+    for mode in [
+        "row",
+        "sliding_window",
+        "sheet",
+        "table",
+        "semantic",
+        "page_aware",
+    ] {
+        let batch =
+            chunks_rs::formats::xlsx::chunk(path, mode, 3, 3, 1, true, vec![], true, 2000).unwrap();
+        let streamed: Vec<_> =
+            chunks_rs::formats::xlsx::stream(path, mode, 3, 3, 1, true, vec![], true, 2000)
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+        assert_eq!(batch.len(), streamed.len(), "{mode}");
+        assert!(batch
+            .iter()
+            .zip(&streamed)
+            .all(|(a, b)| a.content == b.content && a.metadata == b.metadata));
+        let bytes: usize = batch
+            .iter()
+            .map(|c| c.content.len() + c.metadata.to_string().len())
+            .sum();
+        assert!(bytes < 40 << 20, "{mode}: {bytes}");
+        let kept: usize = batch
+            .iter()
+            .map(|c| c.content.matches("h: 7").count())
+            .sum();
+        assert!(kept >= 498, "{mode}: {kept}");
+    }
+    std::fs::remove_file(path).unwrap();
 }

@@ -442,6 +442,8 @@ pub(crate) fn read_blocks(text: &str, loose_lists: bool) -> Vec<MdBlock> {
     let mut paragraph: Vec<String> = Vec::new();
     let mut list: Vec<String> = Vec::new();
     let mut table: Vec<String> = Vec::new();
+    // Whether the table's second line is a delimiter row.
+    let mut delimited = false;
     let mut code: Vec<String> = Vec::new();
     // The length of the open fence.
     let mut fence: Option<usize> = None;
@@ -542,8 +544,12 @@ pub(crate) fn read_blocks(text: &str, loose_lists: bool) -> Vec<MdBlock> {
 
         // Inside a table every piped line is a row, however few of its cells
         // are filled; so is a header, known by the delimiter row under it.
+        // Asked once a table: a row costs its own length, not the header's too.
+        if table.len() == 2 {
+            delimited = is_table_delimiter_row(&table[1]);
+        }
         let in_table = compact.starts_with('|')
-            && (table.get(1).is_some_and(|r| is_table_delimiter_row(r))
+            && (table.len() > 1 && delimited
                 || is_table_delimiter_row(compact) && table.len() == 1
                 || table.is_empty()
                     && lines

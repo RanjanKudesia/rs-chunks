@@ -1,4 +1,5 @@
 use super::grid::{check_ods, check_xls, GridBudget, CFB_MAGIC, MAX_CELLS};
+use crate::shared::Allowance;
 use calamine::{Data, Reader, XlsOptions};
 use quick_xml::events::Event;
 use quick_xml::name::QName;
@@ -981,13 +982,56 @@ pub fn detect_contiguous_regions(rows: &[&[Data]], base_row: usize) -> Vec<DataR
 }
 
 pub fn serialize_row_kv(headers: &[String], cells: &[Data]) -> String {
-    (0..headers.len())
-        .map(|idx| {
-            let value = cells.get(idx).map(cell_to_string).unwrap_or_default();
-            format!("{}: {}", headers[idx], value)
-        })
+    let mut allow = Allowance(usize::MAX);
+    row_line(headers, cells, true, headers.len(), &mut allow)
+}
+
+/// One data row as a chunk writes it: `label: value` entries, one per header,
+/// or the `col_count` values alone.
+pub(crate) fn row_line(
+    headers: &[String],
+    cells: &[Data],
+    include_headers: bool,
+    col_count: usize,
+    allow: &mut Allowance,
+) -> String {
+    let columns = if include_headers {
+        headers.len()
+    } else {
+        col_count
+    };
+    let values: Vec<String> = (0..columns)
+        .map(|idx| cells.get(idx).map(cell_to_string).unwrap_or_default())
+        .collect();
+    let written = cells.iter().filter(|c| !matches!(c, Data::Empty)).count();
+    allow.earn(values.iter().map(String::len).sum(), written);
+    if !include_headers {
+        return values.join(" | ");
+    }
+    headers
+        .iter()
+        .zip(values)
+        .map(|(name, value)| format!("{}: {value}", allow.label(name)))
         .collect::<Vec<_>>()
         .join(" | ")
+}
+
+/// The columns a row fills, up to its last cell.
+pub(crate) fn filled(row: &[Data]) -> usize {
+    row.iter()
+        .rposition(|c| !matches!(c, Data::Empty))
+        .map_or(0, |i| i + 1)
+}
+
+/// The columns the widest of the sheet rows `shown` fills, counted from column
+/// `from` of `rows`, whose first is sheet row `first_row`.
+pub(crate) fn widest(rows: &[&[Data]], first_row: usize, shown: &[usize], from: usize) -> usize {
+    shown
+        .iter()
+        .filter_map(|r| rows.get(r.checked_sub(first_row)?)?.get(from..))
+        .map(filled)
+        .max()
+        .unwrap_or(0)
 }
 
 fn row_is_empty(row: &[Data]) -> bool {
@@ -1069,16 +1113,11 @@ fn build_chunk_content(
     headers: &[String],
     include_headers: bool,
     col_count: usize,
+    allow: &mut Allowance,
 ) -> String {
     grouped_rows
         .iter()
-        .map(|(_, row)| {
-            if include_headers {
-                serialize_row_kv(headers, row)
-            } else {
-                serialize_row_values(row, col_count)
-            }
-        })
+        .map(|(_, row)| row_line(headers, row, include_headers, col_count, allow))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -1133,6 +1172,7 @@ pub(crate) fn build_row_chunks(
     skip_empty_rows: bool,
 ) -> Result<Vec<XlsxChunkRecord>, String> {
     let mut chunks = Vec::new();
+    let mut allow = Allowance::default();
     let mut first_sheet_error: Option<String> = None;
     let mut skipped_sheets: Vec<String> = Vec::new();
     for sheet in book.select(&sheet_names)? {
@@ -1179,8 +1219,13 @@ pub(crate) fn build_row_chunks(
 
             pending_rows.push((base_row_index + row_index, row));
             if pending_rows.len() == rows_per_chunk {
-                let content =
-                    build_chunk_content(&pending_rows, &headers, include_headers, col_count);
+                let content = build_chunk_content(
+                    &pending_rows,
+                    &headers,
+                    include_headers,
+                    col_count,
+                    &mut allow,
+                );
                 let first_row_index = pending_rows[0].0;
                 let actual_row_count = pending_rows.len();
                 let mut content = content;
@@ -1190,11 +1235,11 @@ pub(crate) fn build_row_chunks(
                     content,
                     content_type: CT_ROW.to_string(),
                     metadata: json!({
-                        "sheet_name": sheet_name.clone(),
+                        "sheet_name": allow.label(&sheet_name),
                         "sheet_index": sheet_index,
                         "blocks": [sheet.table_id],
                         "row_index": first_row_index,
-                        "header_row": headers.clone(),
+                        "header_row": allow.header_row(&headers, pending_rows.iter().map(|r| filled(r.1)).max().unwrap_or(0)),
                         "col_count": col_count,
                         "rows_per_chunk": rows_per_chunk,
                         "actual_row_count": actual_row_count,
@@ -1208,7 +1253,13 @@ pub(crate) fn build_row_chunks(
         }
 
         if !pending_rows.is_empty() {
-            let content = build_chunk_content(&pending_rows, &headers, include_headers, col_count);
+            let content = build_chunk_content(
+                &pending_rows,
+                &headers,
+                include_headers,
+                col_count,
+                &mut allow,
+            );
             let first_row_index = pending_rows[0].0;
             let actual_row_count = pending_rows.len();
             let mut content = content;
@@ -1218,11 +1269,11 @@ pub(crate) fn build_row_chunks(
                 content,
                 content_type: CT_ROW.to_string(),
                 metadata: json!({
-                    "sheet_name": sheet_name.clone(),
+                    "sheet_name": allow.label(&sheet_name),
                     "sheet_index": sheet_index,
                     "blocks": [sheet.table_id],
                     "row_index": first_row_index,
-                    "header_row": headers.clone(),
+                    "header_row": allow.header_row(&headers, pending_rows.iter().map(|r| filled(r.1)).max().unwrap_or(0)),
                     "col_count": col_count,
                     "rows_per_chunk": rows_per_chunk,
                     "actual_row_count": actual_row_count,

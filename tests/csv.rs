@@ -394,6 +394,117 @@ fn a_stray_quote_in_a_csv_keeps_every_later_row() {
     assert!(start.elapsed().as_secs() < 60);
 }
 
+#[test]
+fn a_wide_header_is_bounded_in_metadata_padding_and_time() {
+    let both = |p: &str, mode: &str| {
+        let batch = csv::chunk(p, mode, 2, 3, 1, true, None, "auto", true).unwrap();
+        let streamed: Vec<_> = csv::stream(p, mode, 2, 3, 1, true, None, "auto", true)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let text = |cs: &[chunks_rs::Chunk]| -> Vec<String> {
+            cs.iter().map(|c| c.content.clone()).collect()
+        };
+        assert_eq!(text(&batch), text(&streamed));
+        assert_eq!(batch[0].metadata, streamed[0].metadata);
+        batch
+    };
+
+    // `header_row` names 1,024 columns at most; `col_count` counts them all.
+    let header: Vec<String> = (0..1100).map(|i| format!("name_{i}")).collect();
+    let row = vec!["1"; 1100].join(",");
+    let p = temp(
+        "names.csv",
+        &format!("{}\n{row}\n{row}\n", header.join(",")),
+    );
+    for mode in ["row", "sliding_window"] {
+        let chunks = both(&p, mode);
+        let names = chunks[0].metadata["header_row"].as_array().unwrap();
+        assert_eq!(names.len(), 256, "a cut chunk carries fewer");
+        assert_eq!(chunks[0].metadata["col_count"], 1100);
+        let all: String = chunks.iter().map(|c| c.content.as_str()).collect();
+        assert!(all.contains("name_1099: 1"), "the text keeps every column");
+    }
+
+    let whole = csv::chunk(&p, "row", 1, 3, 1, false, None, "auto", true).unwrap();
+    assert_eq!(
+        whole[0].metadata["header_row"].as_array().unwrap().len(),
+        1024
+    );
+
+    // Short rows are filled out only so far, and not copied at the widest
+    // record's size: either would be columns times rows here.
+    let columns = 200_000;
+    let p = temp(
+        "pad.csv",
+        &format!("{}\n{}", "x,".repeat(columns), "7\n".repeat(5_000)),
+    );
+    let start = std::time::Instant::now();
+    let chunks = both(&p, "row");
+    let bytes: usize = chunks.iter().map(|c| c.content.len()).sum();
+    assert!(bytes < 32 << 20, "{bytes}");
+    let kept: usize = chunks
+        .iter()
+        .map(|c| c.content.matches(": 7").count())
+        .sum();
+    assert_eq!(kept, 5_000);
+    // The allowance used up, `header_row` names what the rows fill.
+    let last = &chunks.last().unwrap().metadata;
+    assert_eq!(last["header_row"].as_array().unwrap().len(), 1);
+    assert_eq!(last["col_count"], columns + 1);
+    let markdown = csv::to_markdown(&p, None, "utf-8").unwrap();
+    assert!(markdown.len() < 32 << 20, "{}", markdown.len());
+    assert_eq!(markdown.matches("| 7 |").count(), 5_000);
+    let read = chunks_rs::formats::md::to_document_from_bytes(markdown.as_bytes()).unwrap();
+    assert!(serde_json::to_string(&read).unwrap().contains("\"7\""));
+    assert!(start.elapsed().as_secs() < 60);
+}
+
+#[test]
+fn what_a_chunk_repeats_is_bounded_and_grows_with_the_rows() {
+    let run = |p: &str| csv::chunk(p, "row", 3, 3, 1, true, None, "auto", true).unwrap();
+
+    // Ragged rows, filled out well past 16 MB: still filled to the last row.
+    let header: Vec<String> = (0..20).map(|i| format!("column_name_{i:03}")).collect();
+    let rows = "1,2,3,4,5,6,7,8\n".repeat(200_000);
+    let p = temp("ragged.csv", &format!("{}\n{rows}", header.join(",")));
+    let chunks = run(&p);
+    let filled: usize = chunks
+        .iter()
+        .map(|c| c.content.matches("column_name_019: ").count())
+        .sum();
+    assert_eq!(filled, 200_000);
+    let last = &chunks.last().unwrap().metadata;
+    assert_eq!(last["header_row"].as_array().unwrap().len(), 20);
+
+    // A long name is repeated whole while the allowance lasts, then cut.
+    let name = "n".repeat(5 << 20);
+    let p = temp("long.csv", &format!("{name}\n{}", "7\n".repeat(3_000)));
+    let chunks = run(&p);
+    let bytes: usize = chunks
+        .iter()
+        .map(|c| c.content.len() + c.metadata.to_string().len())
+        .sum();
+    assert!(bytes < 32 << 20, "{bytes}");
+    assert!(chunks[0].content.len() > 5_000);
+    let last = &chunks.last().unwrap();
+    assert!(last.content.contains("n\u{2026}: 7") && last.content.len() < 1_000);
+    assert!(last.metadata["header_row"][0].as_str().unwrap().len() < 300);
+
+    // The parts of a cut chunk carry 256 names at most.
+    let header: Vec<String> = (0..300).map(|i| format!("c{i}")).collect();
+    let p = temp(
+        "cut.csv",
+        &format!("{}\n{}\n", header.join(","), "word ".repeat(3_000)),
+    );
+    let parts = run(&p);
+    assert!(parts.len() > 1);
+    assert_eq!(
+        parts[1].metadata["header_row"].as_array().unwrap().len(),
+        256
+    );
+}
+
 /// One `|` below a header with none is text; a table's lines all have it.
 #[test]
 fn one_line_does_not_decide_the_delimiter() {
