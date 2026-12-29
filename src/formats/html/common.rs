@@ -836,7 +836,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
         // `before` and `after` the block: the images it cannot hold itself.
         let (content, before, after) = if block_type == HtmlBlockType::Table {
             let mut outside = (Vec::new(), Vec::new());
-            let content = render_table_with(raw, "\n", Some((&mut cell_images, &mut outside)));
+            let content = render_table_with(raw, "\n", 0, Some((&mut cell_images, &mut outside)));
             (content, outside.0, outside.1)
         } else {
             let (after, before): (Vec<_>, Vec<_>) =
@@ -962,7 +962,7 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
                 Some(items.join("\n"))
             }
         }
-        HtmlBlockType::Table => render_table_with(raw, "\n", None),
+        HtmlBlockType::Table => render_table_with(raw, "\n", 0, None),
         HtmlBlockType::Image => None,
     }
 }
@@ -1138,6 +1138,11 @@ fn outside_cells(raw: &str) -> String {
     out
 }
 
+/// How deep tables in cells are read as tables; below that, as the text they
+/// hold. Each level reads what is inside it again, so the time taken by a page of
+/// nothing but nested tables would grow with the square of its size.
+const MAX_NESTED_TABLES: usize = 32;
+
 /// Images outside a table's cells: before it and after it.
 type Outside = (Vec<HtmlImage>, Vec<HtmlImage>);
 
@@ -1156,6 +1161,7 @@ type Outside = (Vec<HtmlImage>, Vec<HtmlImage>);
 fn render_table_with(
     raw: &str,
     row_sep: &str,
+    depth: usize,
     images: Option<(&mut Vec<HtmlImage>, &mut Outside)>,
 ) -> Option<String> {
     let inner = extract_inner_html(raw, "table").unwrap_or_else(|| raw.to_string());
@@ -1184,7 +1190,7 @@ fn render_table_with(
                         .map(|(img, _)| (rows.len(), at, img)),
                 );
             }
-            let text = cell_text(cell_raw);
+            let text = cell_text(cell_raw, depth);
             if !text.is_empty() {
                 row.push((at, text));
             }
@@ -1282,11 +1288,14 @@ fn span(cell: &str, name: &str) -> usize {
 }
 
 /// The text of one `<td>` / `<th>`, tables inside it rendered in place.
-fn cell_text(raw: &str) -> String {
+fn cell_text(raw: &str, depth: usize) -> String {
     let inner = ["td", "th"]
         .iter()
         .find_map(|t| extract_inner_html(raw, t))
         .unwrap_or_default();
+    if depth >= MAX_NESTED_TABLES {
+        return lines_of(&inner, |_| false);
+    }
     // The cell's own text excludes its nested tables — otherwise their cells
     // appear twice: once run together by strip_tags, once rendered below.
     let nested_tables = extract_tag_blocks(&inner, "table");
@@ -1297,7 +1306,7 @@ fn cell_text(raw: &str) -> String {
     let mut parts = vec![lines_of(&own_text, |_| false)];
     for table in &nested_tables {
         parts.push(lines_of(&outside_cells(table), |_| false));
-        parts.extend(render_table_with(table, " / ", None));
+        parts.extend(render_table_with(table, " / ", depth + 1, None));
     }
     parts.retain(|p| !p.is_empty());
     parts.join(" ")
@@ -1508,11 +1517,9 @@ fn decode_entity(s: &str) -> Option<(String, usize)> {
             return Some((" ".to_string(), n));
         }
         let text = crate::entities::resolve_entity(name);
-        let legacy = matches!(
-            name,
-            "amp" | "lt" | "gt" | "quot" | "AMP" | "LT" | "GT" | "QUOT"
-        ) || matches!(text.chars().next(), Some('\u{a0}'..='\u{ff}'))
-            && text.chars().count() == 1;
+        let legacy = matches!(name, "amp" | "lt" | "gt" | "quot")
+            || matches!(text.chars().next(), Some('\u{a0}'..='\u{ff}'))
+                && text.chars().count() == 1;
         legacy.then_some((text, n))
     })
 }

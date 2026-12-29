@@ -259,3 +259,60 @@ fn moved_blocks_do_not_run_together() {
         assert!(md.starts_with("Last one.\n\nFirst here."), "{md:?}");
     }
 }
+
+/// Chinese and Japanese put no space after a sentence: it still ends one, the
+/// text is joined back as written, and a size cut falls on it.
+#[test]
+fn sentences_without_spaces_are_sentences() {
+    let prose = "今天天气很好。".repeat(400);
+    for name in ["a.txt", "a.md", "a.html"] {
+        let get = |mode: &str| {
+            chunks_rs::get_chunks_from_bytes(prose.as_bytes(), name, mode, 3, 1, 2, 15).unwrap()
+        };
+        let sentences = get("sentence");
+        assert_eq!(sentences.len(), 200, "{name}");
+        assert_eq!(
+            sentences[0].content, "今天天气很好。今天天气很好。",
+            "{name}"
+        );
+        let parts = get("default");
+        assert!(parts.len() > 1, "{name}");
+        assert!(parts.iter().all(|c| c.content.ends_with('。')), "{name}");
+    }
+}
+
+/// A `sentence` chunk may span paragraphs, and then keeps the break between
+/// them; a paragraph too long for one block is not broken by that.
+#[test]
+fn a_sentence_chunk_keeps_the_paragraph_break() {
+    let prose = "First one. Second one.\n\nThird one. Fourth one.\n";
+    for name in ["a.txt", "a.md"] {
+        assert_eq!(
+            chunks(prose.as_bytes(), name, "sentence")[0].content,
+            "First one. Second one.\n\nThird one.",
+            "{name}"
+        );
+        let long = "Word after word is written here. ".repeat(100);
+        let got = chunks(long.as_bytes(), name, "sentence");
+        assert!(got.iter().all(|c| !c.content.contains('\n')), "{name}");
+    }
+    let html = b"<p>First one. Second one.</p><p>Third one.</p>";
+    assert_eq!(
+        chunks(html, "a.html", "sentence")[0].content,
+        "First one. Second one.\n\nThird one."
+    );
+}
+
+/// A short line with no capitals is a heading in `.txt`, unless it ends as a
+/// sentence does.
+#[test]
+fn a_question_stays_a_heading_and_a_statement_does_not() {
+    let kind = |line: &str| {
+        let text = format!("{line}\n\nProse under it, long enough to stand.\n");
+        chunks(text.as_bytes(), "a.txt", "sentence")[0]
+            .content_type
+            .clone()
+    };
+    assert_eq!(kind("什么是统一码？"), "heading");
+    assert_ne!(kind("今天天气很好。"), "heading");
+}

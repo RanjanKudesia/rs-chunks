@@ -129,3 +129,15 @@ fn self_closing_empty_cells_do_not_swallow_the_row() {
         "self-closing cells broke the row structure:\n{table}"
     );
 }
+
+/// 200 KB of nested tables took 38 seconds and over a gigabyte.
+#[test]
+fn deep_nesting_is_read_quickly_and_whole() {
+    let n = 6000;
+    let html = "<table><tr><td>w ".repeat(n) + "deep" + &"</td></tr></table>".repeat(n);
+    let started = std::time::Instant::now();
+    let md = chunks_rs::formats::html::to_markdown_from_bytes(html.as_bytes()).unwrap();
+    assert!(started.elapsed().as_secs() < 10);
+    assert_eq!(md.split_whitespace().filter(|w| *w == "w").count(), n);
+    assert!(md.contains("deep"));
+}

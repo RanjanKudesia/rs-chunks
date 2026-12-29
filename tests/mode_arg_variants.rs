@@ -331,3 +331,52 @@ fn spreadsheet_window_size_message_is_canonical() {
         "xlsx sliding_window with images",
     );
 }
+
+/// One rule and one wording for every format: CSV and spreadsheets took
+/// `sentences_per_chunk=0` for 1, and an empty document took any argument.
+#[test]
+fn every_format_rejects_a_zero_in_the_same_words() {
+    for (name, bytes) in [
+        ("a.csv", &b"h\n1\n"[..]),
+        ("a.tsv", b"h\n1\n"),
+        ("a.xlsx", b"not read"),
+        ("a.ods", b"not read"),
+        ("a.txt", b""),
+        ("a.md", b""),
+        ("a.html", b""),
+        ("a.json", b"[]"),
+        ("a.eml", b"Subject: x\r\n\r\n"),
+    ] {
+        let get = |mode: &str, window, overlap, sentences, paragraphs| {
+            chunks_rs::get_chunks_from_bytes(
+                bytes, name, mode, window, overlap, sentences, paragraphs,
+            )
+        };
+        // In a table format it counts rows, so every mode reads it.
+        let mode = if name.ends_with("sv") || name.ends_with("xlsx") || name.ends_with("ods") {
+            "default"
+        } else {
+            "sentence"
+        };
+        assert_invalid_arg(
+            get(mode, 3, 1, 0, 15),
+            "sentences_per_chunk must be greater than 0",
+            name,
+        );
+        assert_invalid_arg(
+            get("sliding_window", 0, 0, 3, 15),
+            "window_size must be greater than 0",
+            name,
+        );
+        assert_invalid_arg(
+            get("sliding_window", 2, 2, 3, 15),
+            "overlap must be less than window_size",
+            name,
+        );
+        assert_invalid_arg(
+            get("page_aware", 3, 1, 3, 0),
+            "paragraphs_per_page must be greater than 0",
+            name,
+        );
+    }
+}

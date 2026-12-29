@@ -16,6 +16,7 @@ const SENTENCE_CLOSERS: &[char] = &['"', '\u{201D}', '\'', '\u{2019}', ')', ']']
 struct IndexedSentence {
     paragraph_index: usize,
     text: String,
+    sep: &'static str,
     paragraph_is_heading: bool,
     paragraph_heading_level: Option<u32>,
     paragraph_is_list: bool,
@@ -44,11 +45,12 @@ fn build_sentence_chunks(
     while start < sentences.len() {
         let end = (start + sentences_per_chunk).min(sentences.len());
         let window = &sentences[start..end];
-        let parts: Vec<_> = window
-            .iter()
-            .map(|s| (s.json_id, s.text.as_str()))
-            .collect();
-        for (content, ids) in super::runs::cap_parts(&parts, " ") {
+        let parts = crate::shared::join_sentences(
+            window
+                .iter()
+                .map(|s| (s.json_id, s.paragraph_index, s.text.as_str(), s.sep)),
+        );
+        for (content, ids) in super::runs::cap_joined(&parts) {
             let mut record = ChunkRecordInput {
                 content,
                 metadata: json!({
@@ -77,61 +79,20 @@ fn build_sentence_chunks(
 }
 
 fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentence> {
-    let chars: Vec<char> = paragraph.text.chars().collect();
-    if chars.is_empty() {
-        return Vec::new();
-    }
-
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    let len = chars.len();
-    let mut i = 0usize;
-
-    while i < len {
-        let ch = chars[i];
-        if matches!(ch, '.' | '?' | '!') {
-            if let Some(end_inclusive) = sentence_end_at(&chars, i, ch) {
-                let sentence = chars[start..=end_inclusive].iter().collect::<String>();
-                let sentence = collapse_whitespace(&sentence);
-                if !sentence.is_empty() {
-                    out.push(IndexedSentence {
-                        paragraph_index: paragraph.index,
-                        text: sentence,
-                        paragraph_is_heading: paragraph.is_heading,
-                        paragraph_heading_level: paragraph.heading_level,
-                        paragraph_is_list: paragraph.is_list,
-                        paragraph_is_table: paragraph.is_table,
-                        json_id: paragraph.json_id,
-                    });
-                }
-
-                let mut next_start = end_inclusive + 1;
-                while next_start < len && chars[next_start].is_whitespace() {
-                    next_start += 1;
-                }
-                start = next_start;
-                i = next_start;
-                continue;
-            }
-        }
-        i += 1;
-    }
-
-    if start < len {
-        let tail = chars[start..].iter().collect::<String>();
-        let tail = collapse_whitespace(&tail);
-        if !tail.is_empty() {
-            out.push(IndexedSentence {
-                paragraph_index: paragraph.index,
-                text: tail,
-                paragraph_is_heading: paragraph.is_heading,
-                paragraph_heading_level: paragraph.heading_level,
-                paragraph_is_list: paragraph.is_list,
-                paragraph_is_table: paragraph.is_table,
-                json_id: paragraph.json_id,
-            });
-        }
-    }
+    let mut out: Vec<IndexedSentence> = crate::sentences::split(&paragraph.text, sentence_end_at)
+        .into_iter()
+        .map(|s| IndexedSentence {
+            paragraph_index: paragraph.index,
+            text: collapse_whitespace(s.text),
+            sep: s.sep,
+            paragraph_is_heading: paragraph.is_heading,
+            paragraph_heading_level: paragraph.heading_level,
+            paragraph_is_list: paragraph.is_list,
+            paragraph_is_table: paragraph.is_table,
+            json_id: paragraph.json_id,
+        })
+        .filter(|s| !s.text.is_empty())
+        .collect();
 
     // A bold span can run across a sentence end; keep each sentence valid.
     let mut texts: Vec<String> = out
@@ -145,39 +106,32 @@ fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentenc
     out
 }
 
-/// Determine whether a `.` / `?` / `!` at `punct_idx` ends a sentence, and if
-/// so, return the inclusive end index (which may be past `punct_idx` when
-/// trailing closing quotes/parens belong to the current sentence).
-fn sentence_end_at(chars: &[char], punct_idx: usize, punct: char) -> Option<usize> {
+/// Determine whether a `.` / `?` / `!` at byte `punct_idx` ends a sentence, and
+/// if so, return the byte past it (and past any closing quotes or parentheses
+/// that belong to the sentence).
+fn sentence_end_at(text: &str, punct_idx: usize) -> Option<usize> {
     // Walk over any trailing closing quotes/parens that should stay with the
     // current sentence (e.g. `He said "Hello." Then left.`).
-    let mut end = punct_idx;
-    let mut after = punct_idx + 1;
-    while after < chars.len() && SENTENCE_CLOSERS.contains(&chars[after]) {
-        end = after;
-        after += 1;
-    }
+    let rest = text[punct_idx + 1..].trim_start_matches(SENTENCE_CLOSERS);
 
     // Need at least one whitespace + uppercase letter after the (possibly
     // extended) sentence end to count as a boundary.
-    if after + 1 >= chars.len() {
-        return None;
-    }
-    if chars[after] != ' ' || !chars[after + 1].is_uppercase() {
+    let mut after = rest.chars();
+    if after.next() != Some(' ') || !after.next().is_some_and(char::is_uppercase) {
         return None;
     }
 
-    if punct == '.' {
-        let prefix = chars[..=punct_idx].iter().collect::<String>();
-        if ends_with_title_abbreviation(&prefix)
-            || ends_with_list_marker(&prefix)
-            || ends_with_initials_abbreviation(&prefix)
+    if text[punct_idx..].starts_with('.') {
+        let prefix = &text[..=punct_idx];
+        if ends_with_title_abbreviation(prefix)
+            || ends_with_list_marker(prefix)
+            || ends_with_initials_abbreviation(prefix)
         {
             return None;
         }
     }
 
-    Some(end)
+    Some(text.len() - rest.len())
 }
 
 fn ends_with_title_abbreviation(prefix: &str) -> bool {

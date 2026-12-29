@@ -5,15 +5,16 @@ pub(super) fn semantic_chunks(text: &str, max_chars: usize) -> Vec<String> {
         return vec![text.trim().to_string()];
     }
 
-    let sentences = split_sentences(text);
+    // Here a `.`, `!` or `?` ends a sentence whatever follows it.
+    let sentences = crate::sentences::split(text, |_, i| Some(i + 1));
     let mut out = Vec::new();
     let mut current = String::new();
 
     for s in sentences {
         let candidate = if current.is_empty() {
-            s.clone()
+            s.text.to_string()
         } else {
-            format!("{} {}", current, s)
+            format!("{current}{}{}", s.sep, s.text)
         };
 
         if candidate.len() <= max_chars {
@@ -22,7 +23,7 @@ pub(super) fn semantic_chunks(text: &str, max_chars: usize) -> Vec<String> {
             if !current.is_empty() {
                 out.push(current.trim().to_string());
             }
-            current = s;
+            current = s.text.to_string();
         }
     }
 
@@ -38,27 +39,4 @@ pub(super) fn semantic_chunks(text: &str, max_chars: usize) -> Vec<String> {
                 .map(|r| s[r].to_string())
         })
         .collect()
-}
-
-pub(super) fn split_sentences(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut current = String::new();
-
-    for ch in text.chars() {
-        current.push(ch);
-        if matches!(ch, '.' | '!' | '?') {
-            let trimmed = current.trim();
-            if !trimmed.is_empty() {
-                out.push(trimmed.to_string());
-            }
-            current.clear();
-        }
-    }
-
-    let tail = current.trim();
-    if !tail.is_empty() {
-        out.push(tail.to_string());
-    }
-
-    out
 }

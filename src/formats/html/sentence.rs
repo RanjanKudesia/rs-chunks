@@ -1,12 +1,13 @@
 use serde_json::json;
 
 use super::common::{
-    current_section_heading, heading_path_strings, split_sentences, update_heading_stack,
-    ChunkRecordInput, ContentType, HtmlBlockType,
+    current_section_heading, heading_path_strings, update_heading_stack, ChunkRecordInput,
+    ContentType, HtmlBlockType,
 };
 
 struct IndexedSentence {
     text: String,
+    sep: &'static str,
     block: usize,
     para_index: usize,
     section_heading: Option<String>,
@@ -36,8 +37,12 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let parts: Vec<_> = window.iter().map(|s| (s.block, s.text.as_str())).collect();
-            for (content, blocks) in crate::shared::cap_parts(&parts, " ") {
+            let parts = crate::shared::join_sentences(
+                window
+                    .iter()
+                    .map(|s| (s.block, s.block, s.text.as_str(), s.sep)),
+            );
+            for (content, blocks) in crate::shared::cap_joined(&parts) {
                 result.push(ChunkRecordInput {
                     content_type: ContentType::Sentence, content,
                     metadata: json!({
@@ -122,6 +127,7 @@ pub fn build_sentence_chunks(
                     if !t.is_empty() {
                         sentences.push(IndexedSentence {
                             text: t,
+                            sep: "\n",
                             block: block.id,
                             para_index: pi,
                             section_heading: sh.clone(),
@@ -140,9 +146,10 @@ pub fn build_sentence_chunks(
                 let sh = current_section_heading(&heading_stack);
                 let hp = heading_path_strings(&heading_stack);
                 let pi = para_index;
-                for s in split_sentences(&clean) {
+                for s in crate::shared::sentences(&clean) {
                     sentences.push(IndexedSentence {
-                        text: s,
+                        text: s.text.to_string(),
+                        sep: s.sep,
                         block: block.id,
                         para_index: pi,
                         section_heading: sh.clone(),

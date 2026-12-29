@@ -19,7 +19,7 @@ use crate::formats::doc::structural::{
     build_sliding_window_chunks, build_structural_chunks,
 };
 use crate::formats::doc::text_extractor::{DocParagraph, ParagraphType};
-use crate::formats::doc::validate_mode_args;
+use crate::options::validate_mode_args;
 use crate::options::{ChunkMode, ChunkOptions};
 use crate::shared::{cover, PageSpan};
 use structural::{load_ppt_paragraphs, validate_ppt_path};

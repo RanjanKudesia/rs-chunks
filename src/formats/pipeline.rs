@@ -83,6 +83,14 @@ fn build_records(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<md::common::ChunkRecordInput>> {
+    // Before the empty case below: a bad argument is bad for any document.
+    crate::options::validate_mode_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     // An empty document (adversarial/empty MIME, image-only notebook, …) yields
     // no markdown → zero chunks rather than an error, matching the Python engine.
     if loaded.markdown.trim().is_empty() {
@@ -178,6 +186,13 @@ pub(crate) fn chunk_with_images(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
+    crate::options::validate_mode_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     let mut chunks: Vec<Chunk> = loaded
         .images
         .iter()

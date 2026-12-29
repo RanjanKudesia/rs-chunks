@@ -16,6 +16,7 @@ pub mod tables;
 pub mod text_extractor;
 pub mod to_markdown;
 
+use crate::options::validate_mode_args;
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -86,33 +87,6 @@ pub(crate) fn records_to_chunks(
             Chunk::new(c.content, c.content_type, metadata)
         })
         .collect()
-}
-
-/// Reject the argument combinations a mode cannot express, *before* any
-/// parsing work happens.
-///
-/// The builders themselves degrade to an empty `Vec` on bad arguments, which
-/// silently turns a caller mistake into "this document has no content".
-/// py_chunks has always raised instead, and that is the better behaviour, so it
-/// moves into the engine rather than staying in the binding
-/// (CONSOLIDATION_PLAN.md §4). `.ppt` calls this too — it reuses these builders.
-pub(crate) fn validate_mode_args(
-    mode: &str,
-    window_size: usize,
-    overlap: usize,
-    sentences_per_chunk: usize,
-    paragraphs_per_page: usize,
-) -> Result<()> {
-    let bad = |m: &str| Err(ChunkError::InvalidArg(m.to_string()));
-    match mode {
-        "sliding_window" if window_size == 0 => bad("window_size must be greater than 0"),
-        "sliding_window" if overlap >= window_size => bad("overlap must be less than window_size"),
-        "sentence" if sentences_per_chunk == 0 => bad("sentences_per_chunk must be greater than 0"),
-        "page_aware" if paragraphs_per_page == 0 => {
-            bad("paragraphs_per_page must be greater than 0")
-        }
-        _ => Ok(()),
-    }
 }
 
 pub fn chunk(

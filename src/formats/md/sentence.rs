@@ -73,20 +73,17 @@ fn ends_with_initials(prefix: &str) -> bool {
     groups >= 2
 }
 
-fn should_split_at(chars: &[char], punct_idx: usize, punct: char) -> bool {
-    // Need at least one char after ". X"
-    if punct_idx + 2 >= chars.len() {
-        return false;
-    }
+fn should_split_at(text: &str, punct_idx: usize) -> bool {
     // Must be followed by space then uppercase.
-    if chars[punct_idx + 1] != ' ' || !chars[punct_idx + 2].is_uppercase() {
+    let mut after = text[punct_idx + 1..].chars();
+    if after.next() != Some(' ') || !after.next().is_some_and(char::is_uppercase) {
         return false;
     }
-    if punct == '.' {
-        let prefix: String = chars[..=punct_idx].iter().collect();
-        if ends_with_title_abbreviation(&prefix)
-            || ends_with_numeric_marker(&prefix)
-            || ends_with_initials(&prefix)
+    if text[punct_idx..].starts_with('.') {
+        let prefix = &text[..=punct_idx];
+        if ends_with_title_abbreviation(prefix)
+            || ends_with_numeric_marker(prefix)
+            || ends_with_initials(prefix)
         {
             return false;
         }
@@ -94,47 +91,27 @@ fn should_split_at(chars: &[char], punct_idx: usize, punct: char) -> bool {
     true
 }
 
-fn split_into_sentences(text: &str) -> Vec<String> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = Vec::new();
-    let mut start = 0usize;
-    let len = chars.len();
-    let mut i = 0usize;
-
-    while i < len {
-        let ch = chars[i];
-        if matches!(ch, '.' | '?' | '!') && should_split_at(&chars, i, ch) {
-            let sentence: String = chars[start..=i].iter().collect();
-            let sentence = sentence.split_whitespace().collect::<Vec<_>>().join(" ");
-            if !sentence.is_empty() {
-                out.push(sentence);
-            }
-            let mut next = i + 1;
-            while next < len && chars[next].is_whitespace() {
-                next += 1;
-            }
-            start = next;
-            i = next;
-            continue;
-        }
-        i += 1;
-    }
-    if start < len {
-        let tail: String = chars[start..].iter().collect();
-        let tail = tail.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !tail.is_empty() {
-            out.push(tail);
-        }
-    }
-    out
+/// Each sentence with its whitespace collapsed, and what joins it to the one
+/// before it.
+fn split_into_sentences(text: &str) -> Vec<(&'static str, String)> {
+    crate::sentences::split(text, |text, i| should_split_at(text, i).then_some(i + 1))
+        .into_iter()
+        .map(|s| {
+            let words: Vec<_> = s.text.split_whitespace().collect();
+            (s.sep, words.join(" "))
+        })
+        .collect()
 }
 
 // ── Indexed sentence ──────────────────────────────────────────────────────────
 
 struct IndexedSentence {
     text: String,
+    sep: &'static str,
     /// The markdown block this sentence was split out of.
     block: usize,
+    /// The paragraph as written: a long one arrives as several blocks.
+    paragraph: usize,
     paragraph_index: usize,
     section_heading: Option<String>,
     heading_path: Vec<String>,
@@ -168,8 +145,12 @@ pub fn build_sentence_chunks(
         while i < sentences.len() {
             let end = (i + spc).min(sentences.len());
             let window = &sentences[i..end];
-            let parts: Vec<_> = window.iter().map(|s| (s.block, s.text.as_str())).collect();
-            for (content, blocks) in crate::shared::cap_parts(&parts, " ") {
+            let parts = crate::shared::join_sentences(
+                window
+                    .iter()
+                    .map(|s| (s.block, s.paragraph, s.text.as_str(), s.sep)),
+            );
+            for (content, blocks) in crate::shared::cap_joined(&parts) {
                 result.push(SpannedRecord::spanning(
                     ChunkRecordInput {
                         content_type: ContentType::Sentence,
@@ -301,10 +282,12 @@ pub fn build_sentence_chunks(
                 let hp = heading_path_strings(&heading_stack);
                 let sl = current_section_level(&heading_stack);
                 let current_para_index = para_index;
-                for s in split_into_sentences(&clean) {
+                for (sep, text) in split_into_sentences(&clean) {
                     sentences.push(IndexedSentence {
-                        text: s,
+                        text,
+                        sep,
                         block: block.index,
+                        paragraph: block.source,
                         paragraph_index: current_para_index,
                         section_heading: sh.clone(),
                         heading_path: hp.clone(),

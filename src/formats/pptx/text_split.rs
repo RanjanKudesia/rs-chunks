@@ -1,6 +1,6 @@
 //! Oversized-text splitting shared by the PPTX chunking strategies.
 
-use crate::shared::split_sentences;
+use crate::shared::{after_comma, sentences};
 
 // ── Text splitting ────────────────────────────────────────────────────────────
 
@@ -8,14 +8,14 @@ pub fn split_large_text(text: &str, max_chars: usize) -> Vec<String> {
     if text.len() <= max_chars {
         return vec![text.trim().to_string()];
     }
-    let sentences = split_sentences(text);
     let mut chunks: Vec<String> = Vec::new();
     let mut current = String::new();
-    for sentence in sentences {
+    for s in sentences(text) {
+        let (sep, sentence) = (s.sep, s.text.to_string());
         let candidate = if current.is_empty() {
             sentence.clone()
         } else {
-            format!("{current} {sentence}")
+            format!("{current}{sep}{sentence}")
         };
         if candidate.len() <= max_chars {
             current = candidate;
@@ -29,6 +29,7 @@ pub fn split_large_text(text: &str, max_chars: usize) -> Vec<String> {
                 let split_at = current[..budget]
                     .rfind(' ')
                     .map(|i| i + 1)
+                    .or_else(|| after_comma(&current[..budget]))
                     .unwrap_or(budget)
                     .max(1);
                 let split_at = crate::shared::floor_char_boundary(&current, split_at);
@@ -46,5 +47,3 @@ pub fn split_large_text(text: &str, max_chars: usize) -> Vec<String> {
         chunks.into_iter().filter(|c| !c.is_empty()).collect()
     }
 }
-
-// split_sentences — re-exported from crate::shared above.

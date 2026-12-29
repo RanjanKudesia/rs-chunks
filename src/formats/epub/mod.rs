@@ -69,13 +69,15 @@ fn validate_args(
 /// numbered where a different image in another folder already has it.
 fn named_images(pkg: &EpubPackage) -> Vec<(String, &str, &[u8])> {
     let mut taken = std::collections::HashMap::new();
+    // The last number given to each file name.
+    let mut last = std::collections::HashMap::new();
     let mut out = Vec::with_capacity(pkg.images.len());
     for (href, bytes) in &pkg.images {
         let file = href.rsplit('/').next().unwrap_or(href);
         let mut name = file.to_string();
-        let mut n = 1;
+        let n = last.entry(file).or_insert(1);
         while taken.get(&name).is_some_and(|&other| other != bytes) {
-            n += 1;
+            *n += 1;
             name = match file.rsplit_once('.') {
                 Some((stem, ext)) => format!("{stem}-{n}.{ext}"),
                 None => format!("{file}-{n}"),

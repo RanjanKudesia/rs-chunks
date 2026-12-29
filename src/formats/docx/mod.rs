@@ -111,30 +111,17 @@ fn needs_of(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<source::Needs> {
+    crate::options::validate_mode_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     let needs = match mode {
         "default" | "structural" => source::Needs::Structural,
         "section" => source::Needs::Blocks,
         "semantic" => source::Needs::BlocksNumbered,
-        "sentence" if sentences_per_chunk == 0 => {
-            return Err(ChunkError::InvalidArg(
-                "sentences_per_chunk must be greater than 0".into(),
-            ))
-        }
-        "page_aware" if paragraphs_per_page == 0 => {
-            return Err(ChunkError::InvalidArg(
-                "paragraphs_per_page must be greater than 0".into(),
-            ))
-        }
-        "sliding_window" if window_size == 0 => {
-            return Err(ChunkError::InvalidArg(
-                "window_size must be greater than 0".into(),
-            ))
-        }
-        "sliding_window" if overlap >= window_size => {
-            return Err(ChunkError::InvalidArg(
-                "overlap must be less than window_size".into(),
-            ))
-        }
         "sentence" | "page_aware" | "sliding_window" => source::Needs::Blocks,
         other => {
             return Err(ChunkError::InvalidArg(format!(
@@ -264,39 +251,20 @@ pub fn chunk_with_images_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
+    crate::options::validate_mode_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     let res = match mode {
         "default" | "structural" => structural::chunk_with_images(bytes),
         "section" => section::chunk_with_images(bytes),
         "semantic" => semantic::chunk_with_images(bytes),
-        "sentence" => {
-            if sentences_per_chunk == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "sentences_per_chunk must be greater than 0".into(),
-                ));
-            }
-            sentence::chunk_with_images(bytes, sentences_per_chunk)
-        }
-        "page_aware" => {
-            if paragraphs_per_page == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "paragraphs_per_page must be greater than 0".into(),
-                ));
-            }
-            page_aware::chunk_with_images(bytes, paragraphs_per_page)
-        }
-        "sliding_window" => {
-            if window_size == 0 {
-                return Err(ChunkError::InvalidArg(
-                    "window_size must be greater than 0".into(),
-                ));
-            }
-            if overlap >= window_size {
-                return Err(ChunkError::InvalidArg(
-                    "overlap must be less than window_size".into(),
-                ));
-            }
-            sliding_window::chunk_with_images(bytes, window_size, overlap)
-        }
+        "sentence" => sentence::chunk_with_images(bytes, sentences_per_chunk),
+        "page_aware" => page_aware::chunk_with_images(bytes, paragraphs_per_page),
+        "sliding_window" => sliding_window::chunk_with_images(bytes, window_size, overlap),
         other => {
             return Err(ChunkError::InvalidArg(format!(
                 "Unknown DOCX mode: {other}"

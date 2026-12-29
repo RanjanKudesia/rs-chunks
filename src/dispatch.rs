@@ -71,8 +71,13 @@ fn get_chunks_from_bytes_inner(
     let ext = ext_of(filename);
     match ext.as_str() {
         "csv" | "tsv" => {
-            let (csv_mode, rows_per_chunk) =
-                csv_params(mode, sentences_per_chunk, paragraphs_per_page);
+            let (csv_mode, rows_per_chunk) = csv_params(
+                mode,
+                window_size,
+                overlap,
+                sentences_per_chunk,
+                paragraphs_per_page,
+            )?;
             let delimiter = if ext == "tsv" { Some(b'\t') } else { None };
             formats::csv::chunk_from_bytes(
                 data,
@@ -87,8 +92,13 @@ fn get_chunks_from_bytes_inner(
             )
         }
         "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => {
-            let (xmode, rows_per_chunk) =
-                sheet_params(mode, sentences_per_chunk, paragraphs_per_page)?;
+            let (xmode, rows_per_chunk) = sheet_params(
+                mode,
+                window_size,
+                overlap,
+                sentences_per_chunk,
+                paragraphs_per_page,
+            )?;
             formats::xlsx::chunk_from_bytes(
                 data,
                 &ext,
@@ -306,8 +316,13 @@ fn get_chunks_with_images_from_bytes_inner(
     let ext = ext_of(filename);
     match ext.as_str() {
         "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => {
-            let (xmode, rows_per_chunk) =
-                sheet_params(mode, sentences_per_chunk, paragraphs_per_page)?;
+            let (xmode, rows_per_chunk) = sheet_params(
+                mode,
+                window_size,
+                overlap,
+                sentences_per_chunk,
+                paragraphs_per_page,
+            )?;
             formats::xlsx::chunk_with_images_from_bytes(
                 data,
                 &ext,
@@ -476,26 +491,49 @@ fn ext_of(file_path: &str) -> String {
 /// `get_chunks`' mode and row count for CSV/TSV: `default` is `row`;
 /// `page_aware` pages by `paragraphs_per_page`, the rest by
 /// `sentences_per_chunk`.
-fn csv_params(mode: &str, sentences_per_chunk: usize, paragraphs_per_page: usize) -> (&str, usize) {
+fn csv_params(
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<(&str, usize)> {
     let csv_mode = if mode == "default" { "row" } else { mode };
+    check_table_args(
+        csv_mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     let rows = if csv_mode == "page_aware" {
         paragraphs_per_page
     } else {
-        csv_rows_per_chunk(sentences_per_chunk)
+        sentences_per_chunk
     };
-    (csv_mode, rows)
+    Ok((csv_mode, rows))
 }
 
 /// `get_chunks`' mode and row count for spreadsheets: `default` is `row`;
 /// `sentences_per_chunk == 3` is the Python default and means one row (a
 /// deliberate 3 is unreachable — see the doc comment on `get_chunks`).
+/// `paragraphs_per_page` is checked but not used: a spreadsheet page is a
+/// region of a sheet, not a count.
 fn sheet_params(
     mode: &str,
+    window_size: usize,
+    overlap: usize,
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<(&str, usize)> {
     let xmode = if mode == "default" { "row" } else { mode };
-    check_spreadsheet_page_arg(xmode, paragraphs_per_page)?;
+    check_table_args(
+        xmode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
     Ok((
         xmode,
         if sentences_per_chunk == 3 {
@@ -506,29 +544,27 @@ fn sheet_params(
     ))
 }
 
-fn csv_rows_per_chunk(sentences_per_chunk: usize) -> usize {
-    sentences_per_chunk.max(1)
-}
-
-/// Reject `paragraphs_per_page == 0` for the spreadsheet family.
-///
-/// Spreadsheets paginate by `rows_per_chunk`, so the arms below map
-/// `sentences_per_chunk` and drop `paragraphs_per_page` entirely — which meant
-/// `page_aware` with `0` was silently accepted here while every other format
-/// rejects it, and three docs pages promise it is rejected. The parameter stays
-/// *ignored* (a spreadsheet page is a sheet region, not a unit count); only an
-/// unusable value is now an error.
-///
-/// Mode-scoped exactly like [`crate::options::validate_mode_args`]: a value is
-/// only required to be usable by the mode that reads it, so `0` in `row`/
-/// `sheet`/`table` remains fine — as it is for every other format.
-fn check_spreadsheet_page_arg(mode: &str, paragraphs_per_page: usize) -> Result<()> {
-    if mode == "page_aware" && paragraphs_per_page == 0 {
+/// The argument rules of every format, plus one: for CSV and spreadsheets
+/// `sentences_per_chunk` is the rows in a chunk, so every mode reads it.
+pub(crate) fn check_table_args(
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<()> {
+    if sentences_per_chunk == 0 {
         return Err(ChunkError::InvalidArg(
-            "paragraphs_per_page must be greater than 0".to_string(),
+            "sentences_per_chunk must be greater than 0".to_string(),
         ));
     }
-    Ok(())
+    crate::options::validate_mode_args(
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )
 }
 
 /// Chunk any supported document by path. `mode` is passed through to the engine
@@ -577,8 +613,13 @@ fn get_chunks_inner(
     match ext.as_str() {
         // ── Delimited text ──────────────────────────────────────────────
         "csv" | "tsv" => {
-            let (csv_mode, rows_per_chunk) =
-                csv_params(mode, sentences_per_chunk, paragraphs_per_page);
+            let (csv_mode, rows_per_chunk) = csv_params(
+                mode,
+                window_size,
+                overlap,
+                sentences_per_chunk,
+                paragraphs_per_page,
+            )?;
             let delimiter = if ext == "tsv" { Some(b'\t') } else { None };
             formats::csv::chunk(
                 file_path,
@@ -594,8 +635,13 @@ fn get_chunks_inner(
         }
         // ── Spreadsheets (calamine) ─────────────────────────────────────
         "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => {
-            let (xmode, rows_per_chunk) =
-                sheet_params(mode, sentences_per_chunk, paragraphs_per_page)?;
+            let (xmode, rows_per_chunk) = sheet_params(
+                mode,
+                window_size,
+                overlap,
+                sentences_per_chunk,
+                paragraphs_per_page,
+            )?;
             formats::xlsx::chunk(
                 file_path,
                 xmode,
@@ -874,11 +920,23 @@ pub fn chunk_document(
                 paragraphs_per_page,
             ),
             "xlsx" | "xls" | "xlsm" | "xlsb" | "ods" | "xltx" | "xltm" => {
-                let (xmode, rows) = sheet_params(mode, sentences_per_chunk, paragraphs_per_page)?;
+                let (xmode, rows) = sheet_params(
+                    mode,
+                    window_size,
+                    overlap,
+                    sentences_per_chunk,
+                    paragraphs_per_page,
+                )?;
                 formats::xlsx::chunk_document(&doc, xmode, rows, window_size, overlap)
             }
             "csv" | "tsv" => {
-                let (csv_mode, rows) = csv_params(mode, sentences_per_chunk, paragraphs_per_page);
+                let (csv_mode, rows) = csv_params(
+                    mode,
+                    window_size,
+                    overlap,
+                    sentences_per_chunk,
+                    paragraphs_per_page,
+                )?;
                 formats::csv::chunk_document(&doc, csv_mode, rows, window_size, overlap)
             }
             "html" | "htm" => formats::html::chunk_document(

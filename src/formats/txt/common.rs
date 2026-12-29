@@ -271,6 +271,14 @@ fn classify_between(block: &str, before: &str, after: &str) -> ContentType {
 fn is_all_caps_non_heading(line: &str, alpha: &str) -> bool {
     let t = line.trim();
 
+    // A full stop ends a sentence, in scripts that have no capitals to tell a
+    // title by. A title may well ask a question.
+    if t.trim_end_matches(['」', '』', '”', '’', '）'])
+        .ends_with(['。', '｡', '．', '।', '॥'])
+    {
+        return true;
+    }
+
     // A decorative fence is a machine banner, not a title:
     // `*** START OF THE PROJECT GUTENBERG EBOOK … ***`.
     if t.starts_with("***") && t.ends_with("***") {
@@ -293,7 +301,7 @@ fn is_all_caps_non_heading(line: &str, alpha: &str) -> bool {
     !titled
         && !t.starts_with('#')
         && t.trim_end_matches(['"', '\'', ')', ']', '”', '’', '»'])
-            .ends_with(['.', '!', '?', ',', ';', '。', '！', '？'])
+            .ends_with(['.', '!', '?', ',', ';'])
 }
 
 fn is_list_block(lines: &[&str], before: &str, after: &str) -> bool {
