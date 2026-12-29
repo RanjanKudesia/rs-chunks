@@ -36,6 +36,9 @@ use crate::formats::ooxml_runs as runs;
 mod sections;
 mod source;
 mod to_markdown;
+pub(crate) use source::{comment_lines, header_line};
+pub(crate) use structural_model::cut_running;
+pub(crate) use to_markdown::with_surrounds;
 mod xml_text;
 
 use std::fs;
@@ -179,14 +182,17 @@ fn chunk_source(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Vec<Chunk> {
-    match mode {
+    let hidden = common::hidden_ids(&src.blocks);
+    let mut chunks = match mode {
         "section" => section::chunk(src),
         "semantic" => semantic::chunk(src),
         "sentence" => sentence::chunk(src, sentences_per_chunk),
         "page_aware" => page_aware::chunk(src, paragraphs_per_page),
         "sliding_window" => sliding_window::chunk(src, window_size, overlap),
         _ => structural::chunk(src),
-    }
+    };
+    common::mark_hidden(&mut chunks, &hidden);
+    chunks
 }
 
 /// No-filesystem Markdown.

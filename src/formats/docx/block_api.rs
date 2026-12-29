@@ -293,19 +293,19 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     let main_part = super::images_rels::resolve_main_part(archive)
         .unwrap_or_else(|| "word/document.xml".to_string());
     crate::formats::zip_limits::check_xml_name(&main_part)?;
+    let styles = super::styles::read(archive);
     let mut document_xml_file = archive
         .by_name(&main_part)
         .map_err(|_| format!("main document part '{main_part}' not found in DOCX"))?;
 
     let (blocks, pager, sections) = if rich {
-        parse_document_xml_blocks_streaming::<_, true>(&mut document_xml_file)?
+        parse_document_xml_blocks_streaming::<_, true>(&mut document_xml_file, &styles)?
     } else {
-        parse_document_xml_blocks_streaming::<_, false>(&mut document_xml_file)?
+        parse_document_xml_blocks_streaming::<_, false>(&mut document_xml_file, &styles)?
     };
     drop(document_xml_file);
     let blocks = resolve_alt_chunks(archive, &main_part, blocks);
     let blocks = resolve_charts(archive, &main_part, blocks);
-    let styles = super::styles::read(archive);
     let mut blocks = join_heading_lines(apply_styles(blocks, &styles));
     if numbered {
         let numbering = read_numbering(archive);
@@ -425,7 +425,10 @@ pub(super) fn join_heading_lines(blocks: Vec<DocxBlock>) -> Vec<DocxBlock> {
         let heading = b.continuation
             && docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_some();
         match out.last_mut().filter(|_| heading) {
-            Some(head) => super::notes::join_line(head, b),
+            Some(head) => {
+                head.hidden |= b.hidden;
+                super::notes::join_line(head, b)
+            }
             None => out.push(b),
         }
     }
@@ -494,6 +497,7 @@ fn resolve_charts<R: std::io::Read + std::io::Seek>(
                     cells: cells
                         .into_iter()
                         .map(|text| Cell {
+                            hidden: false,
                             text,
                             kind: None,
                             colspan: 1,

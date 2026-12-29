@@ -115,6 +115,7 @@ pub fn parse_diagram_xml(xml_bytes: &[u8]) -> Vec<String> {
             Ok(Event::Text(ref e)) if in_t => {
                 para_text.push_str(e.decode().unwrap_or_default().as_ref());
             }
+            Ok(Event::CData(ref e)) if in_t => para_text.push_str(&String::from_utf8_lossy(e)),
             Ok(Event::End(ref e)) => match local_name(e.name()).as_slice() {
                 b"t" if in_t => in_t = false,
                 b"t" if in_dgm_t => in_dgm_t = false,

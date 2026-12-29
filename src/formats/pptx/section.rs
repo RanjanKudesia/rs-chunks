@@ -46,7 +46,7 @@ pub fn build_section_chunks(src: &super::source::Source) -> Result<Vec<ChunkReco
 
 fn flush_section_body(
     result: &mut Vec<ChunkRecordInput>,
-    section_name: &str,
+    section_name: Option<&str>,
     slide_texts: &[(usize, String, Option<String>)],
     total_slides: usize,
 ) {
@@ -92,7 +92,24 @@ fn build_from_named_sections(
     total_slides: usize,
 ) -> Vec<ChunkRecordInput> {
     let mut result: Vec<ChunkRecordInput> = Vec::new();
-    for (section_name, positions) in sections {
+    let listed: std::collections::HashSet<usize> =
+        sections.iter().flat_map(|(_, p)| p).copied().collect();
+    // Slides no section lists are kept: each run of them is a group of its own.
+    let mut groups: Vec<(Option<String>, Vec<usize>)> = Vec::new();
+    let mut open = false;
+    for (n, _) in &slides {
+        if listed.contains(n) {
+            open = false;
+        } else if open {
+            groups.last_mut().expect("open").1.push(*n);
+        } else {
+            groups.push((None, vec![*n]));
+            open = true;
+        }
+    }
+    groups.extend(sections.into_iter().map(|(name, p)| (Some(name), p)));
+    groups.sort_by_key(|(_, p)| p.iter().min().copied());
+    for (section_name, positions) in groups {
         let pos_set: std::collections::HashSet<usize> = positions.into_iter().collect();
         let section_slides: Vec<(usize, String, Option<String>)> = slides
             .iter()
@@ -109,6 +126,11 @@ fn build_from_named_sections(
             continue;
         }
 
+        let Some(section_name) = section_name else {
+            flush_section_body(&mut result, None, &section_slides, total_slides);
+            continue;
+        };
+
         // Emit section heading chunk.
         result.push(ChunkRecordInput {
             content_type: ContentType::HeadingSection,
@@ -122,7 +144,12 @@ fn build_from_named_sections(
             }),
         });
 
-        flush_section_body(&mut result, &section_name, &section_slides, total_slides);
+        flush_section_body(
+            &mut result,
+            Some(&section_name),
+            &section_slides,
+            total_slides,
+        );
     }
     result
 }
@@ -140,7 +167,7 @@ fn build_from_divider_heuristic(
                  body: &mut Vec<(usize, String, Option<String>)>,
                  total: usize| {
         if let Some(name) = section {
-            flush_section_body(result, name, body, total);
+            flush_section_body(result, Some(name), body, total);
         } else if !body.is_empty() {
             // Use the first slide's title as the section name instead of a hard-coded string.
             let intro_name = body
@@ -148,7 +175,7 @@ fn build_from_divider_heuristic(
                 .and_then(|(_, _, t)| t.as_ref().map(|s| s.as_str()))
                 .unwrap_or("Introduction")
                 .to_string();
-            flush_section_body(result, &intro_name, body, total);
+            flush_section_body(result, Some(&intro_name), body, total);
         }
         body.clear();
     };

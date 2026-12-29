@@ -13,6 +13,8 @@ pub(super) struct TableState {
     pub(super) current_row: Vec<String>,
     pub(super) current_cell: String,
     pub(super) in_cell: bool,
+    /// Some of the current cell's text is hidden.
+    pub(super) cell_hidden: bool,
     pub(super) in_tr_pr: bool,
     pub(super) in_header_row: bool,
     /// Column span of the current cell (`<w:gridSpan w:val="N"/>`). Defaults

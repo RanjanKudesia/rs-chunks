@@ -12,6 +12,8 @@ pub enum ParagraphType {
     PageBreak,
 }
 
+pub(crate) const NOTES_LABEL: &str = "[Notes]\n";
+
 #[derive(Debug, Clone)]
 pub struct DocParagraph {
     pub content: String,
@@ -39,9 +41,24 @@ pub struct DocParagraph {
     /// `content` pads them). Set only on a `Table` paragraph; the structured
     /// JSON is built from it.
     pub table_rows: Option<Vec<Vec<String>>>,
+    /// A slide's speaker notes (`.ppt`): `content` carries the `[Notes]` label
+    /// `.pptx` chunks use, and no JSON block holds it (`annotations.slides`).
+    pub notes: bool,
 }
 
 impl DocParagraph {
+    /// A slide's speaker notes, one line per paragraph.
+    pub fn notes(text: &str, page_index: Option<usize>) -> Self {
+        DocParagraph {
+            notes: true,
+            ..Self::plain(
+                format!("{NOTES_LABEL}{text}"),
+                ParagraphType::Normal,
+                page_index,
+            )
+        }
+    }
+
     /// A plain paragraph carrying no `.doc`-specific structure — the shape
     /// `.ppt` and the markdown image interleaver build.
     pub fn plain(
@@ -62,6 +79,7 @@ impl DocParagraph {
             block: None,
             table: None,
             table_rows: None,
+            notes: false,
         }
     }
 }
@@ -192,12 +210,16 @@ pub fn extract_paragraphs_indexed(
         let unit = &units[idx];
         let prop = props.get(idx).and_then(Option::as_ref);
 
-        if unit.text.starts_with('\x0C') {
+        // A page break ends no paragraph: the text after it is this unit's.
+        let text = unit.text.trim_start_matches('\x0C');
+        for _ in text.len()..unit.text.len() {
             out.push((
                 idx,
                 DocParagraph::plain(String::new(), ParagraphType::PageBreak, Some(page_index)),
             ));
             page_index += 1;
+        }
+        if text.is_empty() && text.len() < unit.text.len() {
             idx += 1;
             continue;
         }
@@ -218,13 +240,14 @@ pub fn extract_paragraphs_indexed(
                         block: None,
                         table: Some(shape),
                         table_rows: Some(table.rows.clone()),
+                        notes: false,
                     },
                 ));
             }
             continue;
         }
 
-        if let Some(paragraph) = classify_paragraph(unit.text, prop, stylesheet) {
+        if let Some(paragraph) = classify_paragraph(text, prop, stylesheet) {
             out.push((
                 idx,
                 DocParagraph {
@@ -328,6 +351,7 @@ fn classify_paragraph(
         block: None,
         table: None,
         table_rows: None,
+        notes: false,
     })
 }
 
@@ -368,6 +392,24 @@ mod tests {
             istd,
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn tabs_part_words_and_a_page_break_keeps_its_paragraph() {
+        let story = story_of("one\ttwo\r\x0Cafter the break.\r");
+        let paragraphs = extract_paragraphs(&story, &[None, None, None], &empty_styles());
+        let seen: Vec<_> = paragraphs
+            .iter()
+            .map(|p| (p.content.as_str(), p.page_index))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("one two", Some(0)),
+                ("", Some(0)),
+                ("after the break.", Some(1))
+            ]
+        );
     }
 
     /// Heading level now comes from the paragraph's style, not from guessing at

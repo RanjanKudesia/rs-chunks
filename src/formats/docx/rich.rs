@@ -32,6 +32,8 @@ pub(super) struct RichSpan {
     pub link_url: Option<String>,
     /// The `<w:rt>` reading of the `<w:rubyBase>` this run is.
     pub ruby: Option<String>,
+    /// Hidden text (`w:vanish`): kept, and marked.
+    pub hidden: bool,
 }
 
 impl RichSpan {
@@ -47,6 +49,7 @@ impl RichSpan {
             && self.link_anchor == o.link_anchor
             && self.field == o.field
             && self.link_url == o.link_url
+            && self.hidden == o.hidden
             // A reading belongs to its own characters only.
             && self.ruby.is_none()
             && o.ruby.is_none()
@@ -80,6 +83,7 @@ pub(super) struct RichCell {
     /// Nested tables and pictures in document order, each with the number of
     /// lines of `text` that come before it.
     pub blocks: Vec<(u32, CellBlock)>,
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Default)]

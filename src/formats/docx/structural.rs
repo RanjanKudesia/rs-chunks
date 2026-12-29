@@ -7,7 +7,6 @@
 //! and re-exports the helpers other DOCX modes use.
 
 use super::block_model::PageBreakSignal;
-pub(super) use super::docx_aux::read_zip_entry;
 use super::page_aware::page_break_signal_str;
 use super::page_estimate::end_of;
 use super::structural_build::build_chunks_from_elements;
@@ -47,6 +46,7 @@ pub(super) fn chunk(mut src: super::source::Source) -> Vec<crate::chunk::Chunk> 
 pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
     let mut src = super::source::Source::from_bytes(bytes, super::source::Needs::Structural)?;
+    let hidden = super::common::hidden_ids(&src.blocks);
     let ends = src.estimate.take();
     let parsed = document_from_source(src);
     let mut image_out = Vec::new();
@@ -64,5 +64,6 @@ pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWith
         .map(|c| crate::chunk::Chunk::new(c.content, c.content_type.as_str(), c.metadata))
         .collect();
     mark_estimated(&mut chunks, ends.as_deref());
+    super::common::mark_hidden(&mut chunks, &hidden);
     Ok((chunks, image_out))
 }

@@ -118,6 +118,7 @@ impl Builder {
                             cells: r
                                 .split(" | ")
                                 .map(|t| Cell {
+                                    hidden: false,
                                     text: t.to_string(),
                                     kind: None,
                                     colspan: 1,

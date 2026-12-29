@@ -229,6 +229,8 @@ pub(super) struct DocxBlock {
     /// Holds a drawing that shows nothing (a bare shape): no placeholder, but
     /// the JSON keeps its `drawing` block.
     pub shape: bool,
+    /// Holds hidden text (`w:vanish`).
+    pub hidden: bool,
 }
 
 /// A chart referenced by a `<c:chart r:id>`; `block_api::resolve_charts` fills
@@ -280,6 +282,7 @@ impl DocxBlock {
             object: None,
             drawings: 0,
             shape: false,
+            hidden: false,
         }
     }
 }

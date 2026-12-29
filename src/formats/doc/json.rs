@@ -15,7 +15,7 @@ use crate::document::{
 };
 
 use super::tables::DocTable;
-use super::text_extractor::{DocParagraph, ParagraphType};
+use super::text_extractor::{DocParagraph, ParagraphType, NOTES_LABEL};
 
 /// `doc` with the file's OLE properties; `custom.source` outranks a
 /// user-defined property of the same name.
@@ -37,7 +37,14 @@ pub(crate) fn document(
     let mut next = 0usize;
     let mut outline: Vec<(u32, usize)> = Vec::new();
     let mut in_list = false;
+    let mut notes = std::collections::HashMap::new();
     for p in paragraphs {
+        if p.notes {
+            let text = p.content.trim_start_matches(NOTES_LABEL).to_string();
+            notes.insert(p.page_index.map_or(0, |i| i as u32 + 1), text);
+            in_list = false;
+            continue;
+        }
         let location = match p.page_index {
             Some(i) if ppt => Location {
                 slide: Some(i as u32 + 1),
@@ -152,6 +159,7 @@ pub(crate) fn document(
         doc.annotations.slides = (1..=live_total.unwrap_or(0) as u32)
             .map(|number| Slide {
                 number,
+                notes: notes.remove(&number),
                 ..Slide::default()
             })
             .collect();
@@ -161,6 +169,7 @@ pub(crate) fn document(
 
 fn cell(t: &str) -> Cell {
     Cell {
+        hidden: false,
         text: t.to_string(),
         kind: None,
         colspan: 1,
@@ -201,6 +210,7 @@ fn rows_of(markdown: &str) -> Vec<Row> {
                 cells: cells
                     .into_iter()
                     .map(|t| Cell {
+                        hidden: false,
                         text: t,
                         kind: None,
                         colspan: 1,
@@ -231,8 +241,30 @@ fn inner_sep(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> bool {
 pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, String) {
     let ppt = doc.format == "ppt";
     let mut out = Vec::new();
+    // Each slide's notes go back after its blocks, before its page break.
+    let mut notes: std::collections::BTreeMap<u32, &str> = doc
+        .annotations
+        .slides
+        .iter()
+        .filter(|_| ppt)
+        .filter_map(|s| Some((s.number, s.notes.as_deref()?)))
+        .collect();
+    let mut take_notes = |out: &mut Vec<DocParagraph>, before: u32| {
+        while notes.first_key_value().is_some_and(|(&n, _)| n < before) {
+            if let Some((n, text)) = notes.pop_first() {
+                out.push(DocParagraph::notes(
+                    text,
+                    Some(n.saturating_sub(1) as usize),
+                ));
+            }
+        }
+    };
     for b in &doc.blocks {
         let c = b.common();
+        if let Some(n) = c.location.slide.filter(|_| ppt) {
+            let end = matches!(b, Block::PageBreak { .. });
+            take_notes(&mut out, n.saturating_add(u32::from(end)));
+        }
         let page_index = if ppt {
             c.location.slide
         } else {
@@ -289,6 +321,7 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
             _ => {}
         }
     }
+    take_notes(&mut out, u32::MAX);
     let live_total =
         (ppt && !doc.annotations.slides.is_empty()).then_some(doc.annotations.slides.len());
     let source = doc

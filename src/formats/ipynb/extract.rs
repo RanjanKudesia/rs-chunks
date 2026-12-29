@@ -9,6 +9,8 @@ use crate::formats::md::common::fenced;
 use base64::Engine;
 use serde_json::Value;
 
+use crate::formats::html::to_markdown::html_to_markdown_str;
+
 /// Cap on the base64 text of a single embedded image.
 const MAX_IMAGE_B64_BYTES: usize = 64 * 1024 * 1024;
 
@@ -94,21 +96,6 @@ fn cap(s: &str) -> String {
     } else {
         s.to_string()
     }
-}
-
-/// Light HTML → text for `text/html` outputs (tables etc.).
-fn html_to_text(html: &str) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut in_tag = false;
-    for ch in html.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn decode_b64_image(data: &str) -> Option<Vec<u8>> {
@@ -270,14 +257,24 @@ fn render_outputs(
                 // the image — a 9,216-byte PNG in the corpus was lost this way.
                 // `join_source` handles both forms; `decode_b64_image` already
                 // strips the embedded newlines.
-                if let Some(img) = data
-                    .and_then(|d| d.get("image/png"))
-                    .map(join_source)
-                    .filter(|s| !s.is_empty())
-                    .and_then(|s| decode_b64_image(&s))
-                {
+                // One picture per output: the other formats in the bundle are
+                // the same picture. SVG is text, and not a kind the image
+                // list carries.
+                let picture = [
+                    ("image/png", "png"),
+                    ("image/jpeg", "jpg"),
+                    ("image/gif", "gif"),
+                    ("image/webp", "webp"),
+                ]
+                .into_iter()
+                .find_map(|(mime, ext)| {
+                    let text = data.and_then(|d| d.get(mime)).map(join_source)?;
+                    let img = decode_b64_image(&text).filter(|i| !i.is_empty())?;
+                    Some((img, ext))
+                });
+                if let Some((img, ext)) = picture {
                     *image_counter += 1;
-                    let name = format!("output_image_{image_counter}.png");
+                    let name = format!("output_image_{image_counter}.{ext}");
                     md.push_str(&format!("![]({name})\n\n"));
                     images.push((name, img));
                 }
@@ -293,7 +290,7 @@ fn render_outputs(
                 let rich = data
                     .and_then(|d| d.get("text/html"))
                     .map(join_source)
-                    .map(|h| html_to_text(&h))
+                    .map(|h| html_to_markdown_str(&h))
                     .filter(|t| !t.trim().is_empty())
                     .or_else(|| {
                         data.and_then(|d| d.get("text/markdown"))

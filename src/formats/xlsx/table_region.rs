@@ -176,9 +176,12 @@ fn parse_table_definition(table_xml: &[u8]) -> Result<Option<TableInfo>, String>
     }))
 }
 
-fn get_row_values(row: &[Data], start_col: usize, end_col: usize) -> Vec<Data> {
+/// The cells of sheet columns `start_col..=end_col` from a row whose first
+/// cell is in sheet column `base_col`.
+fn get_row_values(row: &[Data], base_col: usize, start_col: usize, end_col: usize) -> Vec<Data> {
     (start_col..=end_col)
-        .map(|col| row.get(col).cloned().unwrap_or(Data::Empty))
+        .map(|col| col.checked_sub(base_col).and_then(|i| row.get(i)))
+        .map(|cell| cell.cloned().unwrap_or(Data::Empty))
         .collect()
 }
 
@@ -281,6 +284,29 @@ pub(super) fn read_named_tables_for_sheet(
     Ok(tables)
 }
 
+/// `rows` with every cell of a declared table emptied: what is left is outside
+/// them all.
+fn outside_tables(
+    rows: &[&[Data]],
+    base_row: usize,
+    base_col: usize,
+    tables: &[TableInfo],
+) -> Vec<Vec<Data>> {
+    let mut rest: Vec<Vec<Data>> = rows.iter().map(|r| r.to_vec()).collect();
+    for t in tables {
+        let first = t.start_row.saturating_sub(base_row);
+        let last = (t.end_row + 1).saturating_sub(base_row);
+        for row in rest.iter_mut().take(last).skip(first) {
+            let from = t.start_col.saturating_sub(base_col).min(row.len());
+            let to = (t.end_col + 1).saturating_sub(base_col).min(row.len());
+            if from < to {
+                row[from..to].fill(Data::Empty);
+            }
+        }
+    }
+    rest
+}
+
 /// ODF names that describe the *page*, not a table. `Print_Area` is written by
 /// every spreadsheet that has a print range set, and calling it a named table
 /// would label an arbitrary rectangle as the user's data.
@@ -308,7 +334,7 @@ fn apply_ods_names(tables: &mut [TableInfo], ranges: &[super::common::OdsNamedRa
     }
 }
 
-fn build_heuristic_tables(rows: &[&[Data]], base_row: usize) -> Vec<TableInfo> {
+fn build_heuristic_tables(rows: &[&[Data]], base_row: usize, base_col: usize) -> Vec<TableInfo> {
     detect_contiguous_regions(rows, base_row)
         .into_iter()
         .map(|region| TableInfo {
@@ -317,8 +343,8 @@ fn build_heuristic_tables(rows: &[&[Data]], base_row: usize) -> Vec<TableInfo> {
             declares_header: false,
             start_row: region.start_row,
             end_row: region.end_row,
-            start_col: region.start_col,
-            end_col: region.end_col,
+            start_col: base_col + region.start_col,
+            end_col: base_col + region.end_col,
             headers: Vec::new(),
         })
         .collect()
@@ -356,7 +382,9 @@ pub fn build_table_chunks(
                 continue;
             }
         };
-        let base_row_index = range.start().map(|(row, _)| row as usize).unwrap_or(0);
+        let (base_row_index, base_col) = range
+            .start()
+            .map_or((0, 0), |(row, col)| (row as usize, col as usize));
         let rows: Vec<&[Data]> = range.rows().collect();
         if rows.is_empty() {
             continue;
@@ -364,15 +392,25 @@ pub fn build_table_chunks(
 
         let mut title = Title::of(&rows, base_row_index);
         let mut tables = sheet.tables.clone()?;
-        if tables.is_empty() {
-            tables = build_heuristic_tables(&rows[title.skip..], base_row_index + title.skip);
-        } else if tables
+        if tables
             .iter()
             .any(|t| t.start_row < base_row_index + title.skip)
         {
             // A declared table holds those rows itself.
             title = Title::default();
         }
+        // What no declared table covers comes out as ordinary regions.
+        let rest =
+            (!tables.is_empty()).then(|| outside_tables(&rows, base_row_index, base_col, &tables));
+        let rest: Option<Vec<&[Data]>> =
+            rest.as_ref().map(|r| r.iter().map(Vec::as_slice).collect());
+        let free = rest.as_deref().unwrap_or(&rows);
+        tables.extend(build_heuristic_tables(
+            &free[title.skip..],
+            base_row_index + title.skip,
+            base_col,
+        ));
+        tables.sort_by_key(|t| (t.start_row, t.start_col));
         // `read_named_tables_for_sheet` reads OOXML *table parts*, which ODS
         // does not have — its named ranges live in `content.xml`. So `table`
         // mode reported every ODS region unnamed while `sheet` mode listed the
@@ -395,6 +433,11 @@ pub fn build_table_chunks(
             }
 
             let col_count = table.end_col - table.start_col + 1;
+            // A region outside the tables reads none of their cells.
+            let rows = match &rest {
+                Some(rest) if !table.is_named_table && !table.declares_header => rest,
+                _ => &rows,
+            };
 
             let mut header_row_abs = table.start_row;
             // Below the header, or, with no header, every row of the region.
@@ -404,7 +447,7 @@ pub fn build_table_chunks(
                     let header_local = table.start_row.saturating_sub(base_row_index);
                     if let Some(header_row) = rows.get(header_local) {
                         let header_values =
-                            get_row_values(header_row, table.start_col, table.end_col);
+                            get_row_values(header_row, base_col, table.start_col, table.end_col);
                         table.headers = build_headers_from_cells(&header_values, col_count);
                     } else {
                         table.headers = (0..col_count)
@@ -420,7 +463,7 @@ pub fn build_table_chunks(
                 }
 
                 let region_rows_owned: Vec<Vec<Data>> = (local_start..=local_end)
-                    .map(|idx| get_row_values(rows[idx], table.start_col, table.end_col))
+                    .map(|idx| get_row_values(rows[idx], base_col, table.start_col, table.end_col))
                     .collect();
                 let region_row_refs: Vec<&[Data]> =
                     region_rows_owned.iter().map(|r| r.as_slice()).collect();
@@ -462,7 +505,7 @@ pub fn build_table_chunks(
                     let Some(row) = rows.get(local_row) else {
                         continue;
                     };
-                    let values = get_row_values(row, table.start_col, table.end_col);
+                    let values = get_row_values(row, base_col, table.start_col, table.end_col);
                     if skip_empty_rows && row_is_empty_public(&values) {
                         continue;
                     }
@@ -477,7 +520,8 @@ pub fn build_table_chunks(
             if row_lines.is_empty() {
                 let local_header = header_row_abs.saturating_sub(base_row_index);
                 if let Some(header_row) = rows.get(local_header) {
-                    let values = get_row_values(header_row, table.start_col, table.end_col);
+                    let values =
+                        get_row_values(header_row, base_col, table.start_col, table.end_col);
                     if !row_is_empty_public(&values) {
                         let line = serialize_table_row(&values, &table.headers, include_headers);
                         row_lines.push((header_row_abs, line));

@@ -209,37 +209,36 @@ pub(crate) fn filetime_to_iso(ft: u64) -> Option<String> {
     Some(format!("{year:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}"))
 }
 
-fn read_date(cfb: &mut Cfb<'_>, pid: u16) -> Option<String> {
-    read_date_at(cfb, "", pid, 32)
-}
-
-/// Read a date from an arbitrary storage. The property-stream header is 32
-/// bytes at the top level but **24 inside a sub-storage**, which is why an
-/// embedded message needs its own call rather than reusing `read_date`.
+/// Read a date (PT_SYSTIME). The property-stream header is 32 bytes at the top
+/// level but **24 inside an embedded message**.
 fn read_date_at(cfb: &mut Cfb<'_>, prefix: &str, pid: u16, header: usize) -> Option<String> {
     let (_, v) = read_fixed_prop(cfb, prefix, pid, header)?;
     filetime_to_iso(u64::from_le_bytes(v))
 }
 
-/// Read a PT_SYSTIME property (8-byte FILETIME) → ISO string.
-fn read_systime(cfb: &mut Cfb<'_>, pid: u16) -> Option<String> {
-    let (_, v) = read_fixed_prop(cfb, "", pid, 32)?;
-    filetime_to_iso(u64::from_le_bytes(v))
-}
-
 /// Read a PT_DOUBLE property (8-byte little-endian f64).
-fn read_double(cfb: &mut Cfb<'_>, pid: u16) -> Option<f64> {
-    let (_, v) = read_fixed_prop(cfb, "", pid, 32)?;
+fn read_double(cfb: &mut Cfb<'_>, prefix: &str, pid: u16, header: usize) -> Option<f64> {
+    let (_, v) = read_fixed_prop(cfb, prefix, pid, header)?;
     Some(f64::from_le_bytes(v))
 }
 
-fn resolve_codepage(cfb: &mut Cfb<'_>) -> u32 {
-    // Prefer PidTagMessageCodepage (3FFD); fall back to PidTagInternetCodepage
-    // (3FDE). A 65001 (UTF-8) value here is handled safely in `decode_ansi`
-    // (which validates and falls back to cp1252 for single-byte 001E streams).
-    read_u32_prop(cfb, "", PID_CODEPAGE, 32)
-        .or_else(|| read_u32_prop(cfb, "", PID_INTERNET_CODEPAGE, 32))
-        .unwrap_or(1252)
+/// The two code pages of one message.
+#[derive(Clone, Copy)]
+struct CodePages {
+    /// `PidTagMessageCodepage`: the non-Unicode string properties.
+    strings: u32,
+    /// `PidTagInternetCodepage`: the HTML body.
+    html: u32,
+}
+
+/// Each falls back to the other, then to the enclosing message's.
+fn code_pages(cfb: &mut Cfb<'_>, prefix: &str, header: usize, outer: CodePages) -> CodePages {
+    let strings = read_u32_prop(cfb, prefix, PID_CODEPAGE, header);
+    let html = read_u32_prop(cfb, prefix, PID_INTERNET_CODEPAGE, header);
+    CodePages {
+        strings: strings.or(html).unwrap_or(outer.strings),
+        html: html.or(strings).unwrap_or(outer.html),
+    }
 }
 
 // ── Sub-storage enumeration (recipients / attachments) ────────────────────────
@@ -297,10 +296,10 @@ fn usable_email(addr_type: Option<&str>, value: Option<String>) -> Option<String
     Some(trimmed.to_string())
 }
 
-fn read_recipients(cfb: &mut Cfb<'_>, codepage: u32, doc: &mut MsgDocument) {
-    let storages = child_storages(cfb, "/", "__recip_version1.0");
+fn read_recipients(cfb: &mut Cfb<'_>, parent: &str, codepage: u32, doc: &mut MsgDocument) {
+    let storages = child_storages(cfb, &format!("{parent}/"), "__recip_version1.0");
     for st in storages {
-        let prefix = format!("/{st}");
+        let prefix = format!("{parent}/{st}");
         let name = read_string(cfb, &prefix, PID_RECIP_NAME, codepage);
         // Same rule as the sender: an Exchange DN is not an address. (#47)
         let addr_type = read_string(cfb, &prefix, PID_RECIP_ADDRTYPE, codepage);
@@ -388,16 +387,16 @@ fn sniff_image_ext(bytes: &[u8]) -> Option<&'static str> {
 
 fn read_attachments(
     cfb: &mut Cfb<'_>,
-    codepage: u32,
+    parent: &str,
+    nameid: &super::nameid::NameIdMap,
+    pages: CodePages,
     depth: usize,
     doc: &mut MsgDocument,
 ) -> std::result::Result<(), String> {
-    if depth > 3 {
-        return Ok(()); // guard against pathological nesting
-    }
-    let storages = child_storages(cfb, "/", "__attach_version1.0");
+    let codepage = pages.strings;
+    let storages = child_storages(cfb, &format!("{parent}/"), "__attach_version1.0");
     for st in storages {
-        let prefix = format!("/{st}");
+        let prefix = format!("{parent}/{st}");
         let mut att = Attachment {
             filename: read_string(cfb, &prefix, PID_ATTACH_LONG_FILENAME, codepage)
                 .or_else(|| read_string(cfb, &prefix, PID_ATTACH_FILENAME, codepage)),
@@ -408,40 +407,20 @@ fn read_attachments(
         // Embedded message (attach method 5): the data property is a sub-storage
         // holding a full nested message → recurse and inline its text.
         let method = read_u32_prop(cfb, &prefix, PID_ATTACH_METHOD, 8).unwrap_or(0);
-        if method == 5 {
-            let embed_prefix = format!("{prefix}/__substg1.0_{PID_ATTACH_DATA:04X}000D");
-            if let Some(sub) = extract_embedded(cfb, &embed_prefix, depth + 1)? {
-                // Rendered here rather than via `document_to_markdown`, which
-                // emits `# {subject}` — an h1 nested under the attachment list
-                // would invert the document's heading hierarchy and move
-                // `section`-mode boundaries for every .msg with an embedment.
-                let mut head = Vec::new();
-                if let Some(s) = &sub.subject {
-                    head.push(format!("**Subject:** {}", literal(s)));
-                }
-                if let Some(f) = &sub.from {
-                    head.push(format!("**From:** {}", literal_address(f)));
-                }
-                if !sub.to.is_empty() {
-                    head.push(format!("**To:** {}", literal_address(&sub.to.join(", "))));
-                }
-                if let Some(d) = &sub.sent_date {
-                    head.push(format!("**Sent:** {d}"));
-                }
-                let mut text = head.join("  \n");
-                if let Some(b) = &sub.body {
-                    if !text.is_empty() {
-                        text.push_str("\n\n");
-                    }
-                    text.push_str(b);
-                }
-                if !text.trim().is_empty() {
-                    att.embedded_text = Some(text);
-                }
-                if att.filename.is_none() {
-                    att.filename = sub.subject.clone().map(|s| format!("{s}.msg"));
-                }
+        // Nesting is bounded: a file can chain messages without end.
+        if method == 5 && depth < MAX_EMBEDDED_DEPTH {
+            let embed = format!("{prefix}/__substg1.0_{PID_ATTACH_DATA:04X}000D");
+            let sub = extract_message(cfb, &embed, 24, nameid, pages, depth + 1)?;
+            // Rendered as `.eml` renders a nested message: its subject a
+            // level-3 heading, so it stays below the attachment list.
+            let text = markdown_at(&sub, 3);
+            if !text.is_empty() {
+                att.embedded_text = Some(text);
             }
+            if att.filename.is_none() {
+                att.filename = sub.subject.map(|s| format!("{s}.msg"));
+            }
+            doc.images.extend(sub.images);
         }
         // Non-embedded attachments: read the bytes so image attachments can be
         // returned by `list_images`, which was a no-op for .msg while .eml has
@@ -468,55 +447,6 @@ fn read_attachments(
     Ok(())
 }
 
-/// Minimal recursive extraction of an embedded message sub-storage (subject +
-/// body only — enough to inline attachment content).
-fn extract_embedded(
-    cfb: &mut Cfb<'_>,
-    prefix: &str,
-    depth: usize,
-) -> std::result::Result<Option<MsgDocument>, String> {
-    if depth > 3 {
-        return Ok(None);
-    }
-    let codepage = read_u32_prop(cfb, prefix, PID_CODEPAGE, 24).unwrap_or(1252);
-    let subject = read_string(cfb, prefix, PID_SUBJECT, codepage);
-    let body = read_body(cfb, prefix, codepage)?;
-
-    // Subject + body alone is not a message. The envelope — who sent it, who
-    // it went to, when — is present in the sub-storage and was being dropped,
-    // so an embedded message arrived stripped of everything that identifies it.
-    // `.eml` has always rendered nested `message/rfc822` parts in full.
-    let from_name = read_string(cfb, prefix, PID_SENDER_NAME, codepage);
-    let addr_type = read_string(cfb, prefix, PID_SENDER_ADDRTYPE, codepage);
-    let from_email = usable_email(None, read_string(cfb, prefix, PID_SENDER_SMTP, codepage))
-        .or_else(|| {
-            usable_email(
-                addr_type.as_deref(),
-                read_string(cfb, prefix, PID_SENDER_EMAIL, codepage),
-            )
-        });
-    let from = match (from_name, from_email) {
-        (Some(n), Some(e)) if n != e => Some(format!("{n} <{e}>")),
-        (Some(n), _) => Some(n),
-        (None, Some(e)) => Some(e),
-        (None, None) => None,
-    };
-    let to = read_string(cfb, prefix, PID_DISPLAY_TO, codepage);
-    let sent = read_date_at(cfb, prefix, PID_CLIENT_SUBMIT_TIME, 24);
-
-    if subject.is_none() && body.is_none() && from.is_none() && to.is_none() {
-        return Ok(None);
-    }
-    Ok(Some(MsgDocument {
-        subject,
-        body,
-        from,
-        to: to.into_iter().collect(),
-        sent_date: sent,
-        ..Default::default()
-    }))
-}
-
 // ── Body (HTML → plain → RTF) ─────────────────────────────────────────────────
 
 /// `Err` means a body stream is present and unreadable — distinct from a
@@ -525,8 +455,9 @@ fn extract_embedded(
 fn read_body(
     cfb: &mut Cfb<'_>,
     prefix: &str,
-    codepage: u32,
+    pages: CodePages,
 ) -> std::result::Result<Option<String>, String> {
+    let codepage = pages.strings;
     // 1) Plain body — cleanest for chunking, present in almost all messages.
     if let Some(b) = read_string(cfb, prefix, PID_BODY, codepage) {
         if !b.trim().is_empty() {
@@ -535,7 +466,7 @@ fn read_body(
     }
     // 2) HTML body → text.
     if let Some(bytes) = read_binary(cfb, prefix, PID_HTML) {
-        let (html, _, _) = encoding_for_codepage(codepage).decode(&bytes);
+        let html = decode_ansi(&bytes, pages.html);
         let text = html_to_markdown_str(&html);
         if !text.trim().is_empty() {
             return Ok(Some(text));
@@ -580,6 +511,8 @@ fn read_item_fields(
     cfb: &mut Cfb<'_>,
     nameid: &super::nameid::NameIdMap,
     codepage: u32,
+    prefix: &str,
+    header: usize,
     doc: &mut MsgDocument,
 ) {
     use super::nameid::{PSETID_APPOINTMENT, PSETID_TASK};
@@ -587,39 +520,39 @@ fn read_item_fields(
 
     if class.starts_with("ipm.appointment") || class.starts_with("ipm.schedule") {
         if let Some(pid) = nameid.lid(&PSETID_APPOINTMENT, 0x820D) {
-            if let Some(d) = read_systime(cfb, pid) {
+            if let Some(d) = read_date_at(cfb, prefix, pid, header) {
                 doc.item_fields.push(("Start".to_string(), d));
             }
         }
         if let Some(pid) = nameid.lid(&PSETID_APPOINTMENT, 0x820E) {
-            if let Some(d) = read_systime(cfb, pid) {
+            if let Some(d) = read_date_at(cfb, prefix, pid, header) {
                 doc.item_fields.push(("End".to_string(), d));
             }
         }
         if let Some(pid) = nameid.lid(&PSETID_APPOINTMENT, 0x8208) {
-            if let Some(loc) = read_string(cfb, "", pid, codepage) {
+            if let Some(loc) = read_string(cfb, prefix, pid, codepage) {
                 doc.item_fields.push(("Location".to_string(), loc));
             }
         }
     } else if class.starts_with("ipm.task") {
         if let Some(pid) = nameid.lid(&PSETID_TASK, 0x8104) {
-            if let Some(d) = read_systime(cfb, pid) {
+            if let Some(d) = read_date_at(cfb, prefix, pid, header) {
                 doc.item_fields.push(("Task Start".to_string(), d));
             }
         }
         if let Some(pid) = nameid.lid(&PSETID_TASK, 0x8105) {
-            if let Some(d) = read_systime(cfb, pid) {
+            if let Some(d) = read_date_at(cfb, prefix, pid, header) {
                 doc.item_fields.push(("Due".to_string(), d));
             }
         }
         if let Some(pid) = nameid.lid(&PSETID_TASK, 0x8101) {
-            if let Some(v) = read_u32_prop(cfb, "", pid, 32) {
+            if let Some(v) = read_u32_prop(cfb, prefix, pid, header) {
                 doc.item_fields
                     .push(("Status".to_string(), task_status_label(v).to_string()));
             }
         }
         if let Some(pid) = nameid.lid(&PSETID_TASK, 0x8102) {
-            if let Some(p) = read_double(cfb, pid) {
+            if let Some(p) = read_double(cfb, prefix, pid, header) {
                 doc.item_fields.push((
                     "% Complete".to_string(),
                     format!("{}", (p * 100.0).round() as i64),
@@ -637,7 +570,7 @@ fn read_item_fields(
             (0x3A1B, "Home Phone"),
             (0x3A00, "Account"),
         ] {
-            if let Some(v) = read_string(cfb, "", pid, codepage) {
+            if let Some(v) = read_string(cfb, prefix, pid, codepage) {
                 doc.item_fields.push((label.to_string(), v));
             }
         }
@@ -664,30 +597,52 @@ pub fn extract_document_bytes(bytes: &[u8]) -> Result<MsgDocument, String> {
         return Err("Not an Outlook .msg file (no MAPI property streams found)".to_string());
     }
 
-    let codepage = resolve_codepage(&mut cfb);
+    let nameid = super::nameid::parse(&mut cfb);
+    let unstated = CodePages {
+        strings: 1252,
+        html: 1252,
+    };
+    extract_message(&mut cfb, "", 32, &nameid, unstated, 0)
+}
+
+/// How far embedded messages are followed.
+const MAX_EMBEDDED_DEPTH: usize = 3;
+
+/// The message in the storage `prefix` (`""` for the file's own), whose
+/// property stream has a `header`-byte header.
+fn extract_message(
+    cfb: &mut Cfb<'_>,
+    prefix: &str,
+    header: usize,
+    nameid: &super::nameid::NameIdMap,
+    outer: CodePages,
+    depth: usize,
+) -> Result<MsgDocument, String> {
+    let pages = code_pages(cfb, prefix, header, outer);
+    let codepage = pages.strings;
     let mut doc = MsgDocument {
-        message_class: read_string(&mut cfb, "", PID_MESSAGE_CLASS, codepage)
+        message_class: read_string(cfb, prefix, PID_MESSAGE_CLASS, codepage)
             .unwrap_or_else(|| "IPM.Note".to_string()),
-        subject: read_string(&mut cfb, "", PID_SUBJECT, codepage),
-        conversation_topic: read_string(&mut cfb, "", PID_CONVERSATION_TOPIC, codepage),
-        sent_date: read_date(&mut cfb, PID_CLIENT_SUBMIT_TIME),
-        received_date: read_date(&mut cfb, PID_MESSAGE_DELIVERY_TIME),
-        importance: read_u32_prop(&mut cfb, "", PID_IMPORTANCE, 32)
+        subject: read_string(cfb, prefix, PID_SUBJECT, codepage),
+        conversation_topic: read_string(cfb, prefix, PID_CONVERSATION_TOPIC, codepage),
+        sent_date: read_date_at(cfb, prefix, PID_CLIENT_SUBMIT_TIME, header),
+        received_date: read_date_at(cfb, prefix, PID_MESSAGE_DELIVERY_TIME, header),
+        importance: read_u32_prop(cfb, prefix, PID_IMPORTANCE, header)
             .map(|v| importance_label(v).to_string()),
-        body: read_body(&mut cfb, "", codepage)?,
+        body: read_body(cfb, prefix, pages)?,
         ..Default::default()
     };
 
     // From (name + best-available email).
-    let from_name = read_string(&mut cfb, "", PID_SENDER_NAME, codepage);
+    let from_name = read_string(cfb, prefix, PID_SENDER_NAME, codepage);
     // PidTagSenderSmtpAddress is SMTP by definition; PidTagSenderEmailAddress
     // is only an address when the addr-type says so. (#47)
-    let sender_addr_type = read_string(&mut cfb, "", PID_SENDER_ADDRTYPE, codepage);
-    let from_email = usable_email(None, read_string(&mut cfb, "", PID_SENDER_SMTP, codepage))
+    let sender_addr_type = read_string(cfb, prefix, PID_SENDER_ADDRTYPE, codepage);
+    let from_email = usable_email(None, read_string(cfb, prefix, PID_SENDER_SMTP, codepage))
         .or_else(|| {
             usable_email(
                 sender_addr_type.as_deref(),
-                read_string(&mut cfb, "", PID_SENDER_EMAIL, codepage),
+                read_string(cfb, prefix, PID_SENDER_EMAIL, codepage),
             )
         });
     doc.from = match (from_name, from_email) {
@@ -698,28 +653,27 @@ pub fn extract_document_bytes(bytes: &[u8]) -> Result<MsgDocument, String> {
     };
 
     // Recipients: prefer the real recipient table; fall back to display strings.
-    read_recipients(&mut cfb, codepage, &mut doc);
+    read_recipients(cfb, prefix, codepage, &mut doc);
     if doc.to.is_empty() {
-        if let Some(to) = read_string(&mut cfb, "", PID_DISPLAY_TO, codepage) {
+        if let Some(to) = read_string(cfb, prefix, PID_DISPLAY_TO, codepage) {
             doc.to.push(to);
         }
     }
     if doc.cc.is_empty() {
-        if let Some(cc) = read_string(&mut cfb, "", PID_DISPLAY_CC, codepage) {
+        if let Some(cc) = read_string(cfb, prefix, PID_DISPLAY_CC, codepage) {
             doc.cc.push(cc);
         }
     }
     if doc.bcc.is_empty() {
-        if let Some(bcc) = read_string(&mut cfb, "", PID_DISPLAY_BCC, codepage) {
+        if let Some(bcc) = read_string(cfb, prefix, PID_DISPLAY_BCC, codepage) {
             doc.bcc.push(bcc);
         }
     }
 
     // Item-type-specific fields (appointment/contact/task) via the named-property map.
-    let nameid = super::nameid::parse(&mut cfb);
-    read_item_fields(&mut cfb, &nameid, codepage, &mut doc);
+    read_item_fields(cfb, nameid, codepage, prefix, header, &mut doc);
 
-    read_attachments(&mut cfb, codepage, 0, &mut doc)?;
+    read_attachments(cfb, prefix, nameid, pages, depth, &mut doc)?;
 
     Ok(doc)
 }
@@ -727,9 +681,15 @@ pub fn extract_document_bytes(bytes: &[u8]) -> Result<MsgDocument, String> {
 /// Assemble the extracted document into markdown for the Markdown chunker.
 /// Bodies are Markdown already (`read_body`); every other field is text.
 pub fn document_to_markdown(doc: &MsgDocument) -> String {
+    markdown_at(doc, 1)
+}
+
+/// [`document_to_markdown`] with the subject at `heading_level`.
+fn markdown_at(doc: &MsgDocument, heading_level: usize) -> String {
     let mut out = String::new();
     if let Some(subject) = &doc.subject {
-        out.push_str(&format!("# {}\n\n", literal(subject)));
+        let hashes = "#".repeat(heading_level);
+        out.push_str(&format!("{hashes} {}\n\n", literal(subject)));
     }
 
     let mut hdr: Vec<String> = Vec::new();

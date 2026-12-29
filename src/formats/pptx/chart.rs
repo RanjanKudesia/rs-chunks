@@ -156,6 +156,7 @@ pub fn parse_chart_xml(xml_bytes: &[u8]) -> Vec<Vec<String>> {
             Ok(Event::Text(ref e)) if in_v => {
                 text.push_str(e.decode().unwrap_or_default().as_ref());
             }
+            Ok(Event::CData(ref e)) if in_v => text.push_str(&String::from_utf8_lossy(e)),
             Ok(Event::End(ref e)) => match local_name(e.name()).as_slice() {
                 b"v" if in_v => {
                     in_v = false;
@@ -275,6 +276,7 @@ pub fn parse_chart_title(xml_bytes: &[u8]) -> Option<String> {
             Ok(Event::Text(e)) if in_text => {
                 title.push_str(e.decode().unwrap_or_default().as_ref())
             }
+            Ok(Event::CData(e)) if in_text => title.push_str(&String::from_utf8_lossy(&e)),
             Ok(Event::End(e)) => match local_name(e.name()).as_slice() {
                 b"title" => break,
                 b"t" | b"v" => in_text = false,

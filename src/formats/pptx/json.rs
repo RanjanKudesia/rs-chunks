@@ -201,6 +201,7 @@ impl Builder {
                                 .iter()
                                 .filter(|c| !c.h_merge && !c.v_merge)
                                 .map(|c| Cell {
+                                    hidden: false,
                                     text: c.text.clone(),
                                     kind: None,
                                     colspan: c.grid_span.max(1),
@@ -271,6 +272,7 @@ impl Builder {
                         cells: cells
                             .iter()
                             .map(|t| Cell {
+                                hidden: false,
                                 text: t.clone(),
                                 kind: None,
                                 colspan: 1,

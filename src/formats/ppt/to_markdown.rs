@@ -16,16 +16,32 @@ pub(super) fn to_markdown_with_images(
 pub(super) fn to_markdown_with_images_bytes(
     bytes: &[u8],
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
-    let stream = super::cfb_reader::read_powerpoint_document_stream(bytes)?;
-    let slides = super::text_extractor::extract_slides(&stream);
+    // The paragraphs `to_markdown` renders, each slide's images after its text.
+    let (text, _) = super::structural::load_ppt_paragraphs_bytes(bytes)?;
     let images = super::images::extract_ppt_images_bytes(bytes).unwrap_or_default();
 
+    let slides = text
+        .iter()
+        .filter_map(|p| p.page_index)
+        .chain(images.iter().filter_map(|i| i.slide_idx))
+        .max()
+        .map_or(0, |last| last + 1);
     let mut paragraphs: Vec<DocParagraph> = Vec::new();
-    for (idx, slide) in slides.into_iter().enumerate() {
-        let mut slide_paras = slide;
-        for img in images.iter().filter(|i| i.slide_idx == Some(idx)) {
-            slide_paras.push(image_paragraph(&img.hash_name));
-        }
+    for idx in 0..slides {
+        let mut slide_paras: Vec<DocParagraph> = text
+            .iter()
+            .filter(|p| p.page_index == Some(idx) && p.paragraph_type != ParagraphType::PageBreak)
+            .cloned()
+            .collect();
+        let notes = slide_paras
+            .iter()
+            .position(|p| p.notes)
+            .unwrap_or(slide_paras.len());
+        let pictures = images.iter().filter(|i| i.slide_idx == Some(idx));
+        slide_paras.splice(
+            notes..notes,
+            pictures.map(|img| image_paragraph(&img.hash_name)),
+        );
         if slide_paras.is_empty() {
             continue;
         }
@@ -36,6 +52,7 @@ pub(super) fn to_markdown_with_images_bytes(
             None,
         ));
     }
+    paragraphs.extend(text.iter().filter(|p| p.page_index.is_none()).cloned());
     for img in images.iter().filter(|i| i.slide_idx.is_none()) {
         paragraphs.push(image_paragraph(&img.hash_name));
     }

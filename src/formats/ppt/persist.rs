@@ -26,15 +26,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::records::{parse_header, RecordHeader, REC_VER_CONTAINER};
+use super::records::{
+    parse_header, RecordHeader, REC_VER_CONTAINER, RT_NOTES_CONTAINER, RT_SLIDE_CONTAINER,
+    RT_SLIDE_LIST_WITH_TEXT, RT_SLIDE_PERSIST_ATOM, SLWT_INSTANCE_NOTES, SLWT_INSTANCE_SLIDES,
+};
 
 const RT_CURRENT_USER_ATOM: u16 = 0x0FF6;
 const RT_USER_EDIT_ATOM: u16 = 0x0FF5;
 const RT_PERSIST_DIRECTORY: u16 = 0x1772;
 const RT_DOCUMENT_CONTAINER: u16 = 0x03E8;
-const RT_SLIDE_CONTAINER: u16 = 0x03EE;
-const RT_SLIDE_LIST_WITH_TEXT: u16 = 0x0FF0;
-const RT_SLIDE_PERSIST_ATOM: u16 = 0x03F3;
+const RT_SLIDE_ATOM: u16 = 0x03EF;
 
 /// `headerToken` of an unencrypted deck. Anything else (including the
 /// encrypted token) falls back — this layer never decrypts.
@@ -49,8 +50,12 @@ pub(super) enum LiveModel {
     Persist {
         /// Body range of the live `DocumentContainer` (0x03E8).
         document_body: (usize, usize),
-        /// Live `SlideContainer` (0x03EE) offsets, in PRESENTATION order.
-        slide_offsets: Vec<usize>,
+        /// One entry per live slide, in PRESENTATION order: the offset of its
+        /// `SlideContainer` (0x03EE), `None` when the persist id does not
+        /// resolve (its outline text is still live).
+        slide_offsets: Vec<Option<usize>>,
+        /// Parallel to `slide_offsets`: the slide's `NotesContainer` offset.
+        notes_offsets: Vec<Option<usize>>,
     },
     /// Entry point missing or unusable: callers scan the whole stream, which
     /// is byte-for-byte the pre-liveness behaviour.
@@ -169,39 +174,60 @@ fn try_resolve(stream: &[u8], current_user: Option<&[u8]>) -> Option<LiveModel> 
     let document_body = (dh.body_start, dh.body_end);
 
     // Live slides: the SLWT (instance 0) inside the live document, in array
-    // order. A persistIdRef of 0 or one missing from the map means "skip", not
-    // an error; a resolved offset must actually be a SlideContainer.
-    let mut slide_offsets = Vec::new();
-    if let Some(slwt) = find_in(
-        stream,
-        document_body.0,
-        document_body.1,
-        RT_SLIDE_LIST_WITH_TEXT,
-        Some(super::records::SLWT_INSTANCE_SLIDES),
-        0,
-    ) {
+    // order, and the notes list (instance 2), which maps notes ids to notes
+    // pages. A persistIdRef of 0 or one missing from the map is not an error;
+    // a resolved offset must actually be the right container.
+    let list = |instance: u16, want: u16| -> Vec<(Option<u32>, Option<usize>)> {
+        let mut out = Vec::new();
+        let Some(slwt) = find_in(
+            stream,
+            document_body.0,
+            document_body.1,
+            RT_SLIDE_LIST_WITH_TEXT,
+            Some(instance),
+            0,
+        ) else {
+            return out;
+        };
         let mut pos = slwt.body_start;
         while let Some((ch, next)) = parse_header(stream, pos, slwt.body_end) {
             if ch.rec_type == RT_SLIDE_PERSIST_ATOM {
-                if let Some(pid) = u32_at(stream, ch.body_start) {
-                    if pid != 0 {
-                        if let Some(&off) = persist.get(&pid) {
-                            if header_at(stream, off as usize, RT_SLIDE_CONTAINER).is_some() {
-                                slide_offsets.push(off as usize);
-                            }
-                        }
-                    }
-                }
+                let off = u32_at(stream, ch.body_start)
+                    .filter(|&pid| pid != 0)
+                    .and_then(|pid| persist.get(&pid))
+                    .map(|&off| off as usize)
+                    .filter(|&off| header_at(stream, off, want).is_some());
+                out.push((u32_at(stream, ch.body_start + 12), off));
             }
             if next <= pos {
                 break;
             }
             pos = next;
         }
-    }
+        out
+    };
+
+    let slide_offsets: Vec<Option<usize>> = list(SLWT_INSTANCE_SLIDES, RT_SLIDE_CONTAINER)
+        .into_iter()
+        .map(|(_, off)| off)
+        .collect();
+    let notes: HashMap<u32, usize> = list(SLWT_INSTANCE_NOTES, RT_NOTES_CONTAINER)
+        .into_iter()
+        .filter_map(|(id, off)| Some((id?, off?)))
+        .collect();
+    // SlideAtom.notesIdRef names the slide's notes page.
+    let notes_offsets = slide_offsets
+        .iter()
+        .map(|off| {
+            let h = header_at(stream, (*off)?, RT_SLIDE_CONTAINER)?;
+            let atom = find_in(stream, h.body_start, h.body_end, RT_SLIDE_ATOM, None, 0)?;
+            notes.get(&u32_at(stream, atom.body_start + 16)?).copied()
+        })
+        .collect();
 
     Some(LiveModel::Persist {
         document_body,
         slide_offsets,
+        notes_offsets,
     })
 }

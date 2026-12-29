@@ -199,6 +199,14 @@ fn without_fraction(date: &str) -> String {
     }
 }
 
+/// One XML part of an ODF package held in memory.
+pub(super) fn part(data: &[u8], name: &str) -> Option<String> {
+    read_part(
+        &mut crate::formats::zip_limits::open(Cursor::new(data), "").ok()?,
+        name,
+    )
+}
+
 /// `meta.xml` properties of an ODF package held in memory.
 pub(crate) fn properties(data: &[u8]) -> Metadata {
     crate::formats::zip_limits::open(Cursor::new(data), "")

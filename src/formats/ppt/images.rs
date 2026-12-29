@@ -162,6 +162,7 @@ pub fn extract_ppt_images_bytes(bytes: &[u8]) -> Result<Vec<PptImage>, String> {
         super::persist::LiveModel::Persist {
             document_body,
             slide_offsets,
+            ..
         } => (document_body.0, document_body.1, Some(slide_offsets)),
         super::persist::LiveModel::Fallback => (0, doc_stream.len(), None),
     };
@@ -173,13 +174,13 @@ pub fn extract_ppt_images_bytes(bytes: &[u8]) -> Result<Vec<PptImage>, String> {
         Some(offsets) => {
             // Live, presentation-ordered slide containers only.
             for &off in offsets {
-                if let Some((h, _)) =
+                let mut pibs = Vec::new();
+                if let Some((h, _)) = off.and_then(|off| {
                     super::records::parse_header(&doc_stream, off, doc_stream.len())
-                {
-                    let mut pibs = Vec::new();
+                }) {
                     collect_pibs_in_container(&doc_stream, h.body_start, h.body_end, &mut pibs);
-                    slide_pibs.push(pibs);
                 }
+                slide_pibs.push(pibs);
             }
         }
         None => collect_slide_pibs(&doc_stream, 0, doc_stream.len(), &mut slide_pibs),

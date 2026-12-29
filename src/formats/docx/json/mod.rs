@@ -16,44 +16,12 @@ use crate::document::{Annotations, Document, Revision, SCHEMA};
 
 use super::block_api::parse_docx_blocks_rich;
 use super::docx_aux::read_zip_entry;
-use super::images_rels::{image_hash_name, parse_rels_targets, resolve_main_part};
+use super::images_rels::{image_hash_name, join, parse_rels_targets, rels_path, resolve_main_part};
 use super::to_markdown::parse_rels_xml;
 
 const MAX_PART: u64 = 10 * 1024 * 1024;
 /// Images are hashed to name them the way `list_images` does; cap each read.
 const MAX_IMAGE: u64 = 64 * 1024 * 1024;
-
-fn rels_path(main: &str) -> (String, String) {
-    let (dir, file) = main.rsplit_once('/').unwrap_or(("", main));
-    let rels = if dir.is_empty() {
-        format!("_rels/{file}.rels")
-    } else {
-        format!("{dir}/_rels/{file}.rels")
-    };
-    (dir.to_string(), rels)
-}
-
-/// Relationship target -> archive path, relative to the main part's folder.
-fn join(dir: &str, target: &str) -> String {
-    if let Some(abs) = target.strip_prefix('/') {
-        return abs.to_string();
-    }
-    let mut parts: Vec<&str> = if dir.is_empty() {
-        Vec::new()
-    } else {
-        dir.split('/').collect()
-    };
-    for seg in target.split('/') {
-        match seg {
-            ".." => {
-                parts.pop();
-            }
-            "." | "" => {}
-            s => parts.push(s),
-        }
-    }
-    parts.join("/")
-}
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let (mut blocks, pager, section_refs) = parse_docx_blocks_rich(bytes)?;

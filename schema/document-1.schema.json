@@ -191,6 +191,10 @@
         "ruby": {
           "type": "string",
           "description": "The phonetic reading printed above text (furigana, pinyin). Not part of the block's text."
+        },
+        "hidden": {
+          "const": true,
+          "description": "Word only: text formatted as hidden."
         }
       },
       "required": [
@@ -221,6 +225,10 @@
     "cell": {
       "type": "object",
       "properties": {
+        "hidden": {
+          "const": true,
+          "description": "Word only: some of the cell's text is formatted as hidden."
+        },
         "text": {
           "type": "string"
         },

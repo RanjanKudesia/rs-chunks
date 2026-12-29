@@ -2,16 +2,18 @@
 
 mod changes;
 pub mod container;
+mod extras;
 pub mod text;
 
 use crate::chunk::Chunk;
+use crate::document::{Annotations, Comment, Document, HeaderFooter};
 use crate::error::{ChunkError, Result};
+use crate::formats::docx;
 use crate::formats::md::common::{decode_body, MdBlockType};
 use crate::formats::pipeline::{self, Loaded};
 use crate::options::ChunkOptions;
 use crate::shared::{cover, widen};
 use container::{load as load_container, parse_meta, OdfKind};
-use text::content_to_markdown;
 
 fn kind_for(file_path: &str) -> Result<OdfKind> {
     let lower = file_path.to_ascii_lowercase();
@@ -26,9 +28,8 @@ fn kind_for(file_path: &str) -> Result<OdfKind> {
     }
 }
 
-fn load(file_path: &str) -> Result<Loaded> {
-    let bytes = std::fs::read(file_path).map_err(ChunkError::Io)?;
-    load_bytes(&bytes, file_path)
+fn read(file_path: &str) -> Result<Vec<u8>> {
+    std::fs::read(file_path).map_err(ChunkError::Io)
 }
 
 /// No-filesystem entry (wasm/browser). `filename` routes `.odt` vs `.odp`.
@@ -41,8 +42,9 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    chunk_odp(
-        &load_bytes(data, filename)?,
+    chunk_loaded(
+        data,
+        filename,
         mode,
         window_size,
         overlap,
@@ -51,8 +53,69 @@ pub fn chunk_from_bytes(
     )
 }
 
+fn chunk_loaded(
+    data: &[u8],
+    filename: &str,
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    let file = load_tracked(data, filename)?;
+    let mut chunks = chunk_odp(
+        &file.loaded,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    stamp_running(&mut chunks, mode, &file.annotations);
+    Ok(chunks)
+}
+
+/// The header and footer go where DOCX puts them: in the structural chunks'
+/// metadata.
+fn stamp_running(chunks: &mut [Chunk], mode: &str, a: &Annotations) {
+    if !matches!(mode, "default" | "structural") {
+        return;
+    }
+    for (key, parts) in [("header_text", &a.headers), ("footer_text", &a.footers)] {
+        let Some(text) = parts.iter().find(|h| h.kind == "default" && !h.unused) else {
+            continue;
+        };
+        let text = docx::cut_running(text.text.clone());
+        for c in chunks.iter_mut() {
+            c.metadata[key] = serde_json::json!(text);
+        }
+    }
+}
+
+/// The body between the header and footer lines and the comment section.
+fn surround(body: String, a: &Annotations) -> String {
+    let shown = |parts: &[HeaderFooter]| {
+        let used: Vec<HeaderFooter> = parts.iter().filter(|h| !h.unused).cloned().collect();
+        docx::header_line(&used)
+    };
+    docx::with_surrounds(
+        &shown(&a.headers),
+        &shown(&a.footers),
+        &docx::comment_lines(&a.comments),
+        body,
+    )
+}
+
+pub fn markdown_from_document(doc: &Document) -> String {
+    surround(
+        crate::formats::md::lower::body(&doc.blocks),
+        &doc.annotations,
+    )
+}
+
 pub fn to_markdown_from_bytes(data: &[u8], filename: &str) -> Result<String> {
-    Ok(load_bytes(data, filename)?.markdown)
+    let file = load_tracked(data, filename)?;
+    Ok(surround(file.loaded.markdown, &file.annotations))
 }
 
 /// `pipeline::chunk` plus the slide identity `.odp` needs. `.odt` has no
@@ -181,19 +244,40 @@ fn slide_number_of(text: &str) -> Option<u64> {
     text.strip_prefix("Slide ")?.trim().parse().ok()
 }
 
-fn load_bytes(bytes: &[u8], filename: &str) -> Result<Loaded> {
-    Ok(load_tracked(bytes, filename)?.0)
+/// Each tracked change (or comment) and the byte of the markdown it sits at.
+type At<T> = Vec<(T, Option<usize>)>;
+
+struct File {
+    /// The body: what the chunk modes read.
+    loaded: Loaded,
+    changes: At<crate::document::Revision>,
+    comments: At<Comment>,
+    /// Headers, footers and comments.
+    annotations: Annotations,
 }
 
-/// Each tracked change and the byte of the markdown it sits at.
-type Changes = Vec<(crate::document::Revision, Option<usize>)>;
-
-fn load_tracked(bytes: &[u8], filename: &str) -> Result<(Loaded, Changes)> {
+fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
     let kind = kind_for(filename)?;
-    let container = load_container(bytes, kind).map_err(ChunkError::Parse)?;
-    let (markdown, slide_count, changes) =
-        content_to_markdown(&container.content_xml, kind, &container.image_names)
+    let mut container = load_container(bytes, kind).map_err(ChunkError::Parse)?;
+    let ((markdown, slide_count, changes), found) =
+        text::walk(&container.content_xml, kind, &container.image_names)
             .map_err(ChunkError::Parse)?;
+    for image in found.images {
+        if !container.images.iter().any(|(n, _)| *n == image.0) {
+            container.images.push(image);
+        }
+    }
+    let (mut headers, mut footers) = container::part(bytes, "styles.xml")
+        .map(|x| extras::master_text(&x))
+        .unwrap_or_default();
+    let declared = |text| HeaderFooter {
+        kind: "default".into(),
+        section: None,
+        text,
+        unused: false,
+    };
+    headers.extend(found.headers.into_iter().map(declared));
+    footers.extend(found.footers.into_iter().map(declared));
     let meta = container
         .meta_xml
         .as_deref()
@@ -216,7 +300,18 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<(Loaded, Changes)> {
         records: None,
         ids: Default::default(),
     };
-    Ok((loaded, changes))
+    let annotations = Annotations {
+        headers,
+        footers,
+        comments: found.comments.iter().map(|(c, _)| c.clone()).collect(),
+        ..Annotations::default()
+    };
+    Ok(File {
+        loaded,
+        changes,
+        comments: found.comments,
+        annotations,
+    })
 }
 
 pub fn chunk(
@@ -227,8 +322,9 @@ pub fn chunk(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    chunk_odp(
-        &load(file_path)?,
+    chunk_loaded(
+        &read(file_path)?,
+        file_path,
         mode,
         window_size,
         overlap,
@@ -238,8 +334,9 @@ pub fn chunk(
 }
 
 pub fn chunk_with_options(file_path: &str, opts: &ChunkOptions) -> Result<Vec<Chunk>> {
-    chunk_odp(
-        &load(file_path)?,
+    chunk_loaded(
+        &read(file_path)?,
+        file_path,
         pipeline::mode_str(opts.mode)?,
         opts.window_size,
         opts.overlap,
@@ -256,8 +353,9 @@ pub fn chunk_with_images(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
-    pipeline::chunk_with_images(
-        &load(file_path)?,
+    chunk_with_images_from_bytes(
+        &read(file_path)?,
+        file_path,
         mode,
         window_size,
         overlap,
@@ -267,12 +365,11 @@ pub fn chunk_with_images(
 }
 
 pub fn to_markdown(file_path: &str) -> Result<String> {
-    Ok(load(file_path)?.markdown)
+    to_markdown_from_bytes(&read(file_path)?, file_path)
 }
 
 pub fn to_markdown_with_images(file_path: &str) -> Result<crate::chunk::MarkdownWithImages> {
-    let l = load(file_path)?;
-    Ok((l.markdown, crate::formats::pipeline::dedup_images(l.images)))
+    to_markdown_with_images_from_bytes(&read(file_path)?, file_path)
 }
 
 /// No-filesystem `chunk_with_images` (wasm/browser).
@@ -285,22 +382,28 @@ pub fn chunk_with_images_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<crate::chunk::ChunksWithImages> {
-    pipeline::chunk_with_images(
-        &load_bytes(data, filename)?,
+    let file = load_tracked(data, filename)?;
+    let (mut chunks, images) = pipeline::chunk_with_images(
+        &file.loaded,
         mode,
         window_size,
         overlap,
         sentences_per_chunk,
         paragraphs_per_page,
-    )
+    )?;
+    stamp_running(&mut chunks, mode, &file.annotations);
+    Ok((chunks, images))
 }
 
 pub fn to_markdown_with_images_from_bytes(
     data: &[u8],
     filename: &str,
 ) -> Result<crate::chunk::MarkdownWithImages> {
-    let l = load_bytes(data, filename)?;
-    Ok((l.markdown, crate::formats::pipeline::dedup_images(l.images)))
+    let file = load_tracked(data, filename)?;
+    Ok((
+        surround(file.loaded.markdown, &file.annotations),
+        crate::formats::pipeline::dedup_images(file.loaded.images),
+    ))
 }
 
 pub fn stream(
@@ -325,8 +428,15 @@ pub fn stream(
 
 /// The structured document (`get_json`): see `formats::pipeline_json`.
 pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::document::Document> {
-    let (loaded, changes) = load_tracked(data, filename)?;
+    let File {
+        loaded,
+        changes,
+        comments,
+        annotations,
+    } = load_tracked(data, filename)?;
     let mut doc = crate::formats::pipeline_json::document("odt", &loaded, &[]);
+    doc.annotations.headers = annotations.headers;
+    doc.annotations.footers = annotations.footers;
     // Where each block starts in the markdown, its sources joined.
     let mut end = 0;
     let ends: Vec<(usize, usize)> = doc
@@ -337,16 +447,34 @@ pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::docu
             (end, b.common().id)
         })
         .collect();
+    let block_at = |at: Option<usize>| {
+        let at = at?;
+        let i = ends.partition_point(|&(end, _)| end <= at);
+        ends.get(i).map(|&(_, id)| id)
+    };
     doc.annotations.revisions = changes
         .into_iter()
         .map(|(r, at)| crate::document::Revision {
-            block: at.and_then(|at| {
-                let i = ends.partition_point(|&(end, _)| end <= at);
-                ends.get(i).map(|&(_, id)| id)
-            }),
+            block: block_at(at),
             ..r
         })
         .collect();
+    doc.annotations.comments = comments
+        .into_iter()
+        .map(|(c, at)| Comment {
+            blocks: block_at(at).into_iter().collect(),
+            ..c
+        })
+        .collect();
+    let place: std::collections::HashMap<usize, usize> = (0..)
+        .zip(&doc.blocks)
+        .map(|(i, b)| (b.common().id, i))
+        .collect();
+    for c in &doc.annotations.comments {
+        for i in c.blocks.iter().filter_map(|id| place.get(id)) {
+            doc.blocks[*i].common_mut().comments.push(c.id.clone());
+        }
+    }
     // The typed fields come from `meta.xml`; what chunk metadata reports stays
     // in `custom`, and outranks a user-defined property of the same name.
     let mut meta = container::properties(data);
@@ -387,12 +515,14 @@ pub fn chunk_document(
             map.insert("creator".into(), serde_json::json!(creator));
         }
     }
-    chunk_odp(
+    let mut chunks = chunk_odp(
         &loaded,
         mode,
         window_size,
         overlap,
         sentences_per_chunk,
         paragraphs_per_page,
-    )
+    )?;
+    stamp_running(&mut chunks, mode, &doc.annotations);
+    Ok(chunks)
 }

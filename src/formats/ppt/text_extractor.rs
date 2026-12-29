@@ -3,8 +3,8 @@
 // and Markdown stack can be reused unchanged.
 //
 // Primary source is the Document container's SlideListWithText with
-// recInstance == 0 (the *slides* list, in presentation order; instances 1 and 2
-// are master / notes and are ignored). Each slide is delimited by a
+// recInstance == 0 (the *slides* list, in presentation order; instance 1 is the
+// masters, instance 2 the notes pages). Each slide is delimited by a
 // SlidePersistAtom (0x03F3); each text run is preceded by a TextHeaderAtom
 // (0x0F9F) whose txType marks titles.
 //
@@ -13,11 +13,9 @@
 //     ListItem (PowerPoint body placeholders are bulleted lists), giving real
 //     Markdown bullets. Single-paragraph bodies stay prose.
 //   * Freeform (non-placeholder) text boxes live only in each slide's drawing
-//     (Escher 0xF00D); after building the SLWT slides we merge in any Escher
-//     text not already present, deduplicated, so nothing is dropped.
-//   * Slides are kept in SLWT (presentation) order; the Escher merge is matched
-//     by slide index and skipped if the counts disagree, so it can never
-//     misattribute text.
+//     (Escher 0xF00D); the persist directory names each slide's own drawing,
+//     and its text not already in the outline is added to that slide.
+//   * Speaker notes follow, from the slide's notes page.
 //
 // A PageBreak paragraph is inserted between slides.
 
@@ -152,57 +150,83 @@ pub fn extract_slides(stream: &[u8]) -> Vec<Vec<DocParagraph>> {
 /// `0x03EE`-shaped records reachable only via the master list) from being
 /// emitted as slides, a defect no record-type filter could cure.
 ///
-/// `Fallback` reproduces the old behaviour byte-for-byte, on purpose: a
-/// readable-but-odd `.ppt` must not become an unreadable one.
+/// Each `SlidePersistAtom` of the slide list is one slide: its outline text,
+/// then whatever else its own drawing holds, then its speaker notes. The list
+/// keeps text-free slides, so the two sources cannot drift apart.
+///
+/// `Fallback` scans the whole stream, on purpose: a readable-but-odd `.ppt`
+/// must not become an unreadable one.
 pub(super) fn extract_slides_live(
     stream: &[u8],
     live: &super::persist::LiveModel,
 ) -> Vec<Vec<DocParagraph>> {
+    split_unplaced(stream, live).0
+}
+
+/// The slides, and any drawing text that no slide could be matched to.
+fn split_unplaced(
+    stream: &[u8],
+    live: &super::persist::LiveModel,
+) -> (Vec<Vec<DocParagraph>>, Vec<DocParagraph>) {
     let mut slides: Vec<Vec<DocParagraph>> = Vec::new();
+    let mut unplaced: Vec<DocParagraph> = Vec::new();
+    let mut escher: Vec<Vec<String>> = Vec::new();
+    let mut notes: &[Option<usize>] = &[];
     match live {
         super::persist::LiveModel::Persist {
             document_body,
             slide_offsets,
+            notes_offsets,
         } => {
             collect_slwt_slides(stream, document_body.0, document_body.1, &mut slides);
-            let mut escher: Vec<Vec<String>> = Vec::with_capacity(slide_offsets.len());
-            for &off in slide_offsets {
-                let mut raw = Vec::new();
-                if let Some((h, _)) = parse_header(stream, off, stream.len()) {
-                    collect_text_strings(stream, h.body_start, h.body_end, &mut raw);
-                }
-                escher.push(raw);
-            }
-            if slides.is_empty() {
-                for raw in escher {
-                    slides.push(build_slide_paragraphs(&raw));
-                }
-            } else if escher.len() == slides.len() {
-                for (slide, raw) in slides.iter_mut().zip(escher.iter()) {
-                    merge_freeform(slide, raw);
-                }
-            }
+            escher = slide_offsets
+                .iter()
+                .map(|off| off.map_or_else(Vec::new, |off| container_text(stream, off)))
+                .collect();
+            notes = notes_offsets;
         }
         super::persist::LiveModel::Fallback => {
             collect_slwt_slides(stream, 0, stream.len(), &mut slides);
-            if slides.is_empty() {
-                let mut escher: Vec<Vec<String>> = Vec::new();
-                collect_escher_slides(stream, 0, stream.len(), &mut escher);
-                for raw in escher {
-                    slides.push(build_slide_paragraphs(&raw));
-                }
-            } else {
-                let mut escher: Vec<Vec<String>> = Vec::new();
-                collect_escher_slides(stream, 0, stream.len(), &mut escher);
-                if escher.len() == slides.len() {
-                    for (slide, raw) in slides.iter_mut().zip(escher.iter()) {
-                        merge_freeform(slide, raw);
-                    }
-                }
-            }
+            collect_escher_slides(stream, 0, stream.len(), &mut escher);
         }
     }
-    slides
+    if slides.iter().all(Vec::is_empty) && (slides.is_empty() || slides.len() == escher.len()) {
+        slides = escher
+            .iter()
+            .map(|raw| build_slide_paragraphs(raw))
+            .collect();
+    } else if escher.len() == slides.len() {
+        for (slide, raw) in slides.iter_mut().zip(&escher) {
+            merge_freeform(slide, raw);
+        }
+    } else {
+        // No way to say which drawing is which slide: keep the text, unplaced.
+        let mut all: Vec<DocParagraph> = slides.iter().flatten().cloned().collect();
+        let known = all.len();
+        merge_freeform(&mut all, &escher.concat());
+        unplaced = all.split_off(known);
+    }
+    for (slide, off) in slides.iter_mut().zip(notes) {
+        let lines: Vec<String> = off
+            .map_or_else(Vec::new, |off| container_text(stream, off))
+            .iter()
+            .flat_map(|raw| split_runs(raw))
+            .filter(|p| !is_noise_paragraph(p))
+            .collect();
+        if !lines.is_empty() {
+            slide.push(DocParagraph::notes(&lines.join("\n"), None));
+        }
+    }
+    (slides, unplaced)
+}
+
+/// The raw text atoms of the container at `off`.
+fn container_text(stream: &[u8], off: usize) -> Vec<String> {
+    let mut raw = Vec::new();
+    if let Some((h, _)) = parse_header(stream, off, stream.len()) {
+        collect_text_strings(stream, h.body_start, h.body_end, &mut raw);
+    }
+    raw
 }
 
 pub fn extract_paragraphs(stream: &[u8]) -> Vec<DocParagraph> {
@@ -214,7 +238,7 @@ pub(super) fn extract_paragraphs_live(
     stream: &[u8],
     live: &super::persist::LiveModel,
 ) -> Vec<DocParagraph> {
-    let slides = extract_slides_live(stream, live);
+    let (slides, unplaced) = split_unplaced(stream, live);
 
     // Flatten with PageBreak separators between non-empty slides.
     //
@@ -237,6 +261,7 @@ pub(super) fn extract_paragraphs_live(
             Some(slide_index),
         ));
     }
+    out.extend(unplaced);
     while matches!(
         out.last().map(|p| &p.paragraph_type),
         Some(ParagraphType::PageBreak)
@@ -293,21 +318,23 @@ fn build_slide_paragraphs(raw: &[String]) -> Vec<DocParagraph> {
     build_slide_from_runs(&runs)
 }
 
-/// Append Escher paragraphs whose normalized text is not already present.
+/// Append the drawing's paragraphs that the slide does not already hold. Each
+/// one the slide holds accounts for one in the drawing, so two shapes with the
+/// same words both come out.
 fn merge_freeform(slide: &mut Vec<DocParagraph>, escher_raw: &[String]) {
-    let mut seen: std::collections::HashSet<String> =
-        slide.iter().map(|p| norm(&p.content)).collect();
+    let mut held: std::collections::HashMap<String, usize> = Default::default();
+    for p in slide.iter() {
+        *held.entry(norm(&p.content)).or_default() += 1;
+    }
     for raw in escher_raw {
         for para in split_runs(raw) {
             if is_noise_paragraph(&para) {
                 continue;
             }
-            let key = norm(&para);
-            if key.is_empty() || seen.contains(&key) {
-                continue;
+            match held.get_mut(&norm(&para)) {
+                Some(n) if *n > 0 => *n -= 1,
+                _ => slide.push(DocParagraph::plain(para, ParagraphType::Normal, None)),
             }
-            seen.insert(key);
-            slide.push(DocParagraph::plain(para, ParagraphType::Normal, None));
         }
     }
 }
@@ -354,11 +381,8 @@ fn parse_slwt_children(data: &[u8], start: usize, end: usize, slides: &mut Vec<V
     let mut started = false;
 
     let flush = |runs: &mut Vec<Run>, slides: &mut Vec<Vec<DocParagraph>>| {
-        let slide = build_slide_from_runs(runs);
+        slides.push(build_slide_from_runs(runs));
         runs.clear();
-        if !slide.is_empty() {
-            slides.push(slide);
-        }
     };
 
     while let Some((hdr, next)) = parse_header(data, pos, end) {
@@ -387,7 +411,9 @@ fn parse_slwt_children(data: &[u8], start: usize, end: usize, slides: &mut Vec<V
         }
         pos = next;
     }
-    flush(&mut runs, slides);
+    if started || !runs.is_empty() {
+        flush(&mut runs, slides);
+    }
 }
 
 /// Collect raw text per SlideContainer drawing (in document order).

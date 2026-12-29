@@ -80,6 +80,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
                         cells: l
                             .split('|')
                             .map(|c| Cell {
+                                hidden: false,
                                 text: c.trim().to_string(),
                                 kind: None,
                                 colspan: 1,

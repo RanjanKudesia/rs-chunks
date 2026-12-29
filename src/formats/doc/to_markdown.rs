@@ -1,4 +1,4 @@
-use super::text_extractor::{DocParagraph, ParagraphType};
+use super::text_extractor::{DocParagraph, ParagraphType, NOTES_LABEL};
 use crate::formats::md::inline::escape_block_start;
 
 /// Render a paragraph list to Markdown. Shared by `.doc` and `.ppt`, both of
@@ -7,6 +7,11 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
     let mut rendered: Vec<String> = Vec::new();
 
     for p in paragraphs {
+        if p.notes {
+            let text = p.content.trim_start_matches(NOTES_LABEL);
+            rendered.push(format!("> **Notes:** {}", text.replace('\n', " ")));
+            continue;
+        }
         match p.paragraph_type {
             ParagraphType::PageBreak => rendered.push("\n\n---\n\n".to_string()),
             ParagraphType::Heading(level) => {

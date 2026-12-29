@@ -101,11 +101,8 @@ impl Source {
                 aux.footer_text = running(&footers);
             }
             Needs::Markdown => {
-                let rels = read_zip_entry(
-                    &mut archive,
-                    "word/_rels/document.xml.rels",
-                    MAX_AUX_XML_BYTES,
-                )?;
+                let (_, rels) = super::images_rels::rels_path(&main_part(&mut archive));
+                let rels = read_zip_entry(&mut archive, &rels, MAX_AUX_XML_BYTES)?;
                 aux.hyperlinks = rels
                     .as_deref()
                     .map(super::to_markdown::parse_rels_xml)
@@ -129,9 +126,12 @@ fn read_sections(
     archive: &mut ZipArchive<Cursor<&[u8]>>,
     refs: &[super::sections::SectionRefs],
 ) -> (Vec<HeaderFooter>, Vec<HeaderFooter>) {
-    let main = super::images_rels::resolve_main_part(archive)
-        .unwrap_or_else(|| "word/document.xml".into());
+    let main = main_part(archive);
     super::sections::resolve(archive, &main, refs)
+}
+
+fn main_part(archive: &mut ZipArchive<Cursor<&[u8]>>) -> String {
+    super::images_rels::resolve_main_part(archive).unwrap_or_else(|| "word/document.xml".into())
 }
 
 /// The first section's default header or footer, if it has one.
@@ -142,7 +142,7 @@ pub(super) fn running(parts: &[HeaderFooter]) -> Option<String> {
         .map(|h| h.text.clone())
 }
 
-pub(super) fn comment_lines(
+pub(crate) fn comment_lines(
     comments: &[crate::document::Comment],
 ) -> Vec<(Option<String>, String)> {
     comments
@@ -152,7 +152,7 @@ pub(super) fn comment_lines(
 }
 
 /// Markdown's header (or footer) line: every one, in document order, deduped.
-pub(super) fn header_line(headers: &[HeaderFooter]) -> String {
+pub(crate) fn header_line(headers: &[HeaderFooter]) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for h in headers {
         if !parts.contains(&h.text.as_str()) {

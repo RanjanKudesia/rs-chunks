@@ -163,6 +163,9 @@ struct State {
     tc_para: Option<String>,
     in_tc_t: bool,
     tc_t_buf: String,
+    /// How much readable content has been seen; decides which branch of an
+    /// `mc:AlternateContent` stands.
+    read: usize,
 }
 
 impl State {
@@ -174,12 +177,19 @@ impl State {
                 w.hidden =
                     attr(e, b"show").is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"))
             }
-            b"chart" => w
-                .chart_rids
-                .extend(attr(e, b"id").filter(|v| !v.is_empty())),
-            b"relIds" => w
-                .diagram_rids
-                .extend(attr(e, b"dm").filter(|v| !v.is_empty())),
+            b"chart" => {
+                if let Some(rid) = attr(e, b"id").filter(|v| !v.is_empty()) {
+                    // The newer `cx:` charts are not read: their picture is.
+                    self.read += usize::from(!e.name().as_ref().starts_with(b"cx:"));
+                    w.chart_rids.push(rid);
+                }
+            }
+            b"relIds" => {
+                if let Some(rid) = attr(e, b"dm").filter(|v| !v.is_empty()) {
+                    self.read += 1;
+                    w.diagram_rids.push(rid);
+                }
+            }
             b"ph" if self.sp_depth > 0 && !self.sp_ph_checked => {
                 self.sp_ph_checked = true;
                 if let Some(t) = attr(e, b"type") {
@@ -217,11 +227,13 @@ impl State {
             b"cNvPr" if self.in_pic => self.pic_alt = picture_alt(e),
             b"blip" if self.in_pic => {
                 if let Some(rid) = attr(e, b"embed").filter(|v| !v.is_empty()) {
+                    self.read += 1;
                     self.pic_rid = Some(rid);
                 }
             }
             b"blip" if self.in_bg => {
                 if let Some(rid) = attr(e, b"embed").filter(|v| !v.is_empty()) {
+                    self.read += 1;
                     self.bg_rid = Some(rid);
                 }
             }
@@ -329,6 +341,7 @@ impl State {
 
     /// An equation, as a run of its own.
     fn math(&mut self, text: String) {
+        self.read += 1;
         if let Some(p) = self.tc_para.as_mut() {
             p.push_str(&text);
         } else if let Some(p) = self.para.as_mut() {
@@ -340,6 +353,9 @@ impl State {
     }
 
     fn text(&mut self, s: &str) {
+        if (self.in_t || self.in_tc_t) && !s.is_empty() {
+            self.read += 1;
+        }
         if self.in_t {
             self.t_buf.push_str(s);
         }
@@ -446,6 +462,8 @@ pub(super) fn walk(xml: &[u8]) -> Result<Walked, String> {
     let mut buf = Vec::new();
     let mut st = State::default();
     let mut w = Walked::default();
+    // `st.read` as each open `mc:AlternateContent` was entered.
+    let mut alternates: Vec<usize> = Vec::new();
     loop {
         let mut spill = String::new();
         let mut is_entity = false;
@@ -455,13 +473,29 @@ pub(super) fn walk(xml: &[u8]) -> Result<Walked, String> {
             {
                 st.math(crate::formats::omml::linear(&mut reader)?);
             }
-            Ok(Event::Start(ref e)) => st.start(local(e.name().as_ref()), e, &mut w),
+            Ok(Event::Start(ref e)) => match local(e.name().as_ref()) {
+                b"AlternateContent" => alternates.push(st.read),
+                // A later branch says the same thing again: take it only when
+                // the earlier ones held nothing we can read.
+                b"Choice" | b"Fallback" if alternates.last().is_some_and(|&n| n != st.read) => {
+                    let mut skipped = Vec::new();
+                    reader
+                        .read_to_end_into(e.name(), &mut skipped)
+                        .map_err(|e| format!("XML parse error in slide: {e}"))?;
+                }
+                name => st.start(name, e, &mut w),
+            },
             Ok(Event::Empty(ref e)) => st.empty(local(e.name().as_ref()), e, &mut w),
             // One `<a:t>` arrives as several events around entity references;
             // concatenate verbatim, trim once at `</a:t>`.
             Ok(Event::Text(ref e)) => st.text(&e.decode().unwrap_or_default()),
             Ok(Event::CData(ref e)) => st.text(&String::from_utf8_lossy(e.as_ref())),
-            Ok(Event::End(ref e)) => st.end(local(e.name().as_ref()), &mut w),
+            Ok(Event::End(ref e)) => match local(e.name().as_ref()) {
+                b"AlternateContent" => {
+                    alternates.pop();
+                }
+                name => st.end(name, &mut w),
+            },
             Ok(Event::Eof) => break,
             Err(e) => return Err(format!("XML parse error in slide: {e}")),
             _ => {}

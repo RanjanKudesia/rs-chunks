@@ -175,6 +175,7 @@ fn cell(c: &Data) -> Cell {
         Data::Error(_) => Some("error"),
     };
     Cell {
+        hidden: false,
         text: cell_to_string(c),
         kind: kind.map(str::to_string),
         colspan: 1,

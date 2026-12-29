@@ -10,11 +10,7 @@ use std::io::Cursor;
 use quick_xml::events::Event as XmlEvent;
 use quick_xml::Reader as XmlReader;
 
-use super::common::{
-    docx_heading_level, image_placeholder, parse_rels_xml_images, DocxBlock, DocxBlockKind,
-};
-use super::structural::read_zip_entry;
-use super::structural_model::MAX_DOCX_AUX_XML_BYTES;
+use super::common::{docx_heading_level, image_placeholder, DocxBlock, DocxBlockKind};
 
 // ── _rels/document.xml.rels parser ───────────────────────────────────────────
 
@@ -303,22 +299,31 @@ pub(super) fn markdown_from_source(src: &Source) -> String {
     let body = blocks_to_markdown(&src.blocks, &src.aux, &mut |_, alt| {
         format!("{}\n\n", image_placeholder(alt))
     });
-    with_surrounds(&src.aux, body)
+    surround(&src.aux, body)
+}
+
+fn surround(aux: &Aux, body: String) -> String {
+    with_surrounds(&aux.md_header, &aux.md_footer, &aux.md_comments, body)
 }
 
 /// The body between what stands around it: the header line above; below, the
 /// footer line and then each comment with its author.
-fn with_surrounds(aux: &Aux, body: String) -> String {
+pub(crate) fn with_surrounds(
+    header: &str,
+    footer: &str,
+    comments: &[(Option<String>, String)],
+    body: String,
+) -> String {
     let quote = |line: &str| (!line.is_empty()).then(|| format!("> {line}"));
-    let comments = aux.md_comments.iter().filter_map(|(author, text)| {
+    let comments = comments.iter().filter_map(|(author, text)| {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let by = author.as_ref().map_or(String::new(), |a| format!(" ({a})"));
         (!text.is_empty()).then(|| format!("> **Comment{by}:** {text}"))
     });
-    quote(&aux.md_header)
+    quote(header)
         .into_iter()
         .chain((!body.is_empty()).then_some(body))
-        .chain(quote(&aux.md_footer))
+        .chain(quote(footer))
         .chain(comments)
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -337,14 +342,7 @@ pub(super) fn to_markdown_with_images(
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
     let src = Source::from_bytes(bytes, Needs::Markdown)?;
     let mut archive = crate::formats::zip_limits::open(Cursor::new(bytes), "Not a valid DOCX zip")?;
-    let image_rids_map = read_zip_entry(
-        &mut archive,
-        "word/_rels/document.xml.rels",
-        MAX_DOCX_AUX_XML_BYTES,
-    )?
-    .as_deref()
-    .map(parse_rels_xml_images)
-    .unwrap_or_default();
+    let image_rids_map = super::images_rels::image_rids(&mut archive);
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
     let mut seen = crate::formats::zip_limits::Pictures::default();
     let body = blocks_to_markdown(&src.blocks, &src.aux, &mut |rid, alt| {
@@ -362,5 +360,5 @@ pub(super) fn to_markdown_with_images(
             None => format!("{}\n\n", image_placeholder(alt)),
         }
     });
-    Ok((with_surrounds(&src.aux, body), image_out))
+    Ok((surround(&src.aux, body), image_out))
 }

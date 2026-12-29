@@ -41,7 +41,32 @@ pub(super) use super::block_model::{
 #[allow(unused_imports)]
 pub(super) use super::images_rels::{
     collect_image_chunks_from_items, image_hash_name, image_placeholder,
-    open_docx_archive_with_rids, parse_rels_xml_images, text_with_image_marker,
+    open_docx_archive_with_rids, text_with_image_marker,
 };
 #[allow(unused_imports)]
 pub(super) use super::xml_text::{collapse_whitespace, qname_eq};
+use std::collections::HashSet;
+
+/// The structured-document ids of the blocks that hold hidden text.
+pub(super) fn hidden_ids(blocks: &[DocxBlock]) -> HashSet<usize> {
+    blocks
+        .iter()
+        .filter(|b| b.hidden)
+        .map(|b| b.json_id)
+        .collect()
+}
+
+/// `has_hidden_text` on every text chunk that takes from one of `hidden`.
+pub(super) fn mark_hidden(chunks: &mut [crate::chunk::Chunk], hidden: &HashSet<usize>) {
+    for c in chunks.iter_mut().filter(|c| c.content_type != "image") {
+        let held = c.metadata["blocks"].as_array().is_some_and(|ids| {
+            ids.iter().any(|id| {
+                id.as_u64()
+                    .is_some_and(|id| hidden.contains(&(id as usize)))
+            })
+        });
+        if held {
+            c.metadata["has_hidden_text"] = true.into();
+        }
+    }
+}

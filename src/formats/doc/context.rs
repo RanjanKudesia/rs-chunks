@@ -86,6 +86,9 @@ pub(crate) struct Positioned {
     pub json_id: usize,
 }
 
+/// The `json_id` of text no block holds (speaker notes).
+pub(crate) const NO_BLOCK: usize = usize::MAX;
+
 /// Walk the paragraph list once, resolving each paragraph's position.
 pub(crate) fn position(paragraphs: Vec<DocParagraph>) -> Vec<Positioned> {
     let mut tracker = SectionTracker::default();
@@ -95,7 +98,10 @@ pub(crate) fn position(paragraphs: Vec<DocParagraph>) -> Vec<Positioned> {
         .map(|paragraph| {
             tracker.observe(&paragraph);
             let context = tracker.context_for(&paragraph);
-            let json_id = if paragraph.paragraph_type == ParagraphType::ListItem {
+            let json_id = if paragraph.notes {
+                list = None;
+                NO_BLOCK
+            } else if paragraph.paragraph_type == ParagraphType::ListItem {
                 let id = *list.get_or_insert_with(|| {
                     next += 1;
                     next - 1

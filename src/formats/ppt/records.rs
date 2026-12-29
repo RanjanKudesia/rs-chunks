@@ -22,6 +22,7 @@ pub const RT_TEXT_BYTES_ATOM: u16 = 0x0FA8; // Latin-1 text
 /// recInstance value of the SlideListWithText that holds slide (not master /
 /// notes) text. master = 1, notes = 2.
 pub const SLWT_INSTANCE_SLIDES: u16 = 0;
+pub const SLWT_INSTANCE_NOTES: u16 = 2;
 
 // txType values from a TextHeaderAtom that denote title text.
 pub const TX_TYPE_TITLE: u32 = 0;

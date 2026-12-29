@@ -31,6 +31,8 @@ pub(super) struct StyleDef {
     pub outline: Option<u32>,
     /// `(numId, ilvl)` when the style itself applies list numbering.
     pub numbering: Option<(u32, u8)>,
+    /// `w:vanish`: the style hides its text.
+    pub vanish: Option<bool>,
 }
 
 #[derive(Debug, Default)]
@@ -53,6 +55,11 @@ fn attr(e: &quick_xml::events::BytesStart<'_>, name: &[u8]) -> Option<String> {
         let local = k.rsplit(|b| *b == b':').next().unwrap_or(k);
         (local == name).then(|| crate::entities::decode_attr(&a))
     })
+}
+
+/// An OOXML on/off property: on unless its value says otherwise.
+pub(super) fn on_off(val: Option<&str>) -> bool {
+    !matches!(val, Some("0" | "false" | "off"))
 }
 
 /// "heading 3" -> 3. Built-in names are stored in English, lower case, in
@@ -129,6 +136,11 @@ impl Styles {
                         d.outline = val(&e).and_then(|v| v.trim().parse().ok());
                     }
                 }
+                b"vanish" => {
+                    if let Some((_, d)) = cur.as_mut() {
+                        d.vanish = Some(on_off(val(&e).as_deref()));
+                    }
+                }
                 b"numId" if cur.is_some() => num_id = val(&e).and_then(|v| v.trim().parse().ok()),
                 b"ilvl" if cur.is_some() => {
                     ilvl = val(&e).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
@@ -160,6 +172,18 @@ impl Styles {
         // Not inherited: only the style's own name can make it a title.
         let own = self.0.get(id)?.name.as_deref()?;
         own.trim().eq_ignore_ascii_case("title").then_some(1)
+    }
+
+    /// Whether the style, or the one it is based on, hides its text.
+    pub(super) fn vanish(&self, id: &str) -> Option<bool> {
+        let mut def = self.0.get(id)?;
+        for _ in 0..MAX_CHAIN {
+            if def.vanish.is_some() {
+                break;
+            }
+            def = self.0.get(def.based_on.as_deref()?)?;
+        }
+        def.vanish
     }
 
     /// `(numId, ilvl)` a style applies through its chain, if any.

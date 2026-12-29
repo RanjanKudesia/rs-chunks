@@ -23,6 +23,7 @@ pub(crate) fn document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<
                 cells: r
                     .iter()
                     .map(|t| Cell {
+                        hidden: false,
                         text: t.clone(),
                         kind: None,
                         colspan: 1,

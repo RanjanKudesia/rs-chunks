@@ -1,6 +1,10 @@
 //! PPTX zip-archive access and speaker-notes lookup.
 
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
+
+use quick_xml::events::Event;
+use quick_xml::Reader;
 use zip::ZipArchive;
 
 // ── Archive helpers ───────────────────────────────────────────────────────────
@@ -24,8 +28,14 @@ pub fn read_zip_entry(archive: &mut PptxArchive, name: &str) -> Result<Vec<u8>, 
     Ok(buf)
 }
 
-/// Returns sorted (slide_number, zip_entry_name) pairs — layouts and masters excluded.
-pub fn collect_slide_names(archive: &PptxArchive) -> Vec<(usize, String)> {
+/// (slide_number, zip_entry_name) pairs in presentation order: `p:sldIdLst`
+/// through its relationships. A deck that names no slide that way is read by
+/// part name, layouts and masters excluded.
+pub fn collect_slide_names(archive: &mut PptxArchive) -> Vec<(usize, String)> {
+    let listed = listed_slides(archive);
+    if !listed.is_empty() {
+        return (1..).zip(listed).collect();
+    }
     let mut slides: Vec<(usize, String)> = (0..archive.len())
         .filter_map(|i| {
             let name = archive.name_for_index(i)?.ok()?.to_string();
@@ -34,6 +44,61 @@ pub fn collect_slide_names(archive: &PptxArchive) -> Vec<(usize, String)> {
         .collect();
     slides.sort_by_key(|(n, _)| *n);
     slides
+}
+
+/// The slide parts `p:sldIdLst` names, in its order.
+fn listed_slides(archive: &mut PptxArchive) -> Vec<String> {
+    let targets: HashMap<String, String> =
+        elements(archive, "ppt/_rels/presentation.xml.rels", b"Relationship")
+            .into_iter()
+            .filter_map(|mut a| {
+                let target = a.remove("Target")?;
+                let part = match target.strip_prefix('/') {
+                    Some(absolute) => absolute.to_string(),
+                    None => resolve_relative_path("ppt", &target),
+                };
+                Some((a.remove("Id")?, part))
+            })
+            .collect();
+    // A section list's `sldId` carries no `r:id`, so it adds nothing.
+    let mut seen = HashSet::new();
+    elements(archive, "ppt/presentation.xml", b"sldId")
+        .into_iter()
+        .filter_map(|a| {
+            let (_, rid) = a.iter().find(|(k, _)| k.ends_with(":id"))?;
+            targets.get(rid).cloned()
+        })
+        .filter(|part| archive.index_for_name(part).is_some() && seen.insert(part.clone()))
+        .collect()
+}
+
+/// The attributes of every element with this local name in an XML part.
+fn elements(archive: &mut PptxArchive, part: &str, name: &[u8]) -> Vec<HashMap<String, String>> {
+    let Ok(xml) = read_zip_entry(archive, part) else {
+        return Vec::new();
+    };
+    let mut reader = Reader::from_reader(xml.as_slice());
+    let mut buf = Vec::new();
+    let mut out = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buf) {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) if e.local_name().as_ref() == name => {
+                out.push(
+                    e.attributes()
+                        .flatten()
+                        .map(|a| {
+                            let key = String::from_utf8_lossy(a.key.as_ref()).into_owned();
+                            (key, crate::entities::decode_attr(&a))
+                        })
+                        .collect(),
+                );
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    out
 }
 
 fn parse_slide_number(name: &str) -> Option<usize> {

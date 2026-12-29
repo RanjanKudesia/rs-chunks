@@ -206,7 +206,7 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
 /// Far longer than any header that is printed on a page.
 const MAX_RUNNING_BYTES: usize = 16 << 10;
 
-fn cut_running(mut text: String) -> String {
+pub(crate) fn cut_running(mut text: String) -> String {
     let mut end = text.len().min(MAX_RUNNING_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
