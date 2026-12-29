@@ -180,6 +180,11 @@ fn image_of(tag: &str) -> HtmlImage {
 /// The `<img>`s of a piece of markup, each with whether text comes before it.
 fn images_in(html: &str) -> Vec<(HtmlImage, bool)> {
     let mut out = Vec::new();
+    // Most blocks hold none, and need no reading.
+    let img = |w: &[u8]| w[0] == b'<' && w.eq_ignore_ascii_case(b"<img");
+    if !html.as_bytes().windows(4).any(img) {
+        return out;
+    }
     let mut seen_text = false;
     let mut i = 0usize;
     while i < html.len() {
@@ -327,7 +332,7 @@ pub fn parse_tag_at(s: &str, start: usize) -> Option<ParsedTag> {
     while i < bytes.len() && bytes[i] != b'>' {
         let c = bytes[i];
         if after_equals && matches!(c, b'"' | b'\'') {
-            if let Some(len) = s[i + 1..].find(c as char) {
+            if let Some(len) = bytes[i + 1..].iter().position(|b| *b == c) {
                 i += len + 1;
             }
         }
@@ -626,6 +631,10 @@ fn breaks_line_when_loose(tag: &str) -> bool {
 /// markup as text.
 fn skip_non_element_markup(html: &str, at: usize) -> Option<usize> {
     let rest = html.get(at..)?;
+    // An opening tag, as most are.
+    if rest.as_bytes().get(1)?.is_ascii_alphabetic() {
+        return None;
+    }
     if let Some(body) = rest.strip_prefix("<!--") {
         return Some(match body.find("-->") {
             Some(k) => at + 4 + k + 3,

@@ -275,6 +275,13 @@ fn ooxml(part: impl Read, hidden: &mut Hidden) {
 fn ooxml_tags(xml: &[u8], hidden: &mut Hidden) {
     let mut seen = 0;
     for at in find(xml, b"hidden") {
+        // Some writers say on every row that it is not hidden.
+        if [&b"=\"0\""[..], b"=\"false\""]
+            .iter()
+            .any(|no| xml[at + 6..].starts_with(no))
+        {
+            continue;
+        }
         let start = xml[seen..at]
             .iter()
             .rposition(|&b| b == b'<' || b == b'>')

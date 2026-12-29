@@ -39,6 +39,10 @@ fn unspaced(c: char) -> bool {
 /// The byte past the sentence that the mark at `at` ends with no space needed,
 /// closing marks included.
 fn end_at(text: &str, at: usize) -> Option<usize> {
+    // No mark here is ASCII, and most text is.
+    if text.as_bytes().get(at)?.is_ascii() {
+        return None;
+    }
     let mark = text[at..].chars().next()?;
     if !ENDS.contains(&mark) && mark != '…' {
         return None;
