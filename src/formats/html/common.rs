@@ -4,6 +4,7 @@
 /// the HTML tag name (h1-h6), so `heading_level` is stored on every block
 /// without any heuristic detection.
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
 // Re-export shared utilities so strategy files can import from super::common.
 pub use crate::shared::{
@@ -306,14 +307,15 @@ pub fn html_metadata_with_path(
 // ── Tag parser ────────────────────────────────────────────────────────────────
 
 #[derive(Debug)]
-pub struct ParsedTag {
-    pub name: String,
+pub struct ParsedTag<'a> {
+    /// Lower case; borrowed where the page has it so, as most do.
+    pub name: Cow<'a, str>,
     pub is_closing: bool,
     pub is_self_closing: bool,
     pub end: usize,
 }
 
-pub fn parse_tag_at(s: &str, start: usize) -> Option<ParsedTag> {
+pub fn parse_tag_at(s: &str, start: usize) -> Option<ParsedTag<'_>> {
     let bytes = s.as_bytes();
     if start >= bytes.len() || bytes[start] != b'<' {
         return None;
@@ -331,7 +333,12 @@ pub fn parse_tag_at(s: &str, start: usize) -> Option<ParsedTag> {
     while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
         i += 1;
     }
-    let name = s[name_start..i].to_ascii_lowercase();
+    let written = &s[name_start..i];
+    let name = if written.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Owned(written.to_ascii_lowercase())
+    } else {
+        Cow::Borrowed(written)
+    };
     // A quoted value may hold a `>`: `<a title="a > b">`.
     let mut after_equals = false;
     while i < bytes.len() && bytes[i] != b'>' {
@@ -564,7 +571,7 @@ pub fn find_block_end(s: &str, from: usize, tag: &str) -> (usize, bool) {
         } else if stack.is_empty() && implicitly_closed_by(tag, &parsed.name) {
             return (i, false);
         } else if !parsed.is_self_closing && !is_void_element(&parsed.name) {
-            stack.push(parsed.name.clone());
+            stack.push(parsed.name.to_string());
         }
         i = parsed.end;
     }
@@ -824,7 +831,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                     region = inner;
                 }
                 open.push(Open {
-                    name: tag.name.clone(),
+                    name: tag.name.to_string(),
                     region,
                     sectioning,
                 });
@@ -901,8 +908,10 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
                 normalize_inline_text(&strip_tags(&inner, |_| true))
             };
             // A definition is a list item: marks alone are its text.
-            let marks = matches!(tag, "dd" | "dt") || holds_code(&inner);
-            if text.is_empty() || !marks && is_noise_text(&text) {
+            let noise = || {
+                is_noise_text(&text) && !matches!(tag, "dd" | "dt") && !holds_code(&inner)
+            };
+            if text.is_empty() || noise() {
                 None
             } else {
                 Some(text)
@@ -978,7 +987,7 @@ fn list_parts(html: &str, open: &mut usize, mut part: impl FnMut(&str, usize)) {
             i += 1;
             continue;
         };
-        if matches!(tag.name.as_str(), "ul" | "ol") {
+        if matches!(&*tag.name, "ul" | "ol") {
             part(&html[from..i], *open);
             from = tag.end;
             if tag.is_closing {
@@ -1111,7 +1120,7 @@ fn outside_cells(raw: &str) -> String {
         out.push_str(&rest[i..at]);
         let tag = parse_tag_at(&rest, at);
         i = tag.as_ref().map_or(at + 1, |t| t.end);
-        match tag.as_ref().map(|t| t.name.as_str()) {
+        match tag.as_ref().map(|t| &*t.name) {
             Some("table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "caption") => {
                 out.push_str("<br>")
             }
@@ -1534,7 +1543,15 @@ pub fn parse_page(input: &str) -> Vec<HtmlBlock> {
 
 /// `html` (without comments) with each `<svg>` cut down to its text, and each
 /// `<noscript>` emptied, or with `noscript` unwrapped.
-fn unshown(html: &str, noscript: bool) -> std::borrow::Cow<'_, str> {
+fn unshown(html: &str, noscript: bool) -> Cow<'_, str> {
+    // Most pages have neither, and need no reading.
+    let names = |w: &[u8]| {
+        w[0] == b'<'
+            && (w[1..4].eq_ignore_ascii_case(b"svg") || w[1..].eq_ignore_ascii_case(b"nosc"))
+    };
+    if !html.as_bytes().windows(5).any(names) {
+        return html.into();
+    }
     let mut out = String::new();
     // `html[..from]` is dealt with.
     let (mut from, mut i) = (0, 0);
@@ -1636,7 +1653,7 @@ pub fn remove_comments(input: &str) -> String {
         }
         let end = find_rawtext_end(input, tag.end, &tag.name);
         i = end.unwrap_or(input.len());
-        if matches!(tag.name.as_str(), "script" | "style") {
+        if matches!(&*tag.name, "script" | "style") {
             out.push_str(&input[from..tag.end]);
             // Its end tag stays.
             from = end.map_or(i, |end| {
