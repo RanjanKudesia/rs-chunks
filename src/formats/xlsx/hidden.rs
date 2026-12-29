@@ -766,10 +766,26 @@ fn xls(data: &[u8], out: &mut [Hidden], mut limits: Option<&mut Limits>) {
         .take_while(|&(id, _)| id != EOF)
         .filter(|&(id, _)| id == 0x0085)
         .filter_map(|(_, body)| le32(body, 0));
+    // Before BIFF8 the notes' bytes are in the workbook's code page
+    // (`CODEPAGE`; 0x8000 is the Mac's, 0x8001 Windows Latin).
+    let old = biff(&stream, 0)
+        .next()
+        .is_some_and(|(id, body)| id == BOF && le16(body, 0) != Some(0x0600));
+    let code_page = old.then(|| {
+        let page = biff(&stream, 0)
+            .take_while(|&(id, _)| id != EOF)
+            .find(|&(id, _)| id == 0x0042)
+            .and_then(|(_, body)| le16(body, 0));
+        crate::formats::ole_props::encoding_of(match page {
+            Some(0x8000) => 10000,
+            Some(0x8001) | None => 1252,
+            Some(page) => page as u16,
+        })
+    });
     for (at, hidden) in offsets.zip(out) {
         // A chart drawn on the sheet is a substream of its own inside it.
         let mut depth = 0usize;
-        let mut notes = comments::Biff::default();
+        let mut notes = comments::Biff::new(code_page);
         for (id, body) in biff(&stream, at) {
             if depth == 1 && limits.is_some() {
                 notes.record(id, body);
