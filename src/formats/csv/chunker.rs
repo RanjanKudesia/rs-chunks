@@ -41,8 +41,11 @@ pub(crate) fn first_row_is_header(first: &[String], data_rows: &[Vec<String>]) -
     if data_rows.is_empty() || first.is_empty() {
         return false;
     }
-    // Real headers label every column.
-    if first.iter().any(|c| c.trim().is_empty()) {
+    // An index column, or a spacer, may have no label. With one, the labels
+    // must be the greater part and none a number, or this is a data row with a
+    // value missing.
+    let blank = first.iter().filter(|c| c.trim().is_empty()).count();
+    if blank > 0 && (blank * 2 >= first.len() || first.iter().any(|c| looks_numeric(c))) {
         return false;
     }
     // A header cell that is itself a number is data.
@@ -55,7 +58,7 @@ pub(crate) fn first_row_is_header(first: &[String], data_rows: &[Vec<String>]) -
 
     for (col, head) in first.iter().enumerate() {
         let values: Vec<&String> = sample.iter().filter_map(|r| r.get(col)).collect();
-        if values.is_empty() {
+        if values.is_empty() || head.trim().is_empty() {
             continue;
         }
         let numeric = values.iter().filter(|v| looks_numeric(v)).count();

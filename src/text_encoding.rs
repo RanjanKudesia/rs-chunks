@@ -19,8 +19,8 @@
 //! UTF-8 BOM leaked into the first chunk (and into the first heading, where it
 //! broke heading detection).
 //!
-//! Detection order: BOM, then a UTF-16 sniff, then valid UTF-8, then EBCDIC, then
-//! a statistical guess among the 8-bit encodings.
+//! Detection order: BOM, then a UTF-16 sniff, then valid or mostly valid UTF-8,
+//! then EBCDIC, then a statistical guess among the 8-bit encodings.
 //! cp1252 is the usual guess rather than Latin-1 because it is what "ANSI" means
 //! in practice on the files this library actually sees, and it agrees with
 //! Latin-1 everywhere except 0x80–0x9F — where Latin-1 has unused control codes
@@ -40,6 +40,8 @@ pub enum DetectedEncoding {
     Utf8Bom,
     Utf16Le,
     Utf16Be,
+    Utf32Le,
+    Utf32Be,
     Cp037,
     Cp500,
     /// What the statistical detector concluded for an 8-bit document. This
@@ -58,6 +60,8 @@ impl DetectedEncoding {
             DetectedEncoding::Utf8Bom => "utf-8-bom",
             DetectedEncoding::Utf16Le => "utf-16le",
             DetectedEncoding::Utf16Be => "utf-16be",
+            DetectedEncoding::Utf32Le => "utf-32le",
+            DetectedEncoding::Utf32Be => "utf-32be",
             DetectedEncoding::Cp037 => "cp037",
             DetectedEncoding::Cp500 => "cp500",
             DetectedEncoding::Detected(enc) => enc.name(),
@@ -198,6 +202,13 @@ fn decode_raw(bytes: &[u8]) -> (String, DetectedEncoding) {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return (lossy_utf8(rest), DetectedEncoding::Utf8Bom);
     }
+    // Before UTF-16: the little-endian mark of UTF-32 starts with UTF-16's.
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE, 0, 0]) {
+        return (utf32(rest, u32::from_le_bytes), DetectedEncoding::Utf32Le);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0, 0, 0xFE, 0xFF]) {
+        return (utf32(rest, u32::from_be_bytes), DetectedEncoding::Utf32Be);
+    }
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
         return (
             UTF_16LE.decode(rest).0.into_owned(),
@@ -223,6 +234,11 @@ fn decode_raw(bytes: &[u8]) -> (String, DetectedEncoding) {
     }
     if let Ok(text) = std::str::from_utf8(bytes) {
         return (text.to_string(), DetectedEncoding::Utf8);
+    }
+    // A damaged byte or two does not make a UTF-8 file 8-bit text: replace
+    // them and keep the rest.
+    if mostly_utf8(bytes) {
+        return (lossy_utf8(bytes), DetectedEncoding::Utf8);
     }
     if let Some(cp500) = sniff_ebcdic(bytes) {
         let enc = if cp500 {
@@ -266,6 +282,32 @@ fn decode_raw(bytes: &[u8]) -> (String, DetectedEncoding) {
     )
 }
 
+/// Whether the file holds multi-byte UTF-8 sequences, over twice as many as it
+/// has bytes that are not UTF-8. In 8-bit text such a pair of bytes is chance,
+/// and stray high bytes far outnumber it.
+fn mostly_utf8(bytes: &[u8]) -> bool {
+    let (mut good, mut bad) = (0usize, 0usize);
+    for chunk in bytes.utf8_chunks() {
+        // A sequence's first byte is 11xxxxxx.
+        good += chunk.valid().bytes().filter(|b| *b >= 0xC0).count();
+        bad += chunk.invalid().len();
+    }
+    good > 2 * bad
+}
+
+/// UTF-32 after its mark; what is no character, and a cut-off end, become U+FFFD.
+fn utf32(bytes: &[u8], unit: fn([u8; 4]) -> u32) -> String {
+    bytes
+        .chunks(4)
+        .map(|c| {
+            c.try_into()
+                .ok()
+                .and_then(|c| char::from_u32(unit(c)))
+                .unwrap_or('\u{fffd}')
+        })
+        .collect()
+}
+
 fn lossy_utf8(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
@@ -298,7 +340,8 @@ fn lossy_utf8(bytes: &[u8]) -> String {
 pub(crate) fn to_utf8_bytes(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     let bom = bytes.starts_with(&[0xEF, 0xBB, 0xBF])
         || bytes.starts_with(&[0xFF, 0xFE])
-        || bytes.starts_with(&[0xFE, 0xFF]);
+        || bytes.starts_with(&[0xFE, 0xFF])
+        || bytes.starts_with(&[0, 0, 0xFE, 0xFF]);
     if !bom && !sniffs_utf16(bytes) && std::str::from_utf8(bytes).is_ok() {
         return std::borrow::Cow::Borrowed(bytes);
     }
@@ -451,6 +494,37 @@ mod tests {
             .map(|i| if i % 3 == 0 { 0 } else { 0xC3 })
             .collect();
         assert!(sniff_utf16(&bytes).is_none());
+    }
+
+    #[test]
+    fn one_bad_byte_leaves_a_utf8_file_utf8() {
+        let mut bytes = "café — naïve ".as_bytes().to_vec();
+        bytes.push(0xFF);
+        let (text, enc) = decode_text(&bytes);
+        assert_eq!(text, "café — naïve \u{fffd}");
+        assert_eq!(enc, DetectedEncoding::Utf8);
+        // As many bad bytes as sequences is 8-bit text, as before.
+        let (_, enc) = decode_text(b"\x93\xc3\xa9\x94 plain");
+        assert!(matches!(enc, DetectedEncoding::Detected(_)), "{enc:?}");
+    }
+
+    #[test]
+    fn utf32_with_bom_decodes_both_endiannesses() {
+        for le in [true, false] {
+            let bytes: Vec<u8> = "\u{feff}Héllo 𐍈\r\n"
+                .chars()
+                .flat_map(|c| {
+                    let c = u32::from(c);
+                    if le {
+                        c.to_le_bytes()
+                    } else {
+                        c.to_be_bytes()
+                    }
+                })
+                .collect();
+            assert_eq!(decode_text(&bytes).0, "Héllo 𐍈\n");
+            assert_eq!(&*to_utf8_bytes(&bytes), "Héllo 𐍈\r\n".as_bytes());
+        }
     }
 
     #[test]

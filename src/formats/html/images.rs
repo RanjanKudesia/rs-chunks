@@ -60,17 +60,16 @@ fn decode_data_uri(src: &str) -> Option<(Vec<u8>, &'static str)> {
 }
 
 /// Resolve a local file reference relative to the HTML file's parent directory.
-/// Returns (bytes, extension) or None if the path is remote, unsupported, or unreadable.
+/// Returns (bytes, extension) or None if the path is remote, unsupported,
+/// unreadable, or outside that directory. The document names the path, so it is
+/// compared after `canonicalize`: `..`, absolute paths and symlinks all resolve
+/// first.
 fn resolve_local_file(src: &str, html_dir: &Path) -> Option<(Vec<u8>, String)> {
     // Skip remote URLs and protocol-relative URLs.
     if src.starts_with("http://") || src.starts_with("https://") || src.starts_with("//") {
         return None;
     }
-    let img_path = if src.starts_with('/') {
-        Path::new(src).to_path_buf()
-    } else {
-        html_dir.join(src)
-    };
+    let img_path = html_dir.join(src);
     let ext = img_path
         .extension()
         .and_then(|e| e.to_str())
@@ -79,13 +78,18 @@ fn resolve_local_file(src: &str, html_dir: &Path) -> Option<(Vec<u8>, String)> {
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") {
         return None;
     }
-    let bytes = std::fs::read(&img_path).ok()?;
+    let real = std::fs::canonicalize(&img_path).ok()?;
+    if !real.starts_with(std::fs::canonicalize(html_dir).ok()?) {
+        return None;
+    }
+    let bytes = std::fs::read(real).ok()?;
     Some((bytes, ext))
 }
 
 /// Scan `html` for `<img>` tags and extract embedded / local images.
 ///
 /// - `file_path`: the path to the HTML file; used to resolve relative src URLs.
+///   Empty for in-memory input, which has no folder and so reads no files.
 /// - `image_out`: accumulator of `(hash_name, bytes)` pairs (deduplicated by hash).
 ///
 /// Returns one `HtmlImageInfo` per `<img>` whose `src` could be resolved
@@ -95,9 +99,14 @@ pub fn collect_html_images(
     file_path: &str,
     image_out: &mut crate::chunk::ExtractedImages,
 ) -> Vec<HtmlImageInfo> {
-    let html_dir = Path::new(file_path)
-        .parent()
-        .unwrap_or_else(|| Path::new("."));
+    // `a.html` has the parent "", which is the current folder.
+    let html_dir = Path::new(file_path).parent().map(|d| {
+        if d.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            d
+        }
+    });
     let mut result = Vec::new();
     let mut i = 0usize;
 
@@ -131,7 +140,7 @@ pub fn collect_html_images(
                 }
             }
         } else {
-            match resolve_local_file(&src, html_dir) {
+            match html_dir.and_then(|dir| resolve_local_file(&src, dir)) {
                 Some(pair) => pair,
                 None => {
                     i = tag_end;

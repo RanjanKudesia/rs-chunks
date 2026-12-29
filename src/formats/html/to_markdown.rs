@@ -1,4 +1,5 @@
 use super::common::{list_item, parse_html_blocks, remove_comments, HtmlBlockType};
+use crate::formats::md::common::fenced;
 use crate::formats::md::inline::{escape_block_start, literal};
 use crate::formats::md::list::MdList;
 
@@ -20,9 +21,7 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
             HtmlBlockType::Paragraph => {
                 escape_block_start(&literal(block.content.trim())).into_owned()
             }
-            HtmlBlockType::Code => {
-                format!("```\n{}\n```", block.content.trim_end())
-            }
+            HtmlBlockType::Code => fenced("", block.content.trim_end()),
             HtmlBlockType::List => {
                 let guarded = |text| escape_block_start(&literal(text)).into_owned();
                 let mut list = MdList::default();
@@ -81,12 +80,7 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
         }
     }
 
-    let mut result = parts.join("\n\n");
-    while result.contains("\n\n\n") {
-        result = result.replace("\n\n\n", "\n\n");
-    }
-
-    result.trim().to_string()
+    parts.join("\n\n").trim().to_string()
 }
 
 pub(crate) fn html_to_markdown_str(html: &str) -> String {

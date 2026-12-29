@@ -305,3 +305,39 @@ fn an_escaped_block_start_reads_back_as_a_paragraph() {
         assert_eq!(blocks[0]["text"], text, "{md:?}");
     }
 }
+
+#[test]
+fn a_fence_closes_only_as_commonmark_says() {
+    let source = "````md\n```\n# not a heading\n```\n````\n\n```a``` is inline\n\n# Real\n\n```\nx\n```py\ny\n```\n";
+    let doc = md::to_document_from_bytes(source.as_bytes()).unwrap();
+    let code: Vec<&str> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::Code { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(code, ["```\n# not a heading\n```", "x\n```py\ny"]);
+    assert!(doc
+        .blocks
+        .iter()
+        .any(|b| matches!(b, Block::Heading { text, .. } if text == "Real")));
+    let chunks = md::chunk_document(&doc, "default", 3, 1, 3, 15).unwrap();
+    let from_file =
+        chunks_rs::get_chunks_from_bytes(source.as_bytes(), "a.md", "default", 3, 1, 3, 15)
+            .unwrap();
+    assert_eq!(
+        chunks.iter().map(|c| &c.content).collect::<Vec<_>>(),
+        from_file.iter().map(|c| &c.content).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_fence_inside_notebook_code_does_not_end_the_cell() {
+    let nb = "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"cell_type\":\"code\",\"metadata\":{},\"execution_count\":1,\"source\":[\"s = \\\"\\\"\\\"\\n\",\"```\\n\",\"# not a heading\\n\",\"\\\"\\\"\\\"\"],\"outputs\":[]}]}";
+    let chunks =
+        chunks_rs::get_chunks_from_bytes(nb.as_bytes(), "a.ipynb", "default", 3, 1, 3, 15).unwrap();
+    assert_eq!(chunks.len(), 1, "{chunks:?}");
+    assert!(chunks[0].content.contains("# not a heading\n\"\"\""));
+}

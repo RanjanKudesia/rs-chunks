@@ -399,6 +399,34 @@ pub(crate) fn parse_markdown_blocks_unbounded(text: &str) -> Vec<MdBlock> {
     read_blocks(text, false)
 }
 
+/// The length of the backtick fence `line` opens: three or more, and no other
+/// backtick after them, which would make it inline code.
+pub(crate) fn fence_opened(line: &str) -> Option<usize> {
+    let line = line.trim();
+    let info = line.trim_start_matches('`');
+    let run = line.len() - info.len();
+    (run >= 3 && !info.contains('`')).then_some(run)
+}
+
+/// Whether `line` closes a fence of `open` backticks: at least as many, and no
+/// info string.
+pub(crate) fn closes_fence(line: &str, open: usize) -> bool {
+    let line = line.trim();
+    line.len() >= open && line.bytes().all(|b| b == b'`')
+}
+
+/// `text` as a fenced code block whose fence no line of it closes.
+pub(crate) fn fenced(language: &str, text: &str) -> String {
+    let inside = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| closes_fence(l, 3))
+        .map(str::len)
+        .max();
+    let fence = "`".repeat(inside.map_or(3, |n| n + 1));
+    format!("{fence}{language}\n{text}\n{fence}")
+}
+
 /// The reader. `loose_lists`: a blank line need not end a list ([`goes_on`]).
 /// Only for a `.md` document: markdown the other formats assemble sets their
 /// records and cells apart with blank lines, which must stay apart.
@@ -415,16 +443,17 @@ pub(crate) fn read_blocks(text: &str, loose_lists: bool) -> Vec<MdBlock> {
     let mut list: Vec<String> = Vec::new();
     let mut table: Vec<String> = Vec::new();
     let mut code: Vec<String> = Vec::new();
-    let mut in_code_fence = false;
+    // The length of the open fence.
+    let mut fence: Option<usize> = None;
 
     while i < lines.len() {
         let line = lines[i];
         let trimmed = line.trim_end();
         let compact = trimmed.trim();
 
-        if in_code_fence {
+        if let Some(open) = fence {
             code.push(trimmed.to_string());
-            if compact.starts_with("```") {
+            if closes_fence(compact, open) {
                 blocks.push(MdBlock {
                     block_type: MdBlockType::Code,
                     content: code.join("\n").trim().to_string(),
@@ -432,15 +461,15 @@ pub(crate) fn read_blocks(text: &str, loose_lists: bool) -> Vec<MdBlock> {
                     source: 0,
                 });
                 code.clear();
-                in_code_fence = false;
+                fence = None;
             }
             i += 1;
             continue;
         }
 
-        if compact.starts_with("```") {
+        if let Some(open) = fence_opened(compact) {
             flush_text_blocks(&mut blocks, &mut paragraph, &mut list, &mut table);
-            in_code_fence = true;
+            fence = Some(open);
             code.push(trimmed.to_string());
             i += 1;
             continue;

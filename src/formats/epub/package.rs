@@ -82,7 +82,9 @@ fn parse_toc(xml: &[u8]) -> Vec<(String, String)> {
     let mut anchor_href: Option<String> = None;
 
     loop {
-        match reader.read_event_into(&mut buf) {
+        // Entity references arrive as their own event; fold them back into text.
+        let mut spill = String::new();
+        match read_event_folding_entities!(reader, &mut buf, &mut spill) {
             Ok(Event::Eof) | Err(_) => break,
             Ok(Event::Start(ref e)) | Ok(Event::Empty(ref e)) => {
                 match local_name(e.name()).as_slice() {
@@ -203,14 +205,6 @@ fn resolve_href(base_dir: &str, href: &str) -> String {
     parts.join("/")
 }
 
-fn unescape_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-}
-
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -282,9 +276,10 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
     let mut spine_idrefs: Vec<String> = Vec::new();
 
     let mut reader = XmlReader::from_reader(opf.as_slice());
-    reader.config_mut().trim_text(true);
     let mut buf = Vec::new();
     let mut cur_meta: Option<Vec<u8>> = None; // which dc:* element we're inside
+                                              // Its text so far: an entity reference splits it into several events.
+    let mut value = String::new();
     loop {
         // Entity references arrive as their own event; fold them back into text.
         let mut spill = String::new();
@@ -299,6 +294,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
                     b"title" | b"language" | b"creator" | b"identifier" | b"publisher"
                     | b"contributor" | b"subject" => {
                         cur_meta = Some(name);
+                        value.clear();
                     }
                     b"item" => {
                         if let (Some(id), Some(href)) = (attr(e, b"id"), attr(e, b"href")) {
@@ -335,11 +331,17 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
                     _ => {}
                 }
             }
-            Ok(Event::Text(t)) => {
-                if let Some(m) = &cur_meta {
-                    let text = unescape_entities(&String::from_utf8_lossy(t.as_ref()))
-                        .trim()
-                        .to_string();
+            // References arrive already resolved: decoding again would turn a
+            // written "&amp;amp;" into "&".
+            Ok(Event::Text(t)) if cur_meta.is_some() => {
+                value.push_str(&String::from_utf8_lossy(t.as_ref()));
+            }
+            Ok(Event::CData(t)) if cur_meta.is_some() => {
+                value.push_str(&String::from_utf8_lossy(t.as_ref()));
+            }
+            Ok(Event::End(_)) => {
+                if let Some(m) = cur_meta.take() {
+                    let text = value.trim().to_string();
                     if !text.is_empty() {
                         let slot = match m.as_slice() {
                             b"title" => &mut pkg.title,
@@ -370,7 +372,6 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
                     }
                 }
             }
-            Ok(Event::End(_)) => cur_meta = None,
             _ => {}
         }
         buf.clear();

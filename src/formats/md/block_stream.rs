@@ -21,7 +21,7 @@
 //! `feeding_a_document_in_pieces_matches_parsing_it_whole` checks it against the
 //! corpus at every possible split rather than taking the argument on trust.
 
-use super::common::{parse_blocks_from, MdBlock};
+use super::common::{closes_fence, fence_opened, parse_blocks_from, MdBlock};
 
 /// Accumulates markdown text and yields blocks as they become complete.
 #[derive(Default)]
@@ -74,14 +74,19 @@ impl BlockStream {
 /// Byte offset just past the last blank line that is not inside a code fence,
 /// or 0 if there is none.
 pub(crate) fn resume_point(text: &str) -> usize {
-    let mut in_fence = false;
+    let mut fence: Option<usize> = None;
     let (mut cut, mut offset) = (0usize, 0usize);
     for line in text.split_inclusive('\n') {
         let compact = line.trim();
-        if compact.starts_with("```") {
-            in_fence = !in_fence;
-        } else if compact.is_empty() && !in_fence && line.ends_with('\n') {
-            cut = offset + line.len();
+        match fence {
+            Some(open) if closes_fence(compact, open) => fence = None,
+            Some(_) => {}
+            None => {
+                fence = fence_opened(compact);
+                if compact.is_empty() && line.ends_with('\n') {
+                    cut = offset + line.len();
+                }
+            }
         }
         offset += line.len();
     }

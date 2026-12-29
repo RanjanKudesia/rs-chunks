@@ -154,3 +154,29 @@ fn an_address_header_keeps_its_brackets() {
     assert!(text.contains("Cy <cy@example.com>"), "{text}");
     assert!(md.contains("**From:** Ann \\<ann@example.com>"), "{md}");
 }
+
+#[test]
+fn a_part_read_as_the_body_is_not_also_an_attachment() {
+    let markdown = |content: &str| {
+        let raw = format!("From: a@b.c\nMIME-Version: 1.0\nContent-Type: {content}");
+        chunks_rs::get_markdown_from_bytes(raw.as_bytes(), "a.eml").unwrap()
+    };
+    for (content, text) in [
+        // A boundary no line matches, one never closed, and a body that
+        // mail-parser files as an attachment.
+        (
+            "multipart/mixed; boundary=A\n\n--B\n\nkept\n--B--\n",
+            "kept",
+        ),
+        ("multipart/mixed; boundary=A\n\n--A\n\nkept\n", "kept"),
+        ("text/enriched\n\n<bold>kept</bold>\n", "kept"),
+    ] {
+        let got = markdown(content);
+        assert_eq!(got.matches(text).count(), 1, "{got:?}");
+        assert!(!got.contains("## Attachments"), "{got:?}");
+    }
+    // A named file stays an attachment, with its text once.
+    let got = markdown("text/plain\nContent-Disposition: attachment; filename=a.txt\n\nkept\n");
+    assert_eq!(got.matches("kept").count(), 1, "{got:?}");
+    assert!(got.contains("- a.txt (text/plain)"), "{got:?}");
+}

@@ -180,3 +180,22 @@ fn formats_without_records_gain_no_key() {
     }
     assert!(checked > 0, "no chunks were examined");
 }
+
+#[test]
+fn a_deeply_nested_value_is_split_not_cut() {
+    let items: Vec<String> = (0..2000)
+        .map(|i| format!("{{\"k\":\"item{i}\"}}"))
+        .collect();
+    let json = format!(
+        "{{\"a\":{{\"b\":{{\"c\":{{\"d\":{{\"e\":{{\"f\":{{\"g\":[{}]}}}}}}}}}}}}}}",
+        items.join(",")
+    );
+    let chunks =
+        chunks_rs::get_chunks_from_bytes(json.as_bytes(), "a.json", "default", 3, 1, 3, 15)
+            .unwrap();
+    let all: String = chunks.iter().map(|c| c.content.as_str()).collect();
+    for i in 0..2000 {
+        assert!(all.contains(&format!("item{i}\"")), "item{i} lost");
+    }
+    assert!(chunks.iter().all(|c| c.content.chars().count() <= 6000));
+}

@@ -14,6 +14,7 @@ mod sliding_window;
 mod stream;
 mod table;
 mod to_markdown;
+mod tsv_quotes;
 
 /// CSV/TSV rendered as a markdown table. Public because the bindings expose it
 /// directly (`csv_to_markdown` in Python); the module itself stays private.

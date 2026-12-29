@@ -13,9 +13,9 @@
 use crate::document::{Block, Cell, Common, Document, ListItem, Location, Metadata, Row, SCHEMA};
 
 use super::common::{
-    heading_level, heading_source, is_horizontal_rule, is_list_item_line, is_setext_underline,
-    is_table_delimiter_row, list_items, read_blocks, split_cells, strip_front_matter, strip_inline,
-    MdBlock, MdBlockType,
+    closes_fence, fence_opened, heading_level, heading_source, is_horizontal_rule,
+    is_list_item_line, is_setext_underline, is_table_delimiter_row, list_items, read_blocks,
+    split_cells, strip_front_matter, strip_inline, MdBlock, MdBlockType,
 };
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
@@ -101,10 +101,13 @@ pub(crate) fn locate(blocks: &mut [Block], first: u32, markdown: bool) {
                     a + usize::from(lines().nth(a + 1).is_some_and(is_setext_underline))
                 }
                 // A fence ends the block; unclosed, it runs to the end, rules and all.
-                Block::Code { .. } if markdown => lines()
-                    .skip(a + 1)
-                    .position(|l| l.trim().starts_with("```"))
-                    .map_or_else(|| back(&inked), |k| a + 1 + k),
+                Block::Code { .. } if markdown => {
+                    let open = lines().nth(a).and_then(fence_opened).unwrap_or(3);
+                    lines()
+                        .skip(a + 1)
+                        .position(|l| closes_fence(l, open))
+                        .map_or_else(|| back(&inked), |k| a + 1 + k)
+                }
                 _ => back(&text),
             };
             let set = |to: &mut Location, a: usize, b: usize| {
@@ -213,10 +216,11 @@ impl Builder {
                     .first()
                     .map(|l| l.trim().trim_start_matches('`').trim().to_string())
                     .filter(|l| !l.is_empty());
+                let open = lines.first().and_then(|l| fence_opened(l)).unwrap_or(3);
                 if !lines.is_empty() {
                     lines.remove(0);
                 }
-                if lines.last().is_some_and(|l| l.trim().starts_with("```")) {
+                if lines.last().is_some_and(|l| closes_fence(l, open)) {
                     lines.pop();
                 }
                 self.out.push(Block::Code {

@@ -74,7 +74,12 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
         return String::new();
     }
 
-    let escape = |s: &str| s.replace('|', "\\|");
+    // A line break inside a cell would end the table row.
+    let escape = |s: &str| {
+        s.replace('|', "\\|")
+            .replace("\r\n", " ")
+            .replace(['\n', '\r'], " ")
+    };
 
     let header_line = format!(
         "| {} |",

@@ -369,3 +369,65 @@ fn semantic_mode_keeps_short_blocks() {
         assert!(all.contains(w), "{w:?} missing from {all:?}");
     }
 }
+
+fn markdown_of(name: &str, body: &str) -> String {
+    let p = html_file(name, body);
+    let out = chunks_rs::get_markdown(p.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&p);
+    out
+}
+
+#[test]
+fn a_comment_opener_in_a_script_and_a_self_closing_element_end_where_they_are() {
+    for (i, head) in [
+        "<style><!-- p {}</style>",
+        "<script>var a = '<!--';</script>",
+        "<svg/>",
+        "<script src=\"a.js\"/>",
+        "<noscript/>",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let got = markdown_of(&format!("swallow_{i}.html"), &format!("{head}<p>kept</p>"));
+        assert_eq!(got, "kept", "{head}");
+    }
+    assert_eq!(
+        markdown_of("swallow_p.html", "<p>a <script><!--</script>b</p>"),
+        "a b"
+    );
+}
+
+#[test]
+fn text_in_a_table_outside_its_cells_comes_before_the_table() {
+    let body = "<p>one</p><table><caption>The <b>caption</b></caption>stray\
+        <tr><td>a</td></tr>between<tr>in row<td>b<table><caption>inner</caption>\
+        loose<tr><td>c</td></tr></table></td></tr></table><p>two</p>";
+    assert_eq!(
+        markdown_of("table_strays.html", body),
+        "one\n\nstray\nbetween\nin row\n\nThe caption\n\n\
+         | a |\n| --- |\n| b loose inner c |\n\ntwo"
+    );
+    assert_eq!(
+        markdown_of("table_no_rows.html", "<table><td>x</td><td>y</td></table>"),
+        "x\ny"
+    );
+}
+
+#[test]
+fn pre_keeps_its_blank_lines() {
+    let got = markdown_of(
+        "pre_blank.html",
+        "<pre>\n    a\n\n\n    b\n</pre><pre><div>c</div><div>d</div></pre>",
+    );
+    assert_eq!(got, "```\n    a\n\n\n    b\n```\n\n```\nc\nd\n```");
+}
+
+#[test]
+fn named_references_of_html4_decode_once() {
+    let got = markdown_of(
+        "entities.html",
+        "<p>&eacute;&Alpha;&thetasym;&hearts; caf&eacute &copy2010 &amp;eacute; &ampx &alpha x &nosuch;</p>",
+    );
+    assert_eq!(got, "éΑϑ♥ café ©2010 &eacute; &x &alpha x &nosuch;");
+}
