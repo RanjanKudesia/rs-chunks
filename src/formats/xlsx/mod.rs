@@ -23,6 +23,7 @@ pub mod stream;
 mod table_region;
 mod to_markdown;
 
+pub(crate) use grid::{check_text, text_budget};
 pub use stream::{stream_from_bytes, XlsxChunkStream};
 
 use calamine::Reader;

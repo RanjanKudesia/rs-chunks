@@ -284,3 +284,57 @@ fn a_long_column_name_is_repeated_only_so_far() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+/// Shared strings are counted in bytes, as they are held: 32,000 Chinese
+/// characters are 96,000 of them.
+#[test]
+fn an_xls_shared_string_counts_its_bytes() {
+    let record = |typ: u16, data: &[u8]| {
+        let mut r = typ.to_le_bytes().to_vec();
+        r.extend((data.len() as u16).to_le_bytes());
+        r.extend(data);
+        r
+    };
+    let bof = |kind: u8| record(0x0809, &[0, 6, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // One string, in the SST record and the CONTINUE records after it.
+    let letters = "中".encode_utf16().next().unwrap().to_le_bytes();
+    let mut first = [1u32.to_le_bytes(), 1u32.to_le_bytes()].concat();
+    first.extend(32_000u16.to_le_bytes());
+    first.push(1);
+    first.extend(letters.repeat(4_000));
+    let mut shared = record(0x00FC, &first);
+    for _ in 0..7 {
+        shared.extend(record(0x003C, &[vec![1], letters.repeat(4_000)].concat()));
+    }
+    let mut sheet = bof(0x10);
+    for row in 0..3_000u16 {
+        let body = [row.to_le_bytes(), [0, 0], [0, 0], [0, 0], [0, 0]].concat();
+        sheet.extend(record(0x00FD, &body));
+    }
+    sheet.extend(record(0x0A, &[]));
+    let entry = |at: usize| {
+        let mut d = (at as u32).to_le_bytes().to_vec();
+        d.extend([0, 0, 1, 0, b'S']);
+        record(0x85, &d)
+    };
+    let globals = bof(5).len() + entry(0).len() + shared.len() + 4;
+    let stream = [bof(5), entry(globals), shared, record(0x0A, &[]), sheet].concat();
+    let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    file.create_stream("/Workbook")
+        .unwrap()
+        .write_all(&stream)
+        .unwrap();
+    let data = file.into_inner().into_inner();
+    assert!(refused(&data, "xls").contains("the cells' text comes to 288 MB"));
+}
+
+#[test]
+fn a_csv_has_the_same_text_limit_as_a_workbook() {
+    // 300 cells of a million characters.
+    let data = format!("{}\n", "x".repeat(1_000_000)).repeat(300);
+    let err = refused(data.as_bytes(), "csv");
+    assert!(
+        err.contains("Refused: the cells' text comes to 300 MB"),
+        "{err}"
+    );
+}

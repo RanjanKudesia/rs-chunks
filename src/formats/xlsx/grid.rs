@@ -40,13 +40,13 @@ pub(super) fn grid_budget(listed: usize) -> usize {
 }
 
 /// Bytes of text `listed` filled cells may hold.
-fn text_budget(listed: usize) -> usize {
+pub(crate) fn text_budget(listed: usize) -> usize {
     MAX_TEXT
         .saturating_add(listed.saturating_mul(TEXT_PER_LISTED))
         .min(TEXT_CEILING)
 }
 
-fn check_text(text: usize, listed: usize) -> Result<(), String> {
+pub(crate) fn check_text(text: usize, listed: usize) -> Result<(), String> {
     let limit = text_budget(listed);
     if text > limit {
         return Err(format!(
@@ -310,6 +310,22 @@ fn last_column(id: usize, body: &[u8]) -> Option<usize> {
 
 /// The length in characters of each string of the shared string table, which
 /// runs on through `CONTINUE` records ([MS-XLS] 2.5.293).
+/// The bytes a run of a BIFF8 string takes as UTF-8, its letters written in
+/// one byte each or two.
+fn utf8_length(run: &[u8], wide: bool) -> usize {
+    if !wide {
+        return run.len() + run.iter().filter(|&&b| b >= 0x80).count();
+    }
+    run.chunks_exact(2)
+        .map(|b| match u16::from_le_bytes([b[0], b[1]]) {
+            0..=0x7F => 1,
+            // Each half of a surrogate pair is two of its four.
+            0x80..=0x7FF | 0xD800..=0xDFFF => 2,
+            _ => 3,
+        })
+        .sum()
+}
+
 fn shared_string_lengths(stream: &[u8]) -> Vec<usize> {
     let mut records = biff(stream, 0)
         .take_while(|&(id, _)| id != EOF)
@@ -341,22 +357,25 @@ fn shared_string_lengths(stream: &[u8]) -> Vec<usize> {
             at += 4;
         }
         part = part.get(at..).unwrap_or_default();
-        lengths.push(length);
         let (mut left, mut wide) = (length, flags & 1 != 0);
+        let mut bytes = 0;
         while left > 0 {
             let width = if wide { 2 } else { 1 };
             let here = left.min(part.len() / width);
             left -= here;
+            bytes += utf8_length(&part[..here * width], wide);
             part = &part[here * width..];
             if left > 0 {
                 // A string cut in two says again how wide its letters are.
                 let Some(next) = rest.next() else {
+                    lengths.push(bytes);
                     return lengths;
                 };
                 wide = next.first().is_some_and(|f| f & 1 != 0);
                 part = next.get(1..).unwrap_or_default();
             }
         }
+        lengths.push(bytes);
         while after > part.len() {
             after -= part.len();
             let Some(next) = rest.next() else {
