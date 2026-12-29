@@ -47,7 +47,9 @@ pub(super) fn markdown_of(w: &Walked, rels: &HashMap<String, String>) -> SlideMa
     let mut slide = SlideMarkdownContent::default();
     for item in w.items.iter().cloned() {
         match item {
-            Item::Shape { is_title, paras } => {
+            Item::Shape {
+                is_title, paras, ..
+            } => {
                 let blocks: Vec<SlideBlock> = paras
                     .iter()
                     .map(|p| {

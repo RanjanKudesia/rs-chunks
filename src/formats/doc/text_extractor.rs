@@ -44,6 +44,8 @@ pub struct DocParagraph {
     /// A slide's speaker notes (`.ppt`): `content` carries the `[Notes]` label
     /// `.pptx` chunks use, and no JSON block holds it (`annotations.slides`).
     pub notes: bool,
+    /// The text of a hidden shape (`.ppt`).
+    pub hidden: bool,
 }
 
 impl DocParagraph {
@@ -80,6 +82,7 @@ impl DocParagraph {
             table: None,
             table_rows: None,
             notes: false,
+            hidden: false,
         }
     }
 }
@@ -241,6 +244,7 @@ pub fn extract_paragraphs_indexed(
                         table: Some(shape),
                         table_rows: Some(table.rows.clone()),
                         notes: false,
+                        hidden: false,
                     },
                 ));
             }
@@ -352,6 +356,7 @@ fn classify_paragraph(
         table: None,
         table_rows: None,
         notes: false,
+        hidden: false,
     })
 }
 

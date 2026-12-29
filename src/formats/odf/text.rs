@@ -181,6 +181,8 @@ pub(super) struct Extras {
     pub comments: Vec<(Comment, Option<usize>)>,
     /// Pictures stored inline in `content.xml`.
     pub images: crate::chunk::ExtractedImages,
+    /// Where a presentation's slides show each picture.
+    pub shown: Vec<super::slide_images::Shown>,
     /// The header and footer declarations of a presentation.
     pub headers: Vec<String>,
     pub footers: Vec<String>,
@@ -672,6 +674,10 @@ pub(super) fn walk(
                         w.description.clear();
                         w.in_frame = false;
                         w.framed_table = false;
+                        if let Some((_, name, _)) = w.image.as_ref().filter(|_| w.slide_count > 0) {
+                            let shown = (name.clone(), w.slide_count, alt.clone());
+                            w.extras.shown.push(shown);
+                        }
                         match w.image.take() {
                             Some((at, name, _)) if !alt.is_empty() => {
                                 w.blocks[at] = format!("![{}]({name})", mark(&alt));

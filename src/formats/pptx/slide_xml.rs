@@ -21,7 +21,9 @@ pub(super) fn content_of(w: &Walked) -> SlideContent {
     };
     for item in &w.items {
         match item {
-            Item::Shape { is_title, paras } => {
+            Item::Shape {
+                is_title, paras, ..
+            } => {
                 let combined = paras
                     .iter()
                     .map(|p| p.plain())
@@ -55,6 +57,9 @@ pub(super) fn content_of(w: &Walked) -> SlideContent {
                     .join("\n");
                 if !text.is_empty() {
                     // An empty table says nothing, so it marks nothing.
+                    if !slide.has_table {
+                        slide.table_at = slide.body_paragraphs.len();
+                    }
                     slide.has_table = true;
                     slide.body_paragraphs.push(text);
                 }

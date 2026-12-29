@@ -94,3 +94,77 @@ fn smartart_cdata_is_read() {
         markdown(&data)
     );
 }
+
+#[test]
+fn a_slide_in_no_section_takes_no_section_name() {
+    let presentation = r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst>
+        <p:extLst><p14:sectionLst xmlns:p14="p14"><p14:section name="Opening"><p14:sldIdLst><p14:sldId id="256"/></p14:sldIdLst></p14:section></p14:sectionLst></p:extLst></p:presentation>"#;
+    let rels = r#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>"#;
+    let data = zip(&[
+        ("ppt/presentation.xml", presentation.to_string()),
+        ("ppt/_rels/presentation.xml.rels", rels.to_string()),
+        ("ppt/slides/slide1.xml", slide(&shape("In the section"))),
+        ("ppt/slides/slide2.xml", slide(&shape("In none"))),
+    ]);
+    let chunks = pptx::chunk_from_bytes(&data, "semantic", 3, 1, 5, 3).unwrap();
+    let got: Vec<_> = chunks
+        .iter()
+        .map(|c| (c.content.as_str(), c.metadata["section_heading"].as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [("In the section", Some("Opening")), ("In none", None)]
+    );
+}
+
+#[test]
+fn the_table_prefix_stands_before_the_table() {
+    let table = "<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>cell</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>";
+    let data = deck(&format!("{}{table}", shape("Prose first")));
+    let chunks = pptx::chunk_from_bytes(&data, "default", 3, 1, 5, 3).unwrap();
+    assert_eq!(chunks[0].content, "Prose first\nTable: cell");
+    assert_eq!(chunks[0].content_type, "table");
+    assert_eq!(chunks[0].metadata["blocks"], serde_json::json!([0, 2]));
+}
+
+#[test]
+fn text_of_a_hidden_shape_is_marked() {
+    let hidden = r#"<p:nvSpPr><p:cNvPr id="3" name="x" hidden="1"/></p:nvSpPr>"#;
+    let secret = format!(
+        "<p:sp>{hidden}<p:txBody><a:p><a:r><a:t>Secret</a:t></a:r></a:p></p:txBody></p:sp>"
+    );
+    // A hidden connector beside a box in a group hides neither the box nor the group.
+    let group = format!(
+        r#"<p:grpSp><p:cxnSp><p:nvCxnSpPr><p:cNvPr id="4" name="c" hidden="1"/></p:nvCxnSpPr></p:cxnSp>{}</p:grpSp>"#,
+        shape("Grouped")
+    );
+    let table = r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="g" hidden="1"/></p:nvGrpSpPr><p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>Cell</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:grpSp>"#;
+    let data = deck(&format!("{}{secret}{group}{table}", shape("Plain")));
+    let md = markdown(&data);
+    assert!(md.contains("Secret"), "{md}");
+
+    let doc = pptx::to_document_from_bytes(&data).unwrap();
+    let json = serde_json::to_string(&doc.blocks).unwrap();
+    assert_eq!(json.matches(r#""hidden":true"#).count(), 2, "{json}");
+
+    let chunks = pptx::chunk_from_bytes(&data, "sentence", 3, 1, 1, 3).unwrap();
+    for c in &chunks {
+        assert_eq!(
+            c.metadata["has_hidden_text"] == true,
+            ["Secret", "Cell"].contains(&c.content.as_str()),
+            "{}",
+            c.content
+        );
+    }
+    let again = pptx::chunk_document(&doc, "sentence", 3, 1, 1, 3).unwrap();
+    assert_eq!(
+        format!(
+            "{:?}",
+            again.iter().map(|c| &c.metadata).collect::<Vec<_>>()
+        ),
+        format!(
+            "{:?}",
+            chunks.iter().map(|c| &c.metadata).collect::<Vec<_>>()
+        )
+    );
+}

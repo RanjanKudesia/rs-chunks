@@ -3,6 +3,7 @@
 mod changes;
 pub mod container;
 mod extras;
+mod slide_images;
 pub mod text;
 
 use crate::chunk::Chunk;
@@ -252,6 +253,8 @@ struct File {
     loaded: Loaded,
     changes: At<crate::document::Revision>,
     comments: At<Comment>,
+    /// A presentation's pictures, slide by slide.
+    shown: Vec<slide_images::Shown>,
     /// Headers, footers and comments.
     annotations: Annotations,
 }
@@ -310,6 +313,7 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
         loaded,
         changes,
         comments: found.comments,
+        shown: found.shown,
         annotations,
     })
 }
@@ -392,6 +396,9 @@ pub fn chunk_with_images_from_bytes(
         paragraphs_per_page,
     )?;
     stamp_running(&mut chunks, mode, &file.annotations);
+    if let Some(total) = file.loaded.metadata.get("slide_count") {
+        slide_images::stamp(&mut chunks, &file.shown, total);
+    }
     Ok((chunks, images))
 }
 
@@ -433,6 +440,7 @@ pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::docu
         changes,
         comments,
         annotations,
+        ..
     } = load_tracked(data, filename)?;
     let mut doc = crate::formats::pipeline_json::document("odt", &loaded, &[]);
     doc.annotations.headers = annotations.headers;

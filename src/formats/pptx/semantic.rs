@@ -179,32 +179,12 @@ fn decide_merge(text: &str, accum: &SemAccum, bkws: &HashSet<String>) -> Option<
     None
 }
 
-/// Build a slide_num → section_name map from PPTX presentation.xml sections.
-/// Falls back to an empty map when no XML sections are defined.
-fn build_section_map(
-    sections: &[(String, Vec<usize>)],
-    total_slides: usize,
-) -> HashMap<usize, String> {
-    let mut map = HashMap::new();
-    if sections.is_empty() {
-        return map;
-    }
-    let mut slide_to_section: HashMap<usize, String> = HashMap::new();
-    for (name, positions) in sections {
-        for &pos in positions {
-            slide_to_section.insert(pos, name.clone());
-        }
-    }
-    let mut current: Option<String> = None;
-    for i in 1..=total_slides {
-        if let Some(s) = slide_to_section.get(&i) {
-            current = Some(s.clone());
-        }
-        if let Some(ref s) = current {
-            map.insert(i, s.clone());
-        }
-    }
-    map
+/// Which named section of `presentation.xml` lists each slide.
+fn build_section_map(sections: &[(String, Vec<usize>)]) -> HashMap<usize, String> {
+    sections
+        .iter()
+        .flat_map(|(name, positions)| positions.iter().map(|&pos| (pos, name.clone())))
+        .collect()
 }
 
 pub fn build_semantic_chunks(src: &super::source::Source) -> Result<Vec<ChunkRecordInput>, String> {
@@ -213,12 +193,14 @@ pub fn build_semantic_chunks(src: &super::source::Source) -> Result<Vec<ChunkRec
     }
     let total_slides = src.slides.len();
 
-    let section_map = build_section_map(&src.sections, total_slides);
+    let section_map = build_section_map(&src.sections);
 
     let mut result: Vec<ChunkRecordInput> = Vec::new();
     let mut accum: Option<SemAccum> = None;
     let mut chunk_index = 0usize;
     let mut current_section: Option<String> = None;
+    // `current_section` is a named section's, not a divider slide's.
+    let mut named = false;
 
     let flush = |accum: &mut Option<SemAccum>,
                  result: &mut Vec<ChunkRecordInput>,
@@ -231,10 +213,13 @@ pub fn build_semantic_chunks(src: &super::source::Source) -> Result<Vec<ChunkRec
     };
 
     for (slide_num, slide) in src.slide_contents() {
-        // Override section from XML section map if present
-        if let Some(sec) = section_map.get(&slide_num) {
-            current_section = Some(sec.clone());
+        // A listed slide takes its section's name; one that no section lists
+        // does not keep the name of the section before it.
+        let listed = section_map.get(&slide_num);
+        if listed.is_some() || named {
+            current_section = listed.cloned();
         }
+        named = listed.is_some();
 
         // Section-divider slides (title-only) flush the accumulator and act as
         // explicit section headings for all following slides.
@@ -269,7 +254,11 @@ pub fn build_semantic_chunks(src: &super::source::Source) -> Result<Vec<ChunkRec
             continue;
         }
         let bkws = tokenize_keywords(&text);
-        let reason = accum.as_ref().and_then(|a| decide_merge(&text, a, &bkws));
+        // Nor does it join that section's chunk.
+        let reason = accum
+            .as_ref()
+            .filter(|a| current_section.is_some() || a.section_heading.is_none())
+            .and_then(|a| decide_merge(&text, a, &bkws));
         let unit = SlideUnit {
             slide_num,
             slide_title: slide.title,

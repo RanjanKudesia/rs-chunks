@@ -6,11 +6,31 @@
 //! its slides, from where the previous chunk stopped or from the start of
 //! its first slide; the blocks passed over are the ones it holds.
 
+use std::collections::HashSet;
+
 use super::common::{ChunkRecordInput, ContentType};
 use super::slide_walk::Item;
 use super::source::Source;
 
 /// A slide's text without whitespace, and where each block's run of it ends.
+/// The blocks that hold the text of a hidden shape.
+fn hidden_blocks(src: &Source, owners: &[super::json::Owners]) -> HashSet<usize> {
+    let mut out = HashSet::new();
+    for (slide, owners) in src.slides.iter().zip(owners) {
+        for (item, ids) in slide.walked.items.iter().zip(&owners.items) {
+            if let Item::Shape { hidden: true, .. } | Item::Table { hidden: true, .. } = item {
+                out.extend(ids);
+            }
+        }
+        let diagrams = slide.diagrams.iter().zip(&slide.hidden_diagrams);
+        let diagrams = diagrams.filter(|(d, _)| !d.is_empty());
+        let charts = owners.charts.iter().zip(&slide.hidden_charts);
+        let parts = owners.diagrams.iter().zip(diagrams.map(|(_, h)| h));
+        out.extend(parts.chain(charts).filter(|(_, h)| **h).map(|(id, _)| *id));
+    }
+    out
+}
+
 #[derive(Default)]
 struct SlideText {
     number: u64,
@@ -26,18 +46,12 @@ impl SlideText {
     }
 }
 
-fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
-    let built = if src.slides.iter().all(|s| s.owners.is_some()) {
-        Vec::new()
-    } else {
-        super::json::owners(src)
-    };
+fn slide_texts(src: &Source, sentences: bool, owners: &[super::json::Owners]) -> Vec<SlideText> {
     src.slides
         .iter()
-        .enumerate()
+        .zip(owners)
         .zip(src.slide_contents())
-        .map(|((k, slide), (number, content))| {
-            let owners = slide.owners.as_ref().unwrap_or_else(|| &built[k]);
+        .map(|((slide, owners), (number, content))| {
             // The text's parts in `SlideContent` order, each a list of
             // (text, block): the first title shape with text, the other
             // shapes and tables, SmartArt paragraphs, chart rows.
@@ -45,7 +59,9 @@ fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
             let mut titled = false;
             for (item, ids) in slide.walked.items.iter().zip(&owners.items) {
                 match item {
-                    Item::Shape { is_title, paras } => {
+                    Item::Shape {
+                        is_title, paras, ..
+                    } => {
                         let part: Vec<_> = paras
                             .iter()
                             .map(|p| p.plain())
@@ -95,9 +111,9 @@ fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
                 number: number as u64,
                 ..Default::default()
             };
-            // As `all_text`: a table slide marks its first part after the title.
+            // As `all_text`: "Table:" stands before the first table.
             let mark =
-                (!sentences && content.has_table).then(|| usize::from(titled && parts.len() > 1));
+                (!sentences && content.has_table).then(|| usize::from(titled) + content.table_at);
             for (i, part) in parts.iter().enumerate() {
                 if mark == Some(i) {
                     s.push("Table:", None);
@@ -163,7 +179,13 @@ fn walk(
 }
 
 pub(super) fn stamp(src: &Source, mode: &str, records: &mut [ChunkRecordInput]) {
-    let slides = slide_texts(src, mode == "sentence");
+    let owners = if src.slides.iter().all(|s| s.owners.is_some()) {
+        src.slides.iter().filter_map(|s| s.owners.clone()).collect()
+    } else {
+        super::json::owners(src)
+    };
+    let slides = slide_texts(src, mode == "sentence", &owners);
+    let hidden = hidden_blocks(src, &owners);
     let mut cursor = (0, 0);
     let mut window = None;
     for r in records {
@@ -193,6 +215,9 @@ pub(super) fn stamp(src: &Source, mode: &str, records: &mut [ChunkRecordInput]) 
             cursor = end;
             ids
         });
+        if ids.iter().any(|id| hidden.contains(id)) {
+            r.metadata["has_hidden_text"] = true.into();
+        }
         crate::shared::put_blocks(&mut r.metadata, ids);
     }
 }

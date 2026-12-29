@@ -388,3 +388,27 @@ fn the_whole_corpus_parses_without_panicking() {
     // `url_status` / `license`.
     assert_eq!(seen, 48, "the PDF corpus changed size");
 }
+
+/// An image chunk says which page its picture is on.
+#[test]
+fn image_chunks_name_their_page() {
+    let (chunks, _) = pdf::chunk_with_images(&fixture("pdfjs_images.pdf"), "default", 3, 1, 3, 15)
+        .expect("chunk");
+    let images: Vec<_> = chunks
+        .iter()
+        .filter(|c| c.content_type == "image")
+        .collect();
+    assert!(!images.is_empty());
+    for c in images {
+        // The name itself says the page: `image_p<page>_<n>.<ext>`.
+        let named = c
+            .content
+            .strip_prefix("image_p")
+            .and_then(|n| n.split('_').next());
+        let page = named
+            .and_then(|n| n.parse::<u64>().ok())
+            .expect("page in name");
+        assert_eq!(c.metadata["page_start"], page, "{}", c.content);
+        assert_eq!(c.metadata["page_end"], page, "{}", c.content);
+    }
+}

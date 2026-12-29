@@ -3,6 +3,7 @@
 //! Document stream.
 
 pub mod cfb_reader;
+mod drawing;
 pub mod images;
 mod persist;
 pub mod records;
@@ -55,6 +56,8 @@ pub(super) struct DeckInfo {
     total_slides: usize,
     /// The slides of each structured-document block.
     slides: std::collections::HashMap<usize, PageSpan>,
+    /// The structured-document blocks that hold a hidden shape's text.
+    hidden: std::collections::HashSet<usize>,
 }
 
 impl DeckInfo {
@@ -62,6 +65,7 @@ impl DeckInfo {
         DeckInfo {
             titles: slide_titles(paragraphs),
             slides: block_pages(paragraphs),
+            hidden: hidden_blocks(paragraphs),
             // The live slide list is the true denominator; the paragraph
             // derivation undercounts when a trailing slide carries no text.
             total_slides: live_total.unwrap_or_else(|| {
@@ -113,8 +117,20 @@ impl DeckInfo {
         if let Some((first, last)) = span.filter(|(first, last)| first < last) {
             metadata["slide_range"] = serde_json::json!([first, last]);
         }
+        if record.blocks.iter().any(|id| self.hidden.contains(id)) {
+            metadata["has_hidden_text"] = true.into();
+        }
         metadata
     }
+}
+
+fn hidden_blocks(paragraphs: &[DocParagraph]) -> std::collections::HashSet<usize> {
+    if !paragraphs.iter().any(|p| p.hidden) {
+        return Default::default();
+    }
+    let positioned = crate::formats::doc::context::position(paragraphs.to_vec());
+    let hidden = positioned.iter().filter(|p| p.paragraph.hidden);
+    hidden.map(|p| p.json_id).collect()
 }
 
 fn ppt_records_to_chunks(
@@ -369,7 +385,25 @@ pub fn stream(
 pub fn to_document_from_bytes(data: &[u8], source: &str) -> Result<crate::document::Document> {
     let (paragraphs, live_total) =
         structural::load_ppt_paragraphs_bytes(data).map_err(ChunkError::Parse)?;
-    let doc = crate::formats::doc::json::document(&paragraphs, source, "ppt", live_total);
+    let mut doc = crate::formats::doc::json::document(&paragraphs, source, "ppt", live_total);
+    // Without a live slide list the slides have no records, and notes live in
+    // them: make records up to the last slide that has text or notes.
+    if live_total.is_none() && paragraphs.iter().any(|p| p.notes) {
+        let last = paragraphs.iter().filter_map(|p| p.page_index).max();
+        doc.annotations.slides = (0..=last.unwrap_or(0))
+            .map(|i| crate::document::Slide {
+                number: i as u32 + 1,
+                notes: paragraphs
+                    .iter()
+                    .find(|p| p.notes && p.page_index == Some(i))
+                    .map(|p| {
+                        let label = crate::formats::doc::text_extractor::NOTES_LABEL;
+                        p.content.trim_start_matches(label).to_string()
+                    }),
+                ..Default::default()
+            })
+            .collect();
+    }
     Ok(crate::formats::doc::json::with_properties(doc, data))
 }
 

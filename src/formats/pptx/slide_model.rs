@@ -53,6 +53,8 @@ pub struct SlideContent {
     pub title: Option<String>,
     pub body_paragraphs: Vec<String>,
     pub has_table: bool,
+    /// The body paragraph that is the first table, when `has_table`.
+    pub table_at: usize,
     /// Speaker notes extracted from the slide's associated notes slide XML.
     pub notes_text: Option<String>,
     /// `r:dm` relationship ids of any SmartArt diagrams on the slide. The text
@@ -85,15 +87,14 @@ impl SlideContent {
                 parts.push(trimmed);
             }
         }
-        if self.has_table && !parts.is_empty() {
-            // Prefix the first body paragraph (not the title) with "Table:" so
-            // classify_chunk can detect tables even when a title is present.
-            let mark_idx = if self.title.is_some() && parts.len() > 1 {
-                1
-            } else {
-                0
-            };
-            parts[mark_idx] = format!("Table: {}", parts[mark_idx]);
+        if self.has_table {
+            // "Table:" before the first table, so classify_chunk sees it.
+            let before = self.body_paragraphs.iter().take(self.table_at);
+            let at =
+                usize::from(self.title.is_some()) + before.filter(|p| !p.trim().is_empty()).count();
+            if let Some(table) = parts.get_mut(at) {
+                *table = format!("Table: {table}");
+            }
         }
         let main = parts.join("\n");
         // Append speaker notes with a separator so all chunking modes benefit.

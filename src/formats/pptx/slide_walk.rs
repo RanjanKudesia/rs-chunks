@@ -73,11 +73,16 @@ pub(super) struct Cell {
 pub(super) enum Item {
     /// A `<p:sp>`; `is_title` from its placeholder (`title` / `ctrTitle` /
     /// `subTitle`, or untyped `idx="0"`).
-    Shape { is_title: bool, paras: Vec<Para> },
+    Shape {
+        is_title: bool,
+        paras: Vec<Para>,
+        hidden: bool,
+    },
     /// A `<a:tbl>`; `first_row` = `<a:tblPr firstRow="1">`.
     Table {
         rows: Vec<Vec<Cell>>,
         first_row: bool,
+        hidden: bool,
     },
     /// A `<p:pic>`. A self-closing `<p:pic/>` has neither.
     Picture {
@@ -93,6 +98,8 @@ pub(super) struct Walked {
     pub items: Vec<Item>,
     pub diagram_rids: Vec<String>,
     pub chart_rids: Vec<String>,
+    /// Those of `diagram_rids` and `chart_rids` whose frame is hidden.
+    pub hidden_rids: Vec<String>,
     /// `<p:sld show="0">`: hidden from the slide show.
     pub hidden: bool,
 }
@@ -109,6 +116,11 @@ fn attr(e: &BytesStart, want: &[u8]) -> Option<String> {
         .flatten()
         .find(|a| local(a.key.as_ref()) == want)
         .map(|a| String::from_utf8_lossy(a.value.as_ref()).trim().to_string())
+}
+
+/// Elements whose own `cNvPr` says whether they are hidden.
+fn holds_cnvpr(name: &[u8]) -> bool {
+    matches!(name, b"sp" | b"graphicFrame" | b"grpSp" | b"cxnSp")
 }
 
 fn truthy(v: &str) -> bool {
@@ -138,6 +150,8 @@ fn picture_alt(e: &BytesStart) -> Option<String> {
 #[derive(Default)]
 struct State {
     sp_depth: i32,
+    /// For each open shape, frame or group: it or one around it is hidden.
+    hidden: Vec<bool>,
     sp_is_title: bool,
     sp_ph_checked: bool,
     shape_paras: Vec<Para>,
@@ -169,6 +183,10 @@ struct State {
 }
 
 impl State {
+    fn is_hidden(&self) -> bool {
+        self.hidden.last() == Some(&true)
+    }
+
     /// Shared by `Start` and `Empty`: elements whose meaning is in their
     /// attributes.
     fn attributes(&mut self, name: &[u8], e: &BytesStart, w: &mut Walked) {
@@ -181,12 +199,18 @@ impl State {
                 if let Some(rid) = attr(e, b"id").filter(|v| !v.is_empty()) {
                     // The newer `cx:` charts are not read: their picture is.
                     self.read += usize::from(!e.name().as_ref().starts_with(b"cx:"));
+                    if self.is_hidden() {
+                        w.hidden_rids.push(rid.clone());
+                    }
                     w.chart_rids.push(rid);
                 }
             }
             b"relIds" => {
                 if let Some(rid) = attr(e, b"dm").filter(|v| !v.is_empty()) {
                     self.read += 1;
+                    if self.is_hidden() {
+                        w.hidden_rids.push(rid.clone());
+                    }
                     w.diagram_rids.push(rid);
                 }
             }
@@ -224,7 +248,15 @@ impl State {
                     r.link_rid = attr(e, b"id").filter(|v| !v.is_empty());
                 }
             }
-            b"cNvPr" if self.in_pic => self.pic_alt = picture_alt(e),
+            b"cNvPr" => {
+                // The slide's own tree has one too, outside every shape.
+                // A picture is not text: hiding it marks nothing.
+                if self.in_pic {
+                    self.pic_alt = picture_alt(e);
+                } else if let Some(top) = self.hidden.last_mut() {
+                    *top |= attr(e, b"hidden").is_some_and(|v| truthy(&v));
+                }
+            }
             b"blip" if self.in_pic => {
                 if let Some(rid) = attr(e, b"embed").filter(|v| !v.is_empty()) {
                     self.read += 1;
@@ -252,6 +284,9 @@ impl State {
     }
 
     fn start(&mut self, name: &[u8], e: &BytesStart, w: &mut Walked) {
+        if holds_cnvpr(name) {
+            self.hidden.push(self.is_hidden());
+        }
         match name {
             b"sp" => {
                 self.sp_depth += 1;
@@ -416,6 +451,7 @@ impl State {
                     w.items.push(Item::Shape {
                         is_title: self.sp_is_title,
                         paras: std::mem::take(&mut self.shape_paras),
+                        hidden: self.is_hidden(),
                     });
                     self.sp_is_title = false;
                     self.sp_ph_checked = false;
@@ -450,9 +486,13 @@ impl State {
                 w.items.push(Item::Table {
                     rows: std::mem::take(&mut self.rows),
                     first_row: self.first_row,
+                    hidden: self.is_hidden(),
                 });
             }
             _ => {}
+        }
+        if holds_cnvpr(name) {
+            self.hidden.pop();
         }
     }
 }
