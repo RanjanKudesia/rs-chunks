@@ -116,3 +116,13 @@ fn a_slide_in_no_section_takes_no_section_name() {
         [("In the section", Some("Opening")), ("In none", None)]
     );
 }
+
+#[test]
+fn the_table_prefix_stands_before_the_table() {
+    let table = "<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>cell</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>";
+    let data = deck(&format!("{}{table}", shape("Prose first")));
+    let chunks = pptx::chunk_from_bytes(&data, "default", 3, 1, 5, 3).unwrap();
+    assert_eq!(chunks[0].content, "Prose first\nTable: cell");
+    assert_eq!(chunks[0].content_type, "table");
+    assert_eq!(chunks[0].metadata["blocks"], serde_json::json!([0, 2]));
+}

@@ -95,9 +95,9 @@ fn slide_texts(src: &Source, sentences: bool) -> Vec<SlideText> {
                 number: number as u64,
                 ..Default::default()
             };
-            // As `all_text`: a table slide marks its first part after the title.
-            let mark =
-                (!sentences && content.has_table).then(|| usize::from(titled && parts.len() > 1));
+            // As `all_text`: "Table:" stands before the first table.
+            let mark = (!sentences && content.has_table)
+                .then(|| usize::from(titled) + content.table_at);
             for (i, part) in parts.iter().enumerate() {
                 if mark == Some(i) {
                     s.push("Table:", None);
