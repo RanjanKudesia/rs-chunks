@@ -7,6 +7,7 @@
 //! every sheet of it is held at once.
 
 use std::io::{BufReader, Cursor, Read};
+use std::rc::Rc;
 
 use calamine::{Cell, Data, DataRef, Range, Reader, Sheets, XlsbError, XlsxError};
 use quick_xml::events::{BytesStart, Event};
@@ -65,6 +66,8 @@ pub struct GridBudget {
     text: usize,
     /// The number formats calamine does not give with the cells.
     formats: CellFormats,
+    /// An `.xlsx` workbook's cell formats, made at its first sheet.
+    styles: Option<Rc<StyleFormats>>,
     /// Where the plain numbers behind formatted ones go, when wanted.
     pub(super) raw: Option<Raw>,
 }
@@ -104,7 +107,10 @@ impl GridBudget {
         let mut range = match workbook {
             Sheets::Xlsx(w) => match w.worksheet_cells_reader(sheet) {
                 Ok(mut cells) => {
-                    let formats = StyleFormats::of(cells.styles());
+                    let formats = self
+                        .styles
+                        .get_or_insert_with(|| Rc::new(StyleFormats::of(cells.styles())))
+                        .clone();
                     return self.grid_of(&formats, || cells.next_cell_with_style_id());
                 }
                 Err(XlsxError::NotAWorksheet(_)) => return Ok(Range::default()),
@@ -124,7 +130,10 @@ impl GridBudget {
                 .map_err(|e| e.to_string())?,
         };
         if let Some(index) = index {
-            let added = self.formats.apply(index, sheet, &mut range, &mut self.raw);
+            let room = text_budget(self.listed).saturating_sub(self.text);
+            let added = self
+                .formats
+                .apply(index, sheet, &mut range, &mut self.raw, room);
             self.text = self.text.saturating_add(added);
             check_text(self.text, self.listed)?;
         }
@@ -173,7 +182,7 @@ impl GridBudget {
             }
             let mut value = Data::from(cell.get_value().clone());
             if let Some(format) = formats.get(style) {
-                text += show(format, &mut value, (r, c), &mut self.raw);
+                text += show(format, &mut value, (r, c), &mut self.raw).unwrap_or(0);
             }
             cells.push(Cell::new((r, c), value));
         }

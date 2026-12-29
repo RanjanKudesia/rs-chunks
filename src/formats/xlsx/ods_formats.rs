@@ -161,7 +161,7 @@ impl Content {
         if let Some(cell) = &mut self.cell {
             if aside(name) {
                 self.skip += 1;
-            } else if self.skip == 0 {
+            } else if self.skip == 0 && cell.text.len() <= MAX_SHOWN {
                 match name {
                     b"text:p" => {
                         if cell.paragraphs > 0 {
@@ -354,6 +354,7 @@ impl OdsFormats {
         sheet: &str,
         range: &mut Range<Data>,
         raw: &mut Option<Raw>,
+        room: usize,
     ) -> usize {
         let (Some(cells), Some(start), Some(end)) = (self.0.get(sheet), range.start(), range.end())
         else {
@@ -365,6 +366,9 @@ impl OdsFormats {
             for row in rows {
                 let cols = c.col.max(start.1 as usize)..(c.col + c.cols).min(end.1 as usize + 1);
                 for col in cols {
+                    if held > room {
+                        return held;
+                    }
                     let at = (row as u32, col as u32);
                     let Some(value @ (Data::Float(_) | Data::DurationIso(_))) = range.get_value(at)
                     else {
@@ -372,10 +376,9 @@ impl OdsFormats {
                     };
                     let mut value = value.clone();
                     let plain = cell_to_string(&value);
-                    let added = replace(&mut value, c.shown.clone(), plain, at, raw);
-                    if added > 0 {
+                    if c.shown != plain {
+                        held += replace(&mut value, c.shown.clone(), plain, at, raw);
                         range.set_value(at, value);
-                        held += added;
                     }
                 }
             }

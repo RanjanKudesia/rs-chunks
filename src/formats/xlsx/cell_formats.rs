@@ -19,23 +19,35 @@ use super::hidden::{biff, biff12_number, le16, le32, BOF, EOF};
 use super::numfmt::{NumFmt, TimeKind};
 use super::ods_formats::OdsFormats;
 
+/// Bytes a shown number may have before it counts against the text budget: a
+/// format's own words can be far longer than the number.
+const FREE_TEXT: usize = 32;
+
 /// The plain text of each number shown otherwise, by sheet row and column.
 pub(super) type Raw = HashMap<(u32, u32), String>;
 
+/// A parsed code, asked once whether it shows a time of day.
+pub(super) struct Format {
+    number: NumFmt,
+    time: Option<TimeKind>,
+}
+
 /// The format of each cell style; `None` for General.
 #[derive(Default)]
-pub(super) struct StyleFormats(Vec<Option<Rc<NumFmt>>>);
+pub(super) struct StyleFormats(Vec<Option<Rc<Format>>>);
 
 impl StyleFormats {
     /// From the format code of each style, in order. Each code is parsed once.
     fn new<'a>(codes: impl Iterator<Item = Option<&'a str>>) -> StyleFormats {
-        let mut parsed: HashMap<&str, Rc<NumFmt>> = HashMap::new();
+        let mut parsed: HashMap<&str, Rc<Format>> = HashMap::new();
         let mut formats: Vec<_> = codes
             .map(|code| {
                 let code = code.filter(|c| !c.eq_ignore_ascii_case("general") && *c != "@")?;
-                let format = parsed
-                    .entry(code)
-                    .or_insert_with(|| Rc::new(NumFmt::parse(code)));
+                let format = parsed.entry(code).or_insert_with(|| {
+                    let number = NumFmt::parse(code);
+                    let time = number.time_kind();
+                    Rc::new(Format { number, time })
+                });
                 Some(format.clone())
             })
             .collect();
@@ -57,7 +69,7 @@ impl StyleFormats {
         }))
     }
 
-    pub(super) fn get(&self, style: usize) -> Option<&NumFmt> {
+    pub(super) fn get(&self, style: usize) -> Option<&Format> {
         self.0.get(style)?.as_deref()
     }
 
@@ -121,39 +133,44 @@ pub(super) fn time_text(days: f64, kind: TimeKind) -> Option<String> {
     })
 }
 
-/// Show the number in `cell` as `format` does. Returns the bytes of text the
-/// cell now holds: 0 when it stays as it was.
+/// Show the number in `cell` as `format` does. `None` when it stays as it
+/// was, else the bytes to count against the text budget.
 pub(super) fn show(
-    format: &NumFmt,
+    format: &Format,
     cell: &mut Data,
     at: (u32, u32),
     raw: &mut Option<Raw>,
-) -> usize {
+) -> Option<usize> {
     let (value, date) = match cell {
         Data::Float(f) => (*f, false),
         Data::Int(i) => (*i as f64, false),
         Data::DateTime(d) => (d.as_f64(), true),
-        _ => return 0,
+        _ => return None,
     };
     if !value.is_finite() {
-        return 0;
+        return None;
     }
-    let text = match format.time_kind() {
+    let text = match format.time {
         Some(kind) => time_text(value, kind),
         // A date stays as ISO text.
         None if date => None,
-        None => format.show(value),
+        None => format.number.show(value),
     };
-    let Some(text) = text else { return 0 };
+    let text = text?;
+    let now = cell_to_string(cell);
+    if text == now {
+        return None;
+    }
+    // Behind a time is its serial number, not the date it falls on.
     let plain = if date {
         cell_to_string(&Data::Float(value))
     } else {
-        cell_to_string(cell)
+        now
     };
-    replace(cell, text, plain, at, raw)
+    Some(replace(cell, text, plain, at, raw))
 }
 
-/// Put `text` in `cell` if it is not what the cell shows already.
+/// Put `text` in `cell`; `plain` is the number it stands for.
 pub(super) fn replace(
     cell: &mut Data,
     text: String,
@@ -161,10 +178,7 @@ pub(super) fn replace(
     at: (u32, u32),
     raw: &mut Option<Raw>,
 ) -> usize {
-    if text == cell_to_string(cell) {
-        return 0;
-    }
-    let held = text.len();
+    let held = text.len().saturating_sub(FREE_TEXT);
     *cell = Data::DurationIso(text);
     if let Some(raw) = raw {
         raw.insert(at, plain);
@@ -172,9 +186,10 @@ pub(super) fn replace(
     held
 }
 
-/// [`show`] on the cell of a grid, if it has one there.
+/// [`show`] on the cell of a grid, if it has one there. Returns the bytes to
+/// count.
 fn show_at(
-    format: &NumFmt,
+    format: &Format,
     range: &mut Range<Data>,
     at: (u32, u32),
     raw: &mut Option<Raw>,
@@ -186,10 +201,10 @@ fn show_at(
     else {
         return 0;
     };
-    let held = show(format, &mut cell, at, raw);
-    if held > 0 {
-        range.set_value(at, cell);
-    }
+    let Some(held) = show(format, &mut cell, at, raw) else {
+        return 0;
+    };
+    range.set_value(at, cell);
     held
 }
 
@@ -217,29 +232,30 @@ impl CellFormats {
     }
 
     /// Show the numbers of sheet `index` as formatted. Returns the bytes of
-    /// text added.
+    /// text to count, and stops once they pass `room`.
     pub(super) fn apply(
         &mut self,
         index: usize,
         name: &str,
         range: &mut Range<Data>,
         raw: &mut Option<Raw>,
+        room: usize,
     ) -> usize {
         match self {
             CellFormats::None => 0,
             CellFormats::Xls(stream, sheets, formats) => sheets
                 .get(index)
-                .map_or(0, |&at| xls_cells(stream, at, formats, range, raw)),
+                .map_or(0, |&at| xls_cells(stream, at, formats, range, raw, room)),
             CellFormats::Xlsb(archive, formats) => {
                 let path = match resolve_sheet_part(archive, name) {
                     Some(p) => format!("xl/{p}"),
                     None => format!("xl/worksheets/sheet{}.bin", index + 1),
                 };
                 archive.by_name(&path).map_or(0, |part| {
-                    xlsb_cells(BufReader::new(part), formats, range, raw)
+                    xlsb_cells(BufReader::new(part), formats, range, raw, room)
                 })
             }
-            CellFormats::Ods(ods) => ods.apply(name, range, raw),
+            CellFormats::Ods(ods) => ods.apply(name, range, raw, room),
         }
     }
 }
@@ -321,9 +337,13 @@ fn xls_cells(
     formats: &StyleFormats,
     range: &mut Range<Data>,
     raw: &mut Option<Raw>,
+    room: usize,
 ) -> usize {
     let (mut depth, mut held) = (0usize, 0);
     for (id, body) in biff(stream, at) {
+        if held > room {
+            break;
+        }
         match id {
             BOF => depth += 1,
             EOF if depth <= 1 => break,
@@ -413,6 +433,7 @@ fn xlsb_cells(
     formats: &StyleFormats,
     range: &mut Range<Data>,
     raw: &mut Option<Raw>,
+    room: usize,
 ) -> usize {
     let (mut row, mut column, mut held) = (0, None, 0);
     records(part, 8, |kind, body| {
@@ -432,7 +453,7 @@ fn xlsb_cells(
         let (Some(col), Some(style)) = (col.filter(|&c| c < MAX_SHEET_COLS), style) else {
             return;
         };
-        if matches!(kind, 0x02 | 0x05 | 0x09 | 0x0D | 0x10) {
+        if matches!(kind, 0x02 | 0x05 | 0x09 | 0x0D | 0x10) && held <= room {
             if let Some(format) = formats.get(style & 0xFF_FFFF) {
                 held += show_at(format, range, (row as u32, col as u32), raw);
             }
