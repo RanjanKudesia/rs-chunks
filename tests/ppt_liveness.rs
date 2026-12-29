@@ -119,7 +119,8 @@ fn deck() -> Vec<u8> {
     );
     let containers = [
         document,
-        slide(0, &["Box on the first slide"]),
+        // "25" is content; "*" is what a slide-number field holds.
+        slide(0, &["Box on the first slide", "25", "*"]),
         slide(900, &["Same words", "Same words"]),
         slide(0, &["Deleted slide text"]),
         record(0xF, 0x03F0, &text("Say this aloud\rand this")),
@@ -153,7 +154,7 @@ fn every_shape_and_note_lands_on_its_own_slide() {
     let md = ppt::to_markdown_from_bytes(&data).unwrap();
     assert_eq!(
         md,
-        "Box on the first slide\n\n\n\n---\n\n\n\n## Outline title\n\nSame words\n\n\
+        "Box on the first slide\n\n25\n\n\n\n---\n\n\n\n## Outline title\n\nSame words\n\n\
          Same words\n\n> **Notes:** Say this aloud and this"
     );
     assert_eq!(

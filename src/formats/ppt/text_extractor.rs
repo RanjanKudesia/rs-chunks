@@ -81,8 +81,9 @@ fn split_runs(raw: &str) -> Vec<String> {
         .collect()
 }
 
-/// Drop placeholder noise: unedited master prompts, runs with no alphanumeric
-/// characters (stray bullet glyphs), and short pure-digit runs (slide numbers).
+/// Drop placeholder noise: unedited master prompts and runs with no alphanumeric
+/// characters (stray bullet glyphs, and the `*` a slide-number field holds).
+/// Digits are content.
 fn is_noise_paragraph(text: &str) -> bool {
     let trimmed = text.trim();
     let lower = trimmed.to_ascii_lowercase();
@@ -90,9 +91,6 @@ fn is_noise_paragraph(text: &str) -> bool {
         return true;
     }
     if !trimmed.chars().any(|c| c.is_alphanumeric()) {
-        return true;
-    }
-    if trimmed.len() <= 3 && trimmed.chars().all(|c| c.is_ascii_digit()) {
         return true;
     }
     false
