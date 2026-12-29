@@ -9,12 +9,6 @@ use super::common::{
 };
 use crate::shared::MAX_SEMANTIC_CHARS;
 
-fn row_slice_with_fill(row: &[Data], col_count: usize) -> Vec<Data> {
-    (0..col_count)
-        .map(|idx| row.get(idx).cloned().unwrap_or(Data::Empty))
-        .collect()
-}
-
 fn build_headers(
     rows: &[&[Data]],
     header_row_index: Option<usize>,
@@ -36,7 +30,7 @@ fn build_headers(
     headers
 }
 
-fn detect_category_column(data_rows: &[(usize, Vec<Data>)]) -> Option<usize> {
+fn detect_category_column(data_rows: &[(usize, &[Data])]) -> Option<usize> {
     let col_count = data_rows
         .iter()
         .map(|(_, cells)| cells.len())
@@ -47,10 +41,10 @@ fn detect_category_column(data_rows: &[(usize, Vec<Data>)]) -> Option<usize> {
     let mut best_cardinality = usize::MAX;
 
     for col_idx in 0..col_count {
-        let values: Vec<String> = data_rows
+        let values: Vec<&str> = data_rows
             .iter()
             .filter_map(|(_, cells)| match cells.get(col_idx) {
-                Some(Data::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+                Some(Data::String(s)) if !s.trim().is_empty() => Some(s.as_str()),
                 _ => None,
             })
             .collect();
@@ -59,7 +53,7 @@ fn detect_category_column(data_rows: &[(usize, Vec<Data>)]) -> Option<usize> {
             continue;
         }
 
-        let unique: HashSet<&str> = values.iter().map(|s| s.as_str()).collect();
+        let unique: HashSet<&str> = values.iter().copied().collect();
         let cardinality = unique.len();
 
         if cardinality < values.len() && cardinality < best_cardinality {
@@ -76,7 +70,7 @@ fn detect_category_column(data_rows: &[(usize, Vec<Data>)]) -> Option<usize> {
 /// Rows are serialized up front rather than inside the split loop so that
 /// measuring a group against `MAX_SEMANTIC_CHARS` costs no extra serialization.
 fn serialize_rows(
-    group: &[(usize, Vec<Data>)],
+    group: &[(usize, &[Data])],
     headers: &[String],
     include_headers: bool,
     col_count: usize,
@@ -130,11 +124,16 @@ fn split_runs(rows: &[(usize, String)], reserved: usize) -> Vec<(usize, usize)> 
     runs
 }
 
-fn join_run(rows: &[(usize, String)]) -> String {
-    rows.iter()
-        .map(|(_, text)| text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n")
+/// Join a run of rows, freeing each as it is taken.
+fn join_run(rows: &mut [(usize, String)]) -> String {
+    let mut out = String::with_capacity(rows.iter().map(|r| r.1.len() + 1).sum());
+    for (i, (_, text)) in rows.iter_mut().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&std::mem::take(text));
+    }
+    out
 }
 
 pub fn build_semantic_chunks(
@@ -192,13 +191,12 @@ pub fn build_semantic_chunks(
         let data_start_row =
             super::common::data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
 
-        let mut data_rows: Vec<(usize, Vec<Data>)> = Vec::new();
+        let mut data_rows: Vec<(usize, &[Data])> = Vec::new();
         for (row_index, row) in rows.iter().enumerate().skip(data_start_row) {
-            let values = row_slice_with_fill(row, col_count);
-            if skip_empty_rows && row_is_empty_public(&values) {
+            if skip_empty_rows && row_is_empty_public(row) {
                 continue;
             }
-            data_rows.push((base_row_index + row_index, values));
+            data_rows.push((base_row_index + row_index, row));
         }
 
         if data_rows.is_empty() {
@@ -218,7 +216,7 @@ pub fn build_semantic_chunks(
             // Rows are kept separate rather than pre-joined so an oversized
             // group can be split at a row boundary below.
             let mut raw_groups: Vec<(Vec<(usize, String)>, String)> = Vec::new();
-            let mut current_group: Vec<(usize, Vec<Data>)> = Vec::new();
+            let mut current_group: Vec<(usize, &[Data])> = Vec::new();
             let mut current_category = String::new();
 
             for (abs_row, cells) in data_rows {
@@ -252,13 +250,13 @@ pub fn build_semantic_chunks(
             let low_grouping_quality = avg_group_size < 2.0;
             let avg_rounded = (avg_group_size * 100.0).round() / 100.0;
 
-            for (grp_idx, (rows_out, category)) in raw_groups.into_iter().enumerate() {
+            for (grp_idx, (mut rows_out, category)) in raw_groups.into_iter().enumerate() {
                 // A group larger than MAX_SEMANTIC_CHARS becomes several chunks
                 // that all keep the same `group_index` — they are still one
                 // semantic group, split only for size. Splitting never crosses a
                 // category boundary.
                 for (run_start, run_end) in split_runs(&rows_out, title.reserved()) {
-                    let run = &rows_out[run_start..run_end];
+                    let run = &mut rows_out[run_start..run_end];
                     let start_row = run.first().map(|(i, _)| *i).unwrap_or(0);
                     let end_row = run.last().map(|(i, _)| *i).unwrap_or(start_row);
 
@@ -295,14 +293,14 @@ pub fn build_semantic_chunks(
             let mut group_index = 0usize;
             while idx < data_rows.len() {
                 let end = (idx + rows_per_chunk).min(data_rows.len());
-                let rows_out =
+                let mut rows_out =
                     serialize_rows(&data_rows[idx..end], &headers, include_headers, col_count);
 
                 // The same bound applies here: `rows_per_chunk` caps the row
                 // count, not the character count, so a wide sheet could still
                 // produce an unbounded chunk without this split.
                 for (run_start, run_end) in split_runs(&rows_out, title.reserved()) {
-                    let run = &rows_out[run_start..run_end];
+                    let run = &mut rows_out[run_start..run_end];
                     let start_row = run.first().map(|(row, _)| *row).unwrap_or(0);
                     let end_row = run.last().map(|(row, _)| *row).unwrap_or(start_row);
 

@@ -292,6 +292,7 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     // `resolve_main_part`).
     let main_part = super::images_rels::resolve_main_part(archive)
         .unwrap_or_else(|| "word/document.xml".to_string());
+    crate::formats::zip_limits::check_xml_name(&main_part)?;
     let mut document_xml_file = archive
         .by_name(&main_part)
         .map_err(|_| format!("main document part '{main_part}' not found in DOCX"))?;

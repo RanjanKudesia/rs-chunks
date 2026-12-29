@@ -85,6 +85,18 @@ fn within<R: Read + Seek>(
     Ok(())
 }
 
+/// To be called before a part whose name the file chose is read as XML. One
+/// named like a picture is not in the XML total `open` checks, so XML is not
+/// read from it.
+pub(crate) fn check_xml_name(name: &str) -> Result<(), String> {
+    if is_binary(name) {
+        return Err(format!(
+            "Refused: '{name}' is named like a binary file and is used as XML"
+        ));
+    }
+    Ok(())
+}
+
 /// Pictures, media, fonts and embedded files: by name, what is never parsed as
 /// the document's XML.
 fn is_binary(name: &str) -> bool {

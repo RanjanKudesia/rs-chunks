@@ -539,6 +539,39 @@ fn over_cap(text: &str) -> bool {
     text.len() > MAX_PART_CHARS && text.chars().count() > MAX_PART_CHARS
 }
 
+/// Bytes of column names, or of a category's value, that each part of a cut
+/// chunk may carry.
+const MAX_HEADER_BYTES: usize = 4 << 10;
+
+/// Every part of a cut chunk gets its own copy of the metadata, so cell text
+/// too long for that is shortened: a 65,000 letter "header" would else be held
+/// once for every 6,000 characters of every row.
+fn cut_cell_text(metadata: &mut serde_json::Value) {
+    use serde_json::Value;
+    let cut = |v: &mut Value, max: usize| {
+        if let Value::String(s) = v {
+            if s.len() > max {
+                let mut end = max;
+                while !s.is_char_boundary(end) {
+                    end -= 1;
+                }
+                // A new string, so that the room of the old one is given back.
+                *s = s[..end].to_string();
+            }
+        }
+    };
+    if let Some(value) = metadata.get_mut("category_value") {
+        cut(value, MAX_HEADER_BYTES);
+    }
+    if let Some(names) = metadata.get_mut("header_row").and_then(Value::as_array_mut) {
+        let size = |v: &Value| v.as_str().map_or(0, str::len);
+        if names.iter().map(size).sum::<usize>() > MAX_HEADER_BYTES {
+            let share = (MAX_HEADER_BYTES / names.len()).max(32);
+            names.iter_mut().for_each(|name| cut(name, share));
+        }
+    }
+}
+
 /// Cut a chunk whose blocks do not depend on where it is cut (`max` is at
 /// least [`MAX_PART_CHARS`]). The parts share its metadata; `added` counts
 /// the extra chunks so far, so `chunk_index` stays the position.
@@ -560,6 +593,7 @@ pub(crate) fn cap_record(
         return vec![(content, metadata)];
     }
     let cuts = cut_ranges(&content, max);
+    cut_cell_text(&mut metadata);
     let before = *added;
     *added += cuts.len() - 1;
     cuts.into_iter()

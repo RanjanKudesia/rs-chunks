@@ -216,3 +216,91 @@ fn a_picture_placed_over_and_over_is_unpacked_once() {
         assert!(started.elapsed().as_secs() < 5, "{mode}");
     }
 }
+
+/// A one-sheet workbook holding these rows and shared strings.
+fn workbook(rows: &str, strings: &str) -> Vec<u8> {
+    let rel = |id: &str, kind: &str, target: &str| {
+        format!(
+            r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#
+        )
+    };
+    let rels = format!(
+        "<Relationships>{}{}</Relationships>",
+        rel("r1", "worksheet", "worksheets/sheet1.xml"),
+        rel("r2", "sharedStrings", "sharedStrings.xml")
+    );
+    let book = r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="r1"/></sheets></workbook>"#;
+    let sheet = format!("<worksheet><sheetData>{rows}</sheetData></worksheet>");
+    let shared = format!("<sst>{strings}</sst>");
+    zip_of(&[
+        ("xl/workbook.xml", book.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
+        ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ("xl/sharedStrings.xml", shared.as_bytes()),
+    ])
+}
+
+#[test]
+fn a_sparse_sheet_is_written_as_its_whole_grid() {
+    let data = workbook(
+        r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="3"><c r="C3"><v>2</v></c></row>"#,
+        "",
+    );
+    assert_eq!(
+        engine::get_markdown_from_bytes(&data, "a.xlsx").unwrap(),
+        "## S\n\n| 1 |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  | 2 |"
+    );
+}
+
+/// Each cell gets its own copy of a shared string: 400 of a 1 MB one.
+#[test]
+fn text_shared_by_many_cells_has_its_own_limit() {
+    let cells = r#"<c t="s"><v>0</v></c>"#.repeat(400);
+    let text = "a".repeat(1_000_000);
+    let data = workbook(
+        &format!("<row>{cells}</row>"),
+        &format!("<si><t>{text}</t></si>"),
+    );
+    assert_eq!(
+        engine::get_markdown_from_bytes(&data, "a.xlsx")
+            .unwrap_err()
+            .to_string(),
+        "parse error: Failed to read sheet 'S': Refused: the cells' text comes to 400 MB; the limit is 268.5 MB"
+    );
+}
+
+/// Each part of a cut row carries the column names: here, a 60,000 letter one.
+#[test]
+fn a_huge_column_name_is_not_copied_into_every_part() {
+    let name = "a".repeat(60_000);
+    let data = workbook(
+        &format!(
+            r#"<row r="1"><c t="inlineStr"><is><t>{name}</t></is></c></row><row r="2"><c r="A2"><v>1</v></c></row>"#
+        ),
+        "",
+    );
+    let chunks = engine::get_chunks_from_bytes(&data, "a.xlsx", "default", 3, 1, 5, 3).unwrap();
+    assert!(chunks.len() > 1);
+    for chunk in chunks {
+        assert_eq!(
+            chunk.metadata["header_row"][0].as_str().unwrap().len(),
+            4 << 10
+        );
+    }
+}
+
+/// A picture's name keeps a part out of the XML total, so XML is not read
+/// from one.
+#[test]
+fn xml_named_like_a_picture_is_refused() {
+    let data = zip_of(&[
+        (
+            "_rels/.rels",
+            br#"<Relationships><Relationship Id="r" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/x.png"/></Relationships>"#,
+        ),
+        ("word/x.png", b"<w:document><w:body/></w:document>"),
+    ]);
+    for error in answers(&data, "a.docx") {
+        assert!(error.unwrap_err().contains("named like a binary file"));
+    }
+}
