@@ -334,26 +334,46 @@ fn attribute<'a>(head: &'a [u8], name: &'a [u8]) -> Option<&'a str> {
     std::str::from_utf8(value.split(|b| b == quote).next()?).ok()
 }
 
+/// Whether the `row` at `at` is the name of an opening tag, prefixed or not.
+fn is_row(xml: &[u8], at: usize) -> bool {
+    let mut before = &xml[..at];
+    if let Some(prefix) = before.strip_suffix(b":") {
+        let name = prefix
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_alphanumeric());
+        before = &prefix[..prefix.len() - name.count()];
+    }
+    before.ends_with(b"<") && xml.get(at + 3).is_some_and(|b| b" \t\r\n/>".contains(b))
+}
+
+/// The number (from 1) a row tag gives itself.
+fn row_number(head: &[u8]) -> Option<usize> {
+    attribute(head, b"r=")?.parse().ok().filter(|&r| r > 0)
+}
+
 /// Every `<row>` is looked at: its `r` is optional, and without it a row is
 /// the one after the last, as calamine counts them.
 fn ooxml_rows(xml: &[u8], next: &mut usize, hidden: &mut Hidden) {
-    for at in find(xml, b"row") {
-        let mut before = &xml[..at];
-        if let Some(prefix) = before.strip_suffix(b":") {
-            let name = prefix
-                .iter()
-                .rev()
-                .take_while(|b| b.is_ascii_alphanumeric());
-            before = &prefix[..prefix.len() - name.count()];
+    // Nothing to mark: only the last row's number is wanted, if it gives one.
+    if find(xml, b"hidden").next().is_none() {
+        let last = (0..xml.len().saturating_sub(3))
+            .rev()
+            .find(|&i| xml[i] == b'r' && xml[i..].starts_with(b"row") && is_row(xml, i));
+        let after = last.map(|at| &xml[at + 3..]);
+        if let Some(number) = after.and_then(|after| row_number(&after[..tag_end(after)])) {
+            *next = number;
+            return;
         }
-        let after = &xml[at + 3..];
-        if !before.ends_with(b"<") || !after.first().is_some_and(|b| b" \t\r\n/>".contains(b)) {
+    }
+    for at in find(xml, b"row") {
+        if !is_row(xml, at) {
             continue;
         }
+        let after = &xml[at + 3..];
         let end = tag_end(after);
         let head = &after[..end];
-        let number = attribute(head, b"r=").and_then(|v| v.parse::<usize>().ok());
-        let row = match number.filter(|&r| r > 0) {
+        let row = match row_number(head) {
             Some(r) => r - 1,
             // Its cells may still say where they are.
             None => first_cell_row(after.get(end + 1..).unwrap_or_default()).unwrap_or(*next),
