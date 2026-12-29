@@ -1,6 +1,9 @@
 //! Constants, element model and document parsing for the DOCX
 //! structural/default mode.
 
+use std::collections::HashSet;
+
+use crate::shared::{repeated, MAX_REPEATED_BYTES};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -139,8 +142,26 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
     let mut elements = lower_blocks_to_elements(blocks);
     let footnote_map = aux.footnotes;
     let endnote_map = aux.endnotes;
+    // A note's text is copied into the metadata of every chunk that refers to
+    // it: past the first, the copies come out of the table cells' allowance.
+    let (mut budget, mut seen) = (MAX_REPEATED_BYTES, HashSet::new());
+    for element in &mut elements {
+        for (map, refs) in [
+            (&footnote_map, &mut element.footnote_refs),
+            (&endnote_map, &mut element.endnote_refs),
+        ] {
+            refs.retain(|id| {
+                map.get(id).is_none_or(|text| {
+                    seen.insert(text.as_ptr()) || repeated(text, &mut budget).is_some()
+                })
+            });
+        }
+    }
+    // The running header and footer are in every chunk's metadata.
+    let header_text = aux.header_text.map(cut_running);
+    let footer_text = aux.footer_text.map(cut_running);
 
-    if let Some(header_text) = aux.header_text.clone().filter(|x| !x.trim().is_empty()) {
+    if let Some(header_text) = header_text.clone().filter(|x| !x.trim().is_empty()) {
         elements.push(DocumentElement {
             content_type: ContentType::HeaderFooter,
             text: header_text,
@@ -154,7 +175,7 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
         });
     }
 
-    if let Some(footer_text) = aux.footer_text.clone().filter(|x| !x.trim().is_empty()) {
+    if let Some(footer_text) = footer_text.clone().filter(|x| !x.trim().is_empty()) {
         elements.push(DocumentElement {
             content_type: ContentType::HeaderFooter,
             text: footer_text,
@@ -169,8 +190,8 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
     }
 
     let doc_metadata = json!({
-        "header_text": aux.header_text,
-        "footer_text": aux.footer_text,
+        "header_text": header_text,
+        "footer_text": footer_text,
         "image_count": image_count,
     });
 
@@ -180,6 +201,18 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
         footnote_map,
         endnote_map,
     }
+}
+
+/// Far longer than any header that is printed on a page.
+const MAX_RUNNING_BYTES: usize = 16 << 10;
+
+fn cut_running(mut text: String) -> String {
+    let mut end = text.len().min(MAX_RUNNING_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text
 }
 
 /// Each element is on its block's page (`rich::Pager` with a saved layout,

@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use super::archive::open_pptx;
 use super::md_blocks::SlideMarkdownContent;
 use super::md_render::{slide_to_markdown, slide_to_markdown_with_images};
 use super::source::{Needs, Source};
@@ -43,7 +42,10 @@ fn presentation_to_markdown(
 }
 
 pub(super) fn to_markdown(bytes: &[u8]) -> Result<String, String> {
-    let mut archive = open_pptx(bytes).map_err(|e| format!("Not a valid PPTX zip: {e}"))?;
+    let mut archive = crate::formats::zip_limits::open(
+        std::io::Cursor::new(bytes.to_vec()),
+        "Not a valid PPTX zip",
+    )?;
     Ok(markdown_from_source(Source::from_archive(
         &mut archive,
         Needs::Markdown,
@@ -57,7 +59,10 @@ pub(super) fn markdown_from_source(src: Source) -> String {
 pub(super) fn to_markdown_with_images(
     bytes: &[u8],
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
-    let mut archive = open_pptx(bytes).map_err(|e| format!("Not a valid PPTX zip: {e}"))?;
+    let mut archive = crate::formats::zip_limits::open(
+        std::io::Cursor::new(bytes.to_vec()),
+        "Not a valid PPTX zip",
+    )?;
     let src = Source::from_archive(&mut archive, Needs::MarkdownImages)?;
     let slide_image_rids: HashMap<usize, HashMap<String, String>> = src
         .slides
@@ -82,6 +87,7 @@ pub(super) fn to_markdown_with_images(
     }
 
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
+    let mut seen = crate::formats::zip_limits::Pictures::default();
     for (slide_num, slide) in &slides {
         if let Some(section_name) = section_starts.get(slide_num) {
             parts.push(format!("# {}", section_name.trim()));
@@ -92,6 +98,7 @@ pub(super) fn to_markdown_with_images(
             slide,
             &image_rids,
             &mut archive,
+            &mut seen,
             &mut image_out,
         );
         if !slide_md.trim().is_empty() {

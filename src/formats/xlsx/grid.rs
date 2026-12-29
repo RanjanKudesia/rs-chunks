@@ -6,13 +6,15 @@
 //! names one getting its own copy. One budget covers a whole workbook, because
 //! every sheet of it is held at once.
 
-use std::io::{BufReader, Cursor};
+use std::io::{BufReader, Cursor, Read};
 
 use calamine::{Cell, Data, DataRef, Range, Reader, Sheets, XlsxError};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::QName;
 
 use super::common::{Workbook, MAX_SHEET_COLS, MAX_SHEET_ROWS};
+use super::hidden::{biff, le16, le32, BOF, EOF};
+use crate::formats::zip_limits::bytes;
 
 pub(super) const CFB_MAGIC: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 
@@ -119,6 +121,146 @@ fn without_blank_strings(mut range: Range<Data>) -> Range<Data> {
         range.set_value(at, Data::Empty);
     }
     range
+}
+
+/// calamine reads an `.xls` whole at open, giving every cell that names a
+/// shared string its own copy of it, so the copies are added up first.
+/// `true` when `data` is a compound file with a workbook stream.
+pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
+    let Ok(mut file) = cfb::CompoundFile::open(Cursor::new(data)) else {
+        return Ok(false);
+    };
+    let mut stream = Vec::new();
+    let read = ["Workbook", "Book"].iter().any(|name| {
+        file.open_stream(name)
+            .is_ok_and(|mut s| s.read_to_end(&mut stream).is_ok())
+    });
+    if !read {
+        return Ok(false);
+    }
+    let lengths = shared_string_lengths(&stream);
+    let (mut text, mut listed) = (0usize, 0usize);
+    let globals = biff(&stream, 0).take_while(|&(id, _)| id != EOF);
+    // Every sheet in the list is read, two that start at one place included.
+    for (_, sheet) in globals.filter(|&(id, _)| id == 0x0085) {
+        let Some(at) = le32(sheet, 0) else { continue };
+        let mut depth = 0usize;
+        for (id, body) in biff(&stream, at) {
+            match id {
+                BOF => depth += 1,
+                EOF if depth <= 1 => break,
+                EOF => depth -= 1,
+                _ => {}
+            }
+            // A damaged column number makes a sheet tens of thousands of
+            // columns wide, and every chunk of it repeats their headers.
+            if depth == 1 {
+                if let Some(column) = last_column(id, body).filter(|&c| c >= XLS_COLUMNS) {
+                    return Err(format!(
+                        "Refused: a cell is in column {}; an .xls sheet ends at column {XLS_COLUMNS}",
+                        column + 1
+                    ));
+                }
+            }
+            match id {
+                // LabelSst: the cell, its style, then the string's index.
+                0x00FD => {
+                    let index = le32(body, 6).unwrap_or(0);
+                    text += lengths.get(index).copied().unwrap_or(0);
+                    listed += 1;
+                }
+                // Text kept in the record itself.
+                0x0204 | 0x00D6 | 0x0207 => text += body.len(),
+                _ => {}
+            }
+            let limit = grid_budget(listed).saturating_mul(CELL_BYTES);
+            if text > limit {
+                // Counted to the end, so that the message gives the size.
+                let cells = biff(&stream, at).filter(|&(id, _)| id == 0x00FD);
+                let whole: usize = cells.filter_map(|(_, b)| lengths.get(le32(b, 6)?)).sum();
+                return Err(format!(
+                    "Refused: the cells' shared text comes to {}; the limit is {}",
+                    bytes(whole.max(text) as u64),
+                    bytes(limit as u64)
+                ));
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// The columns of an `.xls` sheet.
+const XLS_COLUMNS: usize = 256;
+
+/// The rightmost column a cell record writes to.
+fn last_column(id: usize, body: &[u8]) -> Option<usize> {
+    let first = le16(body, 2);
+    match id {
+        0x0006 | 0x00D6 | 0x00FD | 0x0203 | 0x0204 | 0x0205 | 0x027E => first,
+        // MulRk: six bytes a cell, between the first column and the last.
+        0x00BD => Some(first? + (body.len().checked_sub(6)? / 6).checked_sub(1)?),
+        _ => None,
+    }
+}
+
+/// The length in characters of each string of the shared string table, which
+/// runs on through `CONTINUE` records ([MS-XLS] 2.5.293).
+fn shared_string_lengths(stream: &[u8]) -> Vec<usize> {
+    let mut records = biff(stream, 0)
+        .take_while(|&(id, _)| id != EOF)
+        .skip_while(|&(id, _)| id != 0x00FC);
+    let Some((_, first)) = records.next() else {
+        return Vec::new();
+    };
+    let mut rest = records.take_while(|&(id, _)| id == 0x003C).map(|r| r.1);
+    let mut part = first.get(8..).unwrap_or_default();
+    let mut lengths = Vec::new();
+    loop {
+        while part.is_empty() {
+            match rest.next() {
+                Some(next) => part = next,
+                None => return lengths,
+            }
+        }
+        let (Some(length), Some(&flags)) = (le16(part, 0), part.get(2)) else {
+            return lengths;
+        };
+        let mut at = 3;
+        let mut after = 0;
+        if flags & 8 != 0 {
+            after += 4 * le16(part, at).unwrap_or(0);
+            at += 2;
+        }
+        if flags & 4 != 0 {
+            after += le32(part, at).unwrap_or(0);
+            at += 4;
+        }
+        part = part.get(at..).unwrap_or_default();
+        lengths.push(length);
+        let (mut left, mut wide) = (length, flags & 1 != 0);
+        while left > 0 {
+            let width = if wide { 2 } else { 1 };
+            let here = left.min(part.len() / width);
+            left -= here;
+            part = &part[here * width..];
+            if left > 0 {
+                // A string cut in two says again how wide its letters are.
+                let Some(next) = rest.next() else {
+                    return lengths;
+                };
+                wide = next.first().is_some_and(|f| f & 1 != 0);
+                part = next.get(1..).unwrap_or_default();
+            }
+        }
+        while after > part.len() {
+            after -= part.len();
+            let Some(next) = rest.next() else {
+                return lengths;
+            };
+            part = next;
+        }
+        part = &part[after..];
+    }
 }
 
 /// Refuse an `.ods` whose sheets are too large, before calamine reads them all

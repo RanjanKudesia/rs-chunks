@@ -241,8 +241,7 @@ pub(super) type DocxArchiveWithRids = (
 pub(super) fn open_docx_archive_with_rids(bytes: &[u8]) -> Result<DocxArchiveWithRids, String> {
     use std::io::Read;
     let cursor = std::io::Cursor::new(bytes.to_vec());
-    let mut archive =
-        zip::ZipArchive::new(cursor).map_err(|e| format!("Not a valid DOCX ZIP: {e}"))?;
+    let mut archive = crate::formats::zip_limits::open(cursor, "Not a valid DOCX ZIP")?;
     let image_rids_map = match archive.by_name("word/_rels/document.xml.rels") {
         Ok(mut f) => {
             let mut xml = String::new();
@@ -267,25 +266,18 @@ pub(super) fn collect_image_chunks_from_items(
 ) {
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
     let mut entries: Vec<(String, serde_json::Value)> = Vec::new();
+    let mut seen = crate::formats::zip_limits::Pictures::default();
     for (rid, alt) in image_items {
         let Some(rid) = rid else { continue };
         let Some(zip_path) = image_rids_map.get(&rid) else {
             continue;
         };
-        if let Ok(mut entry) = archive.by_name(zip_path) {
-            let mut img_bytes = Vec::new();
-            if entry.read_to_end(&mut img_bytes).is_ok() {
-                if let Some(hash_name) = image_hash_name(&img_bytes, zip_path) {
-                    if !image_out.iter().any(|(n, _)| n == &hash_name) {
-                        image_out.push((hash_name.clone(), img_bytes));
-                    }
-                    let alt_str = alt.as_deref().map_or("", str::trim);
-                    entries.push((
-                        hash_name.clone(),
-                        serde_json::json!({ "image_name": hash_name, "alt_text": alt_str }),
-                    ));
-                }
-            }
+        if let Some(hash_name) = seen.name(archive, zip_path, &mut image_out) {
+            let alt_str = alt.as_deref().map_or("", str::trim);
+            entries.push((
+                hash_name.clone(),
+                serde_json::json!({ "image_name": hash_name, "alt_text": alt_str }),
+            ));
         }
     }
     (entries, image_out)

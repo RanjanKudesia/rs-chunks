@@ -270,8 +270,7 @@ pub(super) type Walk = (
 
 fn parse_docx_blocks_with(bytes: &[u8], rich: bool) -> Result<Walk, String> {
     let cursor = Cursor::new(bytes);
-    let mut archive =
-        ZipArchive::new(cursor).map_err(|e| format!("DOCX is not a valid zip archive: {e}"))?;
+    let mut archive = crate::formats::zip_limits::open(cursor, "DOCX is not a valid zip archive")?;
     // The JSON reads list markers; the plain walk is only ever reached here
     // by callers that do not.
     blocks_from_archive(&mut archive, rich, rich)

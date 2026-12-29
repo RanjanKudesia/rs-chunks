@@ -1,4 +1,4 @@
-use super::grid::{check_ods, GridBudget, CFB_MAGIC, MAX_CELLS};
+use super::grid::{check_ods, check_xls, GridBudget, CFB_MAGIC, MAX_CELLS};
 use calamine::{Data, Reader, XlsOptions};
 use quick_xml::events::Event;
 use quick_xml::name::QName;
@@ -84,7 +84,8 @@ pub fn supported_spreadsheet_exts_display() -> String {
 /// missing, so calamine recognizes it. Returns `None` when no repair is needed.
 fn repair_ods_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     use std::io::Write;
-    let mut archive = ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut archive =
+        crate::formats::zip_limits::open_workbook(std::io::Cursor::new(bytes), "").ok()?;
     if archive.by_name("mimetype").is_ok() {
         return None; // Has mimetype — nothing to repair.
     }
@@ -122,12 +123,15 @@ pub fn open_spreadsheet(file_path: &str) -> Result<Workbook, String> {
 /// from content; `.ods` files missing their `mimetype` entry are repaired
 /// in-memory first. calamine can panic on some malformed inputs — caught here.
 pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, String> {
+    // calamine reads the parts itself, each no further than its listed size.
+    crate::formats::zip_limits::check_workbook(data)?;
+    // An `.xls` under another name is read as one too, within the same limits.
+    let is_xls = data.starts_with(CFB_MAGIC) && (check_xls(data)? || ext == "xls");
     let result = catch_calamine_panic({
         let owned = repaired_bytes(data, ext);
-        let ext = ext.to_string();
         move || {
             // An encrypted .xlsx or .xlsb is such a container too: not for this reader.
-            if ext == "xls" && owned.starts_with(CFB_MAGIC) {
+            if is_xls {
                 // Read whole at open, every sheet's grid included.
                 let mut options = XlsOptions::default();
                 options.max_cells = MAX_CELLS;
@@ -305,8 +309,11 @@ pub fn cell_to_string(cell: &Data) -> String {
         // Without this they serialised to an empty string, silently dropping whole
         // date columns. `as_datetime()` (calamine `dates` feature) yields a chrono
         // NaiveDateTime whose Display is "YYYY-MM-DD HH:MM:SS".
-        Data::DateTime(dt) => dt
-            .as_datetime()
+        // calamine panics on a number too large to be any date, as a damaged
+        // cell can hold.
+        Data::DateTime(dt) => Some(dt)
+            .filter(|dt| dt.as_f64().abs() < 1e9)
+            .and_then(|dt| dt.as_datetime())
             .map(|d| d.to_string())
             .unwrap_or_else(|| dt.as_f64().to_string()),
         Data::DateTimeIso(s) => s.clone(),
@@ -719,10 +726,11 @@ pub fn get_named_table_names_for_sheet(
     sheet_index_1based: usize,
     sheet_name: &str,
 ) -> Result<Vec<String>, String> {
-    let mut archive = match ZipArchive::new(std::io::Cursor::new(data.to_vec())) {
-        Ok(a) => a,
-        Err(_) => return Ok(Vec::new()), // Not a ZIP archive (e.g. XLS) — no named tables
-    };
+    let mut archive =
+        match crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "") {
+            Ok(a) => a,
+            Err(_) => return Ok(Vec::new()), // Not a ZIP archive (e.g. XLS) — no named tables
+        };
 
     // ODF (.ods) stores named ranges as `table:named-range` in content.xml,
     // attributed to a sheet by the `table:cell-range-address` prefix
@@ -1296,5 +1304,19 @@ mod cell_rendering_tests {
         assert_eq!(cell_to_string(&Data::Error(CellErrorType::Div0)), "#DIV/0!");
         assert_eq!(cell_to_string(&Data::Error(CellErrorType::Ref)), "#REF!");
         assert_ne!(cell_to_string(&Data::Error(CellErrorType::NA)), "");
+    }
+}
+
+#[cfg(test)]
+mod date_tests {
+    use calamine::{Data, ExcelDateTime, ExcelDateTimeType};
+
+    #[test]
+    fn a_number_too_large_to_be_a_date_is_written_as_a_number() {
+        let date = ExcelDateTime::new(1e300, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            super::cell_to_string(&Data::DateTime(date)),
+            1e300.to_string()
+        );
     }
 }

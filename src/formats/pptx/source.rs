@@ -7,6 +7,7 @@
 //! is built from the package; `lower()` (phase 6.2.6) builds the same `Source`
 //! from a JSON document. The modes never know which.
 
+use crate::formats::zip_limits::Pictures;
 use std::collections::HashMap;
 
 use super::archive::{
@@ -122,18 +123,17 @@ impl Source {
         })
     }
 
-    /// A picture's image as `list_images` names it, with its bytes: `None`
-    /// when the relationship or part is missing, or the type is not one we
-    /// extract. Needs `Needs::MarkdownImages`.
+    /// A picture's name as `list_images` gives it, its bytes added to `out`:
+    /// `None` when the relationship or part is missing, or the type is not one
+    /// we extract. Needs `Needs::MarkdownImages`.
     pub fn image_of(
         archive: &mut PptxArchive,
         slide: &Slide,
         rid: &str,
-    ) -> Option<(String, Vec<u8>)> {
-        let path = slide.images.get(rid)?;
-        let bytes = read_zip_entry(archive, path).ok()?;
-        let name = super::md_rels::image_hash_name(&bytes, path)?;
-        Some((name, bytes))
+        seen: &mut Pictures,
+        out: &mut crate::chunk::ExtractedImages,
+    ) -> Option<String> {
+        seen.name(archive, slide.images.get(rid)?, out)
     }
 
     /// The chunk modes' slides: plain text, SmartArt then chart rows appended

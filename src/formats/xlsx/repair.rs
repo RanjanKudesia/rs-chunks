@@ -38,7 +38,8 @@ const WORKSHEET_REL_SUFFIX: &str = "/worksheet";
 /// read. When *every* sheet would be dropped the list stays as it is: an empty
 /// workbook is a worse answer than calamine's own error.
 pub fn repair_ooxml_workbook_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut archive = ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let mut archive =
+        crate::formats::zip_limits::open_workbook(std::io::Cursor::new(bytes), "").ok()?;
     let workbook = read_entry(&mut archive, WORKBOOK)?;
     let rels = read_entry(&mut archive, WORKBOOK_RELS).unwrap_or_default();
 
@@ -47,6 +48,7 @@ pub fn repair_ooxml_workbook_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
     let relist = dropped > 0 && kept > 0;
     let no_rels = !archive
         .file_names()
+        .flatten()
         .any(|n| n.replace('\\', "/").eq_ignore_ascii_case(PACKAGE_RELS));
     if !relist && !no_rels {
         return None;
@@ -57,7 +59,7 @@ pub fn repair_ooxml_workbook_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
         let mut writer = zip::ZipWriter::new(&mut out);
         for i in 0..archive.len() {
             let file = archive.by_index_raw(i).ok()?;
-            if relist && file.name() == WORKBOOK {
+            if relist && file.name().is_ok_and(|n| n == WORKBOOK) {
                 continue;
             }
             writer.raw_copy_file(file).ok()?;

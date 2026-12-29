@@ -50,8 +50,10 @@ encoding_rs = "0.8"
 chardetng = "1"
 quick-xml = "0.38"
 # deflate-only: Office/ODF/epub ZIPs use deflate/store; dropping bzip2/zstd/lzma
-# keeps the dependency C-free so it compiles to wasm32.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+# keeps the dependency C-free so it compiles to wasm32. 9.10 or later: a part
+# read stops with an error at the size the archive lists for it, which is what
+# makes the size check in formats/zip_limits.rs hold.
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
 calamine = { version = "0.40", features = ["dates"] }
 cfb = "0.17"
 base64 = "0.22"

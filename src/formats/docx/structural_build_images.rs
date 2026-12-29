@@ -2,10 +2,9 @@
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use zip::ZipArchive;
 
-use super::common::image_hash_name;
 use super::provenance::split_ids;
 use super::structural_build::{
     base_chunk_metadata, collect_element_refs, flush_outside_shorts, flush_section, NoteSlices,
@@ -25,6 +24,7 @@ pub(super) fn build_chunks_from_elements_with_images(
     image_out: &mut crate::chunk::ExtractedImages,
 ) -> Vec<ChunkRecordInput> {
     let mut chunks = Vec::new();
+    let mut seen = crate::formats::zip_limits::Pictures::default();
     let mut section_heading: Option<String> = None;
     let mut section_parts: Vec<DocumentElement> = Vec::new();
     let mut outside_short_parts: Vec<DocumentElement> = Vec::new();
@@ -231,23 +231,15 @@ pub(super) fn build_chunks_from_elements_with_images(
                     // is identical to the list_images=False path.
                     if let Some(rid) = element.image_rid.as_deref() {
                         if let Some(zip_path) = image_rids_map.get(rid) {
-                            if let Ok(mut entry) = archive.by_name(zip_path) {
-                                let mut bytes = Vec::new();
-                                if entry.read_to_end(&mut bytes).is_ok() {
-                                    if let Some(hash_name) = image_hash_name(&bytes, zip_path) {
-                                        if !image_out.iter().any(|(n, _)| n == &hash_name) {
-                                            image_out.push((hash_name.clone(), bytes));
-                                        }
-                                        chunks.push(ChunkRecordInput {
-                                            content_type: ContentType::Image,
-                                            content: hash_name.clone(),
-                                            metadata: json!({
-                                                "image_name": hash_name,
-                                                "alt_text": element.image_alt.as_deref().map_or("", str::trim),
-                                            }),
-                                        });
-                                    }
-                                }
+                            if let Some(hash_name) = seen.name(archive, zip_path, image_out) {
+                                chunks.push(ChunkRecordInput {
+                                    content_type: ContentType::Image,
+                                    content: hash_name.clone(),
+                                    metadata: json!({
+                                        "image_name": hash_name,
+                                        "alt_text": element.image_alt.as_deref().map_or("", str::trim),
+                                    }),
+                                });
                             }
                         }
                     }
@@ -265,23 +257,15 @@ pub(super) fn build_chunks_from_elements_with_images(
                     );
                     if let Some(rid) = element.image_rid.as_deref() {
                         if let Some(zip_path) = image_rids_map.get(rid) {
-                            if let Ok(mut entry) = archive.by_name(zip_path) {
-                                let mut bytes = Vec::new();
-                                if entry.read_to_end(&mut bytes).is_ok() {
-                                    if let Some(hash_name) = image_hash_name(&bytes, zip_path) {
-                                        if !image_out.iter().any(|(n, _)| n == &hash_name) {
-                                            image_out.push((hash_name.clone(), bytes));
-                                        }
-                                        chunks.push(ChunkRecordInput {
-                                            content_type: ContentType::Image,
-                                            content: hash_name.clone(),
-                                            metadata: json!({
-                                                "image_name": hash_name,
-                                                "alt_text": element.image_alt.as_deref().map_or("", str::trim),
-                                            }),
-                                        });
-                                    }
-                                }
+                            if let Some(hash_name) = seen.name(archive, zip_path, image_out) {
+                                chunks.push(ChunkRecordInput {
+                                    content_type: ContentType::Image,
+                                    content: hash_name.clone(),
+                                    metadata: json!({
+                                        "image_name": hash_name,
+                                        "alt_text": element.image_alt.as_deref().map_or("", str::trim),
+                                    }),
+                                });
                             }
                         }
                     }

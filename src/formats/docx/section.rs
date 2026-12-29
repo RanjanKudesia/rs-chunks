@@ -55,6 +55,7 @@ fn build_section_chunks_with_images(
     archive: &mut ZipArchive<Cursor<Vec<u8>>>,
     image_out: &mut crate::chunk::ExtractedImages,
 ) -> Vec<(String, String, serde_json::Value)> {
+    let mut seen = crate::formats::zip_limits::Pictures::default();
     let mut result: Vec<(String, String, serde_json::Value)> = Vec::new();
     let section_chunks = build_section_chunks(blocks.clone());
 
@@ -64,9 +65,13 @@ fn build_section_chunks_with_images(
     for block in &blocks {
         for (rid, alt) in &block.images {
             let Some(rid) = rid else { continue };
-            let Some(hash_name) =
-                super::image_list::extract_named(rid, image_rids_map, archive, image_out)
-            else {
+            let Some(hash_name) = super::image_list::extract_named(
+                rid,
+                image_rids_map,
+                archive,
+                &mut seen,
+                image_out,
+            ) else {
                 continue;
             };
             let alt = alt.as_deref().map_or("", str::trim);

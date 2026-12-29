@@ -37,7 +37,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
     let images = super::images::collect_spreadsheet_images(data, ext, &names, &mut image_out);
     let metadata = match ext {
         "xlsx" | "xlsm" | "xlsb" | "xltx" | "xltm" => {
-            zip::ZipArchive::new(std::io::Cursor::new(data))
+            crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data), "")
                 .map(|mut a| crate::formats::opc_props::read(&mut a))
                 .unwrap_or_default()
         }

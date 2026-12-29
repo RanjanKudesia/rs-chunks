@@ -45,8 +45,8 @@ fn read_entry<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>, name: &str) 
 
 /// Load and validate an ODF file for the expected extension.
 pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
-    let mut archive = ZipArchive::new(Cursor::new(bytes))
-        .map_err(|e| format!("Not a valid ODF (zip) file: {e}"))?;
+    let mut archive =
+        crate::formats::zip_limits::open(Cursor::new(bytes), "Not a valid ODF (zip) file")?;
 
     // Encryption: encrypted ODF declares per-part encryption in the manifest.
     if let Some(manifest) = read_entry(&mut archive, "META-INF/manifest.xml") {
@@ -81,7 +81,11 @@ pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
     let mut images: crate::chunk::ExtractedImages = Vec::new();
     let mut image_names: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
-    let names: Vec<String> = archive.file_names().map(|s| s.to_string()).collect();
+    let names: Vec<String> = archive
+        .file_names()
+        .flatten()
+        .map(|s| s.to_string())
+        .collect();
     for name in names {
         if name.starts_with("Pictures/") && !name.ends_with('/') {
             if let Some(bytes) = read_entry(&mut archive, &name) {
@@ -197,7 +201,7 @@ fn without_fraction(date: &str) -> String {
 
 /// `meta.xml` properties of an ODF package held in memory.
 pub(crate) fn properties(data: &[u8]) -> Metadata {
-    ZipArchive::new(Cursor::new(data))
+    crate::formats::zip_limits::open(Cursor::new(data), "")
         .ok()
         .and_then(|mut a| read_part(&mut a, "meta.xml"))
         .map(|xml| parse_meta(&xml))

@@ -270,6 +270,7 @@ pub fn chunk_with_images_from_bytes(
     let total_slides = src.slides.len();
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
     let mut chunks: Vec<Chunk> = Vec::new();
+    let mut seen = crate::formats::zip_limits::Pictures::default();
     // The walker's pictures, as markdown and the JSON see them, so every
     // output names and describes the same images.
     for s in &src.slides {
@@ -282,12 +283,11 @@ pub fn chunk_with_images_from_bytes(
                 slide_walk::Item::Background { rid } => (None, rid),
                 _ => continue,
             };
-            let Some((name, data)) = source::Source::image_of(&mut archive, s, rid) else {
+            let Some(name) =
+                source::Source::image_of(&mut archive, s, rid, &mut seen, &mut image_out)
+            else {
                 continue;
             };
-            if !image_out.iter().any(|(n, _)| n == &name) {
-                image_out.push((name.clone(), data));
-            }
             chunks.push(Chunk::new(
                 name.clone(),
                 "image",
