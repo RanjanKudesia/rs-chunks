@@ -14,6 +14,33 @@ Earlier history is in the git log.
 
 ## [Unreleased]
 
+Chunk text changes for every numbered list, so re-index your documents.
+JSON saved by an earlier version has no list numbers for most formats, so make
+it again to get them in chunks.
+
+### List numbers
+
+- A numbered list item's chunk text starts with its number, in every mode:
+  `1. First step`, `b) Second part`, `iv. Third part`. Until now only plain text
+  files and Word files in `semantic` mode kept it. Bullets are unchanged.
+- This covers Word, PDF, Markdown, HTML, EPUB, email, notebooks, OpenDocument,
+  RTF and PowerPoint. Numbers in legacy `.doc` and `.ppt` files are not read.
+- In the JSON, a numbered item has its number in `marker` in the same formats.
+  A PDF item's `marker` is the label as printed (`a)`, `(4)`, `3)`), and a
+  lettered PDF list is `ordered`.
+
+### Fixed
+
+- Markdown lists from HTML, OpenDocument and PowerPoint start at the number the
+  file says. A bullet inside a numbered HTML list, and bullet levels of an
+  OpenDocument list, are no longer written as numbers, and a second paragraph
+  stays in its HTML list item.
+- PDF chunks no longer lose an initial or area code that starts a line, as in
+  `D. E. Rumelhart` or `(202) 707-6577`.
+- `sentence` mode no longer cuts `4.1.` from the title after it.
+- Markdown made from a Word file's JSON counts Roman lists correctly.
+- A Markdown list number may have up to nine digits, as CommonMark says.
+
 ## [0.8.1] - 2026-12-30
 
 Page keys and chunk text change in some formats, so re-index your documents.
