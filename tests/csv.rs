@@ -420,7 +420,7 @@ fn a_wide_header_is_bounded_in_metadata_padding_and_time() {
     for mode in ["row", "sliding_window"] {
         let chunks = both(&p, mode);
         let names = chunks[0].metadata["header_row"].as_array().unwrap();
-        assert_eq!(names.len(), 64, "a cut chunk carries fewer");
+        assert_eq!(names.len(), 256, "a cut chunk carries fewer");
         assert_eq!(chunks[0].metadata["col_count"], 1100);
         let all: String = chunks.iter().map(|c| c.content.as_str()).collect();
         assert!(all.contains("name_1099: 1"), "the text keeps every column");
@@ -491,8 +491,8 @@ fn what_a_chunk_repeats_is_bounded_and_grows_with_the_rows() {
     assert!(last.content.contains("n\u{2026}: 7") && last.content.len() < 1_000);
     assert!(last.metadata["header_row"][0].as_str().unwrap().len() < 300);
 
-    // The parts of a cut chunk carry 64 names at most.
-    let header: Vec<String> = (0..100).map(|i| format!("c{i}")).collect();
+    // The parts of a cut chunk carry 256 names at most.
+    let header: Vec<String> = (0..300).map(|i| format!("c{i}")).collect();
     let p = temp(
         "cut.csv",
         &format!("{}\n{}\n", header.join(","), "word ".repeat(3_000)),
@@ -501,7 +501,7 @@ fn what_a_chunk_repeats_is_bounded_and_grows_with_the_rows() {
     assert!(parts.len() > 1);
     assert_eq!(
         parts[1].metadata["header_row"].as_array().unwrap().len(),
-        64
+        256
     );
 }
 

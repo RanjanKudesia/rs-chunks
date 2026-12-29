@@ -605,7 +605,7 @@ impl Allowance {
 /// chunk may carry.
 const MAX_HEADER_BYTES: usize = 4 << 10;
 /// Column names in `header_row` of a part of a cut chunk.
-const MAX_PART_NAMES: usize = 64;
+const MAX_PART_NAMES: usize = 256;
 
 /// Every part of a cut chunk gets its own copy of the metadata, so cell text
 /// too long for that is shortened: a 65,000 letter "header" would else be held
