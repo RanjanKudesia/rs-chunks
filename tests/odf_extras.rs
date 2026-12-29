@@ -58,3 +58,39 @@ fn comments_headers_and_inline_pictures() {
         assert_eq!(chunks, again);
     }
 }
+
+#[test]
+fn a_presentations_image_chunks_name_their_slide() {
+    let picture = "<draw:frame><draw:image xlink:href=\"Pictures/x.png\"/>\
+                   <svg:title>A chart</svg:title></draw:frame>";
+    let content = format!(
+        "<office:document-content><office:body><office:presentation>\
+         <draw:page><draw:frame><draw:text-box><text:p>One</text:p></draw:text-box></draw:frame></draw:page>\
+         <draw:page>{picture}</draw:page>\
+         </office:presentation></office:body></office:document-content>"
+    );
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("content.xml", content.as_bytes()),
+        ("Pictures/x.png", b"\x89PNG\r\n\x1a\nx"),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
+    let file = zip.finish().unwrap().into_inner();
+
+    let (chunks, images) =
+        odf::chunk_with_images_from_bytes(&file, "a.odp", "default", 3, 1, 5, 3).unwrap();
+    let image = &chunks[0];
+    assert_eq!(image.content_type, "image");
+    assert_eq!(
+        image.metadata,
+        serde_json::json!({
+            "image_name": images[0].0,
+            "slide_number": 2,
+            "alt_text": "A chart",
+            "document_metadata": { "source_type": "odp", "total_slides": 2 },
+        })
+    );
+}
