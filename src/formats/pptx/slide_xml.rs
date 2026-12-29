@@ -21,7 +21,9 @@ pub(super) fn content_of(w: &Walked) -> SlideContent {
     };
     for item in &w.items {
         match item {
-            Item::Shape { is_title, paras } => {
+            Item::Shape {
+                is_title, paras, ..
+            } => {
                 let combined = paras
                     .iter()
                     .map(|p| p.plain())

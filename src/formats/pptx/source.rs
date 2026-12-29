@@ -26,6 +26,9 @@ pub(super) struct Slide {
     pub diagrams: Vec<Vec<String>>,
     /// Each chart's data rows (header first); charts with no rows are absent.
     pub charts: Vec<Vec<Vec<String>>>,
+    /// Which of `diagrams` and `charts` are in a hidden frame.
+    pub hidden_diagrams: Vec<bool>,
+    pub hidden_charts: Vec<bool>,
     /// The notes slide, walked like a slide.
     pub notes: Option<Walked>,
     /// Hyperlink relationship id -> URL (markdown only).
@@ -69,18 +72,23 @@ impl Source {
             let walked = walk(&xml)?;
             // Sibling parts are best-effort: a broken diagram, chart or notes
             // part must not fail the slide.
-            let mut diagrams = Vec::new();
+            let (mut diagrams, mut hidden_diagrams) = (Vec::new(), Vec::new());
+            let in_hidden =
+                super::diagram::resolve_diagram_parts(archive, name, &walked.hidden_rids);
             for part in super::diagram::resolve_diagram_parts(archive, name, &walked.diagram_rids) {
                 if let Ok(bytes) = read_zip_entry(archive, &part) {
                     diagrams.push(super::diagram::parse_diagram_xml(&bytes));
+                    hidden_diagrams.push(in_hidden.contains(&part));
                 }
             }
-            let mut charts = Vec::new();
+            let (mut charts, mut hidden_charts) = (Vec::new(), Vec::new());
+            let in_hidden = super::chart::resolve_chart_parts(archive, name, &walked.hidden_rids);
             for part in super::chart::resolve_chart_parts(archive, name, &walked.chart_rids) {
                 if let Ok(bytes) = read_zip_entry(archive, &part) {
                     let rows = super::chart::parse_chart_xml(&bytes);
                     if !rows.is_empty() {
                         charts.push(rows);
+                        hidden_charts.push(in_hidden.contains(&part));
                     }
                 }
             }
@@ -103,6 +111,8 @@ impl Source {
                 walked,
                 diagrams,
                 charts,
+                hidden_diagrams,
+                hidden_charts,
                 notes,
                 links,
                 images,

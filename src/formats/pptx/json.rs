@@ -90,8 +90,9 @@ pub(super) fn owners(src: &Source) -> Vec<Owners> {
     src.slides.iter().map(|s| b.slide(s, None)).collect()
 }
 
-/// Runs merged by (bold, italic, link URL), kept only when one is formatted.
-fn spans_of(p: &Para, links: &HashMap<String, String>) -> Vec<Span> {
+/// Runs merged by (bold, italic, link URL), kept only when one is formatted
+/// or the shape is hidden.
+fn spans_of(p: &Para, links: &HashMap<String, String>, hidden: bool) -> Vec<Span> {
     let mut out: Vec<Span> = Vec::new();
     for r in &p.runs {
         let link = r.link_rid.as_ref().and_then(|id| links.get(id)).cloned();
@@ -104,6 +105,7 @@ fn spans_of(p: &Para, links: &HashMap<String, String>) -> Vec<Span> {
                 bold: r.bold,
                 italic: r.italic,
                 link,
+                hidden,
                 ..Span::default()
             }),
         }
@@ -137,10 +139,10 @@ impl Builder {
         };
         let n = s.number;
         let title_at = s.walked.items.iter().position(
-            |it| matches!(it, Item::Shape { is_title: true, paras } if !paras.is_empty()),
+            |it| matches!(it, Item::Shape { is_title: true, paras, .. } if !paras.is_empty()),
         );
         let mut path = Vec::new();
-        if let Some(Item::Shape { paras, .. }) = title_at.map(|i| &s.walked.items[i]) {
+        if let Some(Item::Shape { paras, hidden, .. }) = title_at.map(|i| &s.walked.items[i]) {
             let shape = s.walked.items[..=title_at.unwrap()]
                 .iter()
                 .filter(|it| matches!(it, Item::Shape { .. }))
@@ -159,7 +161,7 @@ impl Builder {
                         ..Span::default()
                     });
                 }
-                let mut own = spans_of(p, &s.links);
+                let mut own = spans_of(p, &s.links, *hidden);
                 if own.is_empty() {
                     own.push(Span {
                         text: p.runs.iter().map(|r| r.text.as_str()).collect(),
@@ -183,13 +185,22 @@ impl Builder {
         let mut shape = 0u32;
         for (i, item) in s.walked.items.iter().enumerate() {
             match item {
-                Item::Shape { is_title, paras } => {
+                Item::Shape {
+                    is_title,
+                    paras,
+                    hidden,
+                } => {
                     shape += 1;
                     if Some(i) != title_at {
-                        owners.items[i] = self.shape(n, shape, *is_title, paras, &s.links, &path);
+                        let spans = |p: &Para| spans_of(p, &s.links, *hidden);
+                        owners.items[i] = self.shape(n, shape, *is_title, paras, spans, &path);
                     }
                 }
-                Item::Table { rows, first_row } if !rows.is_empty() => {
+                Item::Table {
+                    rows,
+                    first_row,
+                    hidden,
+                } if !rows.is_empty() => {
                     let common = self.common(n, None, &path);
                     owners.items[i] = vec![common.id];
                     let rows = rows
@@ -201,7 +212,7 @@ impl Builder {
                                 .iter()
                                 .filter(|c| !c.h_merge && !c.v_merge)
                                 .map(|c| Cell {
-                                    hidden: false,
+                                    hidden: *hidden,
                                     text: c.text.clone(),
                                     kind: None,
                                     colspan: c.grid_span.max(1),
@@ -241,7 +252,8 @@ impl Builder {
             }
         }
 
-        for paras in s.diagrams.iter().filter(|d| !d.is_empty()) {
+        let diagrams = s.diagrams.iter().zip(&s.hidden_diagrams);
+        for (paras, &hidden) in diagrams.filter(|(d, _)| !d.is_empty()) {
             let common = self.common(n, None, &path);
             owners.diagrams.push(common.id);
             let blocks = paras
@@ -249,7 +261,14 @@ impl Builder {
                 .map(|t| Block::Paragraph {
                     common: self.common(n, None, &path),
                     text: t.clone(),
-                    spans: Vec::new(),
+                    spans: hidden
+                        .then(|| Span {
+                            text: t.clone(),
+                            hidden,
+                            ..Span::default()
+                        })
+                        .into_iter()
+                        .collect(),
                 })
                 .collect();
             self.out.push(Block::Drawing {
@@ -260,7 +279,7 @@ impl Builder {
                 shape: false,
             });
         }
-        for rows in &s.charts {
+        for (rows, &hidden) in s.charts.iter().zip(&s.hidden_charts) {
             let common = self.common(n, None, &path);
             owners.charts.push(common.id);
             let table = Block::Table {
@@ -273,7 +292,7 @@ impl Builder {
                         cells: cells
                             .iter()
                             .map(|t| Cell {
-                                hidden: false,
+                                hidden,
                                 text: t.clone(),
                                 kind: None,
                                 colspan: 1,
@@ -304,14 +323,14 @@ impl Builder {
         shape: u32,
         is_title: bool,
         paras: &[Para],
-        links: &HashMap<String, String>,
+        spans_of: impl Fn(&Para) -> Vec<Span>,
         path: &[usize],
     ) -> Vec<usize> {
         let mut own = Vec::with_capacity(paras.len());
         let mut open_list = false;
         for p in paras {
             let text = p.plain();
-            let spans = spans_of(p, links);
+            let spans = spans_of(p);
             if !(p.has_bullet || (!is_title && !p.explicit_none)) {
                 open_list = false;
                 let common = self.common(n, Some(shape), path);

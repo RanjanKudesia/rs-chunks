@@ -60,6 +60,7 @@ pub(super) fn source(doc: &Document) -> Source {
         s.walked.hidden = rec.is_some_and(|r| r.hidden);
         s.notes = rec.and_then(|r| r.notes.as_deref()).map(|text| Walked {
             items: vec![Item::Shape {
+                hidden: false,
                 is_title: false,
                 paras: text
                     .lines()
@@ -76,6 +77,13 @@ pub(super) fn source(doc: &Document) -> Source {
         sections,
         title: doc.metadata.title.clone(),
     }
+}
+
+/// The shape being rebuilt: its number, its paragraphs, whether it is hidden.
+type Shape = (Option<u32>, Vec<Para>, bool);
+
+fn any_hidden(spans: &[Span]) -> bool {
+    spans.iter().any(|s| s.hidden)
 }
 
 fn plain_para(text: &str) -> Para {
@@ -118,21 +126,18 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
     let mut links = HashMap::new();
     let mut w = Walked::default();
     let (mut diagrams, mut charts) = (Vec::new(), Vec::new());
-    // The shape being rebuilt: (its number, its paragraphs).
-    let mut shape: Option<(Option<u32>, Vec<Para>)> = None;
+    let (mut hidden_diagrams, mut hidden_charts) = (Vec::new(), Vec::new());
+    // The shape being rebuilt.
+    let mut shape: Option<Shape> = None;
     let mut titles: Vec<Item> = Vec::new();
     // Ids beside what they own: titles, then items, as they are put together.
     let (mut title_ids, mut owners, mut shape_ids) = (Vec::new(), Owners::default(), Vec::new());
 
-    fn flush(
-        shape: &mut Option<(Option<u32>, Vec<Para>)>,
-        w: &mut Walked,
-        ids: &mut Vec<usize>,
-        owners: &mut Owners,
-    ) {
-        if let Some((_, paras)) = shape.take() {
+    fn flush(shape: &mut Option<Shape>, w: &mut Walked, ids: &mut Vec<usize>, owners: &mut Owners) {
+        if let Some((_, paras, hidden)) = shape.take() {
             owners.items.push(std::mem::take(ids));
             w.items.push(Item::Shape {
+                hidden,
                 is_title: false,
                 paras,
             });
@@ -142,22 +147,25 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
     for b in blocks {
         let at = b.common().location.shape;
         let id = b.common().id;
-        let mut push_para =
-            |p: Para, shape: &mut Option<(Option<u32>, Vec<Para>)>, w: &mut Walked| {
-                match shape {
-                    Some((k, paras)) if at.is_some() && *k == at => paras.push(p),
-                    _ => {
-                        flush(shape, w, &mut shape_ids, &mut owners);
-                        *shape = Some((at, vec![p]));
-                    }
+        let mut push_para = |p: Para, hidden: bool, shape: &mut Option<Shape>, w: &mut Walked| {
+            match shape {
+                Some((k, paras, h)) if at.is_some() && *k == at => {
+                    paras.push(p);
+                    *h |= hidden;
                 }
-                shape_ids.push(id);
-            };
+                _ => {
+                    flush(shape, w, &mut shape_ids, &mut owners);
+                    *shape = Some((at, vec![p], hidden));
+                }
+            }
+            shape_ids.push(id);
+        };
         match b {
             Block::Heading { text, spans, .. } => {
                 let paras = title_paras(text, spans, &mut links);
                 title_ids.push(vec![id; paras.len()]);
                 titles.push(Item::Shape {
+                    hidden: any_hidden(spans),
                     is_title: true,
                     paras,
                 });
@@ -168,7 +176,7 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                     explicit_none: true,
                     ..Para::default()
                 };
-                push_para(p, &mut shape, &mut w);
+                push_para(p, any_hidden(spans), &mut shape, &mut w);
             }
             Block::List { ordered, items, .. } => {
                 for it in items {
@@ -179,7 +187,7 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                         numbered: *ordered,
                         explicit_none: false,
                     };
-                    push_para(p, &mut shape, &mut w);
+                    push_para(p, any_hidden(&it.spans), &mut shape, &mut w);
                 }
             }
             Block::Table { rows, .. } => {
@@ -188,6 +196,7 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                 w.items.push(Item::Table {
                     rows: grid(rows),
                     first_row: rows.first().is_some_and(|r| r.header),
+                    hidden: rows.iter().flat_map(|r| &r.cells).any(|c| c.hidden),
                 });
             }
             Block::Image { alt, name, .. } => {
@@ -203,6 +212,7 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                 for inner in blocks {
                     if let Block::Table { rows, .. } = inner {
                         owners.charts.push(id);
+                        hidden_charts.push(rows.iter().flat_map(|r| &r.cells).any(|c| c.hidden));
                         charts.push(
                             rows.iter()
                                 .map(|r| r.cells.iter().map(|c| c.text.clone()).collect())
@@ -220,6 +230,11 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                 if !texts.is_empty() {
                     owners.diagrams.push(id);
                     diagrams.push(texts);
+                    hidden_diagrams.push(
+                        blocks.iter().any(
+                            |b| matches!(b, Block::Paragraph { spans, .. } if any_hidden(spans)),
+                        ),
+                    );
                 }
             }
             // ponytail: kinds a PowerPoint document never holds are skipped.
@@ -237,6 +252,8 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
         walked: w,
         diagrams,
         charts,
+        hidden_diagrams,
+        hidden_charts,
         notes: None,
         links,
         images: HashMap::new(),

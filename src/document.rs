@@ -203,7 +203,7 @@ pub struct Span {
     /// pinyin). Not part of the block's text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ruby: Option<String>,
-    /// Word only: text formatted as hidden.
+    /// Word: text formatted as hidden. PowerPoint: text of a hidden shape.
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
 }
@@ -304,7 +304,8 @@ pub struct Cell {
     /// Blocks nested inside the cell (tables within tables), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<Block>,
-    /// Word only: some of `text` is formatted as hidden.
+    /// Word: some of `text` is formatted as hidden. PowerPoint: the table is
+    /// in a hidden shape.
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
     /// Spreadsheets only: the plain number, where the sheet's format makes
