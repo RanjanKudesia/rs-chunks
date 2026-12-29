@@ -193,8 +193,8 @@ mod tests {
             ("Slide 2", "Body 2"),
             ("Slide 3", "Body 3"),
         ]);
-        let archive = open_pptx(&bytes).unwrap();
-        let names = collect_slide_names(&archive);
+        let mut archive = open_pptx(&bytes).unwrap();
+        let names = collect_slide_names(&mut archive);
         assert_eq!(names.len(), 3);
         assert_eq!(names[0].0, 1);
         assert_eq!(names[1].0, 2);
@@ -215,8 +215,8 @@ mod tests {
             .unwrap();
         let bytes = zip.finish().unwrap().into_inner();
 
-        let archive = open_pptx(&bytes).unwrap();
-        let names = collect_slide_names(&archive);
+        let mut archive = open_pptx(&bytes).unwrap();
+        let names = collect_slide_names(&mut archive);
         assert_eq!(
             names.len(),
             1,
