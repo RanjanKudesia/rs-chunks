@@ -132,40 +132,8 @@ impl Numbering {
     }
 }
 
-fn roman(mut n: u32) -> String {
-    const T: &[(u32, &str)] = &[
-        (1000, "m"),
-        (900, "cm"),
-        (500, "d"),
-        (400, "cd"),
-        (100, "c"),
-        (90, "xc"),
-        (50, "l"),
-        (40, "xl"),
-        (10, "x"),
-        (9, "ix"),
-        (5, "v"),
-        (4, "iv"),
-        (1, "i"),
-    ];
-    let mut s = String::new();
-    for (v, r) in T {
-        while n >= *v {
-            s.push_str(r);
-            n -= v;
-        }
-    }
-    s
-}
-
-fn letters(n: u32) -> String {
-    // Word repeats the letter: a..z, aa..zz, aaa..
-    let n = n.max(1) - 1;
-    let ch = (b'a' + (n % 26) as u8) as char;
-    ch.to_string().repeat((n / 26 + 1) as usize)
-}
-
 fn format(fmt: &str, n: u32) -> String {
+    use crate::list_number::{letters, roman};
     match fmt {
         "lowerLetter" => letters(n),
         "upperLetter" => letters(n).to_uppercase(),
@@ -268,6 +236,7 @@ pub(crate) fn is_ordered(n: &Numbering, num_id: Option<u32>, style: Option<&str>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::list_number::{letters, roman};
 
     fn legal() -> Numbering {
         Numbering::parse(

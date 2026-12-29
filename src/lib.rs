@@ -31,6 +31,7 @@ pub mod options;
 
 pub(crate) mod entities;
 pub(crate) mod image_naming;
+pub(crate) mod list_number;
 pub(crate) mod sentences;
 pub(crate) mod shared;
 pub(crate) mod text_encoding;
