@@ -1347,7 +1347,8 @@
         },
         "offset": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Where the reference sits in the block's text, in characters. In a table: over the cells' texts in reading order (a nested table's after its cell's own), one more counted between cells."
         }
       },
       "required": [

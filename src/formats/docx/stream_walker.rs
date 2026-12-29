@@ -13,7 +13,6 @@ use crate::shared::{repeated, MAX_REPEATED_BYTES};
 
 use super::block_model::{Chart, DocxBlock, DocxBlockKind};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
-use super::notes::NoteRef;
 use super::para_state::ParaState;
 use super::rich::{
     coalesce, CellBlock, Pager, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge,
@@ -444,6 +443,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         top.cell_raw.clear();
                         top.vmerge = VMerge::None;
                         top.cell_blocks.clear();
+                        top.cell_refs.clear();
                         top.pictures_mark = (table_images.len(), table_pictures);
                     }
                 } else if qname_eq(name, b"gridSpan") {
@@ -618,23 +618,16 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.images.push((rid, ps.pending_alt.take()));
                         }
                     }
-                } else if qname_eq(name, b"footnoteReference") && in_paragraph {
+                } else if qname_eq(name, b"footnoteReference")
+                    || qname_eq(name, b"endnoteReference")
+                {
                     if let Some(id) = harvest_note_id(&e) {
-                        ps.note_refs.push(NoteRef {
-                            at: ps.runs.text().len(),
-                            end: false,
-                            id: id.clone(),
-                        });
-                        ps.footnote_refs.push(id);
-                    }
-                } else if qname_eq(name, b"endnoteReference") && in_paragraph {
-                    if let Some(id) = harvest_note_id(&e) {
-                        ps.note_refs.push(NoteRef {
-                            at: ps.runs.text().len(),
-                            end: true,
-                            id: id.clone(),
-                        });
-                        ps.endnote_refs.push(id);
+                        let end = qname_eq(name, b"endnoteReference");
+                        match table_stack.last_mut() {
+                            Some(top) => top.note_reference(end, id),
+                            None if in_paragraph => ps.note_reference(end, id),
+                            None => {}
+                        }
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
                     for attr in e.attributes().flatten() {
@@ -990,23 +983,16 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.images.push((rid, ps.pending_alt.take()));
                         }
                     }
-                } else if qname_eq(name, b"footnoteReference") && in_paragraph {
+                } else if qname_eq(name, b"footnoteReference")
+                    || qname_eq(name, b"endnoteReference")
+                {
                     if let Some(id) = harvest_note_id(&e) {
-                        ps.note_refs.push(NoteRef {
-                            at: ps.runs.text().len(),
-                            end: false,
-                            id: id.clone(),
-                        });
-                        ps.footnote_refs.push(id);
-                    }
-                } else if qname_eq(name, b"endnoteReference") && in_paragraph {
-                    if let Some(id) = harvest_note_id(&e) {
-                        ps.note_refs.push(NoteRef {
-                            at: ps.runs.text().len(),
-                            end: true,
-                            id: id.clone(),
-                        });
-                        ps.endnote_refs.push(id);
+                        let end = qname_eq(name, b"endnoteReference");
+                        match table_stack.last_mut() {
+                            Some(top) => top.note_reference(end, id),
+                            None if in_paragraph => ps.note_reference(end, id),
+                            None => {}
+                        }
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
                     for attr in e.attributes().flatten() {
@@ -1306,6 +1292,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     let at = table_stack.last().map_or(0, |top| top.col as usize);
                     if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
                         let span = top.cell_span.max(1) as u32;
+                        let notes = top.rich_notes();
                         let (text, blocks) = top.take_rich_cell();
                         let cell = RichCell {
                             text,
@@ -1314,6 +1301,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             col: top.col,
                             blocks,
                             hidden: top.cell_hidden,
+                            notes,
                         };
                         top.rich_row.push(cell);
                     }
@@ -1328,6 +1316,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             }
                             top.current_row.push(String::new());
                         }
+                        let marked = top.marked_cell();
                         let raw_cell = super::runs::plain(&std::mem::take(&mut top.current_cell));
 
                         // A merged cell repeats the text it is merged with. One
@@ -1345,6 +1334,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             table_pictures = top.pictures_mark.1;
                         }
                         let cell = above.unwrap_or_else(|| raw_cell.as_str().into());
+                        // A covered cell's note references go unused too.
+                        if let Some((text, refs)) = marked.filter(|_| !continues) {
+                            let row = top.rows.len();
+                            top.marked.push((row, top.current_row.len(), text, refs));
+                        }
 
                         let span = top.cell_span.max(1);
                         for i in 0..span {
@@ -1396,6 +1390,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             parent.push_cell_block(CellBlock::Table(rich_table.clone()));
                             // Nested table: inline-flatten into the cell
                             // currently being built in the parent.
+                            parent.nested_references(&state);
                             let inline = render_table_inline(&state);
                             if !inline.is_empty() {
                                 if !parent.current_cell.is_empty()
@@ -1410,6 +1405,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             }
                         } else {
                             let rendered = render_table_markdown(&state);
+                            let notes = super::notes::table_notes(&state, &rich_table);
+                            let ids = |endnotes: bool| -> Vec<String> {
+                                let refs = notes.iter().flat_map(|n| &n.refs);
+                                refs.filter(|r| r.0 == endnotes)
+                                    .map(|r| r.1.clone())
+                                    .collect()
+                            };
+                            let (footnote_refs, endnote_refs) = (ids(false), ids(true));
                             // A table whose cells hold only pictures renders as
                             // empty text — but it still has content. Emitting
                             // nothing here discarded the images with it. (#71)
@@ -1428,9 +1431,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     image_alt: None,
                                     image_rid: None,
                                     images: std::mem::take(&mut table_images),
-                                    footnote_refs: Vec::new(),
-                                    endnote_refs: Vec::new(),
-                                    notes: None,
+                                    footnote_refs,
+                                    endnote_refs,
+                                    notes: notes.map(Box::new),
                                     num_id: None,
                                     hyperlinks: Vec::new(),
                                     alt_chunk_rid: None,

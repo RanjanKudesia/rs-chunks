@@ -130,6 +130,7 @@ mod tests {
             col,
             blocks: Vec::new(),
             hidden: false,
+            notes: Vec::new(),
         }
     }
 

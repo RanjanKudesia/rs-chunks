@@ -84,6 +84,8 @@ pub(super) struct RichCell {
     /// lines of `text` that come before it.
     pub blocks: Vec<(u32, CellBlock)>,
     pub hidden: bool,
+    /// Notes referred to in `text`: `(end, id, chars before)`.
+    pub notes: Vec<(bool, String, usize)>,
 }
 
 #[derive(Debug, Clone, Default)]

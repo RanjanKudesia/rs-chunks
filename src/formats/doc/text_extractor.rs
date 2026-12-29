@@ -242,7 +242,7 @@ pub fn extract_paragraphs_indexed(
                     let found = notes::positions(cell, false);
                     let plain = notes::strip(cell).trim().to_string();
                     marks.extend(found.into_iter().map(|(at, l)| (before + at, l)));
-                    before += plain.chars().count();
+                    before += plain.chars().count() + 1;
                     *cell = plain;
                 }
             }

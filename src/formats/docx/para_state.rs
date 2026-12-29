@@ -73,3 +73,18 @@ pub(super) struct ParaState {
     /// Page of the paragraph's first content (text or drawing), when seen.
     pub page: Option<u32>,
 }
+
+impl ParaState {
+    /// A footnote or endnote is referred to here.
+    pub fn note_reference(&mut self, end: bool, id: String) {
+        self.note_refs.push(super::notes::NoteRef {
+            at: self.runs.text().len(),
+            end,
+            id: id.clone(),
+        });
+        match end {
+            true => self.endnote_refs.push(id),
+            false => self.footnote_refs.push(id),
+        }
+    }
+}

@@ -199,6 +199,8 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                     if let Block::Table { common, .. } = &mut tb {
                         *common = Common {
                             control: control_of(rich),
+                            footnotes: b.footnote_refs.clone(),
+                            endnotes: b.endnote_refs.clone(),
                             ..place(common.id, section, page, &path_of(&outline), ctx)
                         };
                     }

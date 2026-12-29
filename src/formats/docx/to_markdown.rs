@@ -153,7 +153,11 @@ fn blocks_to_markdown(
                         out.push('\n');
                     }
                     out.push('\n');
-                    out.push_str(block.text.trim());
+                    let noted = block.notes.as_deref();
+                    match noted.and_then(|n| n.marked.as_deref()) {
+                        Some(marked) => out.push_str(&notes.write(marked.trim(), noted, aux)),
+                        None => out.push_str(block.text.trim()),
+                    }
                     out.push_str("\n\n");
                 }
                 // A pipe table cannot hold a picture: its cells' images follow

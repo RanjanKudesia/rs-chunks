@@ -11,7 +11,7 @@ use crate::document::{Annotations, Block, Common, Document, Row, Span};
 
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
 use super::lower_table::{chart_text, grid, table_images};
-use super::notes::NoteRef;
+use super::notes::{mark_cells, ordered, NoteRef, Noted};
 use super::runs::Runs;
 use super::source::{comment_lines, header_line, running, Aux, Source};
 use super::table_render::render_table_markdown;
@@ -186,6 +186,46 @@ impl Lower<'_> {
         .collect()
     }
 
+    /// A table's footnote and endnote references, at the offsets the JSON
+    /// gives (in the last cell where it gives none).
+    fn table_notes(&mut self, t: &mut DocxBlock, c: &Common, rows: &[Row]) {
+        if c.footnotes.is_empty() && c.endnotes.is_empty() {
+            return;
+        }
+        // The end of the last cell.
+        let total = text_chars(rows).saturating_sub(1);
+        let refs: Vec<(bool, String, usize)> = [
+            (&c.footnotes, &self.notes.footnotes, false),
+            (&c.endnotes, &self.notes.endnotes, true),
+        ]
+        .into_iter()
+        .flat_map(|(ids, notes, end)| {
+            ids.iter().map(move |id| {
+                let note = notes.iter().find(|n| n.id == *id && n.block == Some(c.id));
+                let at = note.and_then(|n| n.offset).unwrap_or(total).min(total);
+                (end, id.clone(), at)
+            })
+        })
+        .collect();
+        let mut at: Vec<(usize, usize)> = (0..).zip(&refs).map(|(i, r)| (r.2, i)).collect();
+        at.sort_unstable();
+        let mut marked = rows.to_vec();
+        mark_cells(&mut marked, &mut at.iter().peekable(), &mut 0);
+        let table = render_table_markdown(&grid(&marked, &mut { self.repeat_budget }));
+        let (marked, order) = ordered(&table);
+        t.footnote_refs = c.footnotes.clone();
+        t.endnote_refs = c.endnotes.clone();
+        t.notes = Some(Box::new(Noted {
+            marked: Some(marked),
+            refs: order
+                .iter()
+                .filter_map(|&i| refs.get(i))
+                .map(|r| (r.0, r.1.clone()))
+                .collect(),
+            at: Vec::new(),
+        }));
+    }
+
     fn paragraph(
         &mut self,
         c: &Common,
@@ -292,6 +332,7 @@ impl Lower<'_> {
                 let mut t = DocxBlock::empty(DocxBlockKind::Table, common.location.page);
                 t.json_id = self.top;
                 t.text = render_table_markdown(&grid(rows, &mut self.repeat_budget));
+                self.table_notes(&mut t, common, rows);
                 t.pictures = table_images(rows, &mut t.images);
                 t.has_drawing = !t.images.is_empty();
                 t.hidden = table_hidden(rows);
@@ -357,6 +398,24 @@ impl Lower<'_> {
             Block::SectionBreak { common } => self.holder(common).section_break = true,
         }
     }
+}
+
+/// Characters of the cells' texts, nested tables included.
+fn text_chars(rows: &[Row]) -> usize {
+    rows.iter()
+        .flat_map(|r| &r.cells)
+        .map(|c| {
+            let nested: usize = c
+                .blocks
+                .iter()
+                .map(|b| match b {
+                    Block::Table { rows, .. } => text_chars(rows),
+                    _ => 0,
+                })
+                .sum();
+            c.text.chars().count() + 1 + nested
+        })
+        .sum()
 }
 
 fn table_hidden(rows: &[Row]) -> bool {

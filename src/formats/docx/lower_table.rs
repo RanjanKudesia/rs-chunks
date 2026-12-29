@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::document::{Block, Cell, Row};
 use crate::shared::{repeated, MAX_REPEATED_BYTES};
 
+use super::notes::unmarked;
 use super::table_render::{render_table_inline, render_table_markdown, TableState, MAX_COLUMNS};
 
 /// Pictures in a table, in reading order (the order of each cell's blocks):
@@ -66,7 +67,7 @@ pub(super) fn grid(rows: &[Row], budget: &mut usize) -> TableState {
         let mut col = before;
         loop {
             if let Some((text, left)) = down.get_mut(&col).filter(|(_, n)| *n > 0) {
-                out.push(repeated(text, budget).unwrap_or_default());
+                out.push(repeated(&unmarked(text), budget).unwrap_or_default());
                 *left -= 1;
                 col += 1;
                 continue;
@@ -80,7 +81,7 @@ pub(super) fn grid(rows: &[Row], budget: &mut usize) -> TableState {
                 }
                 out.push(match i {
                     0 => text.to_string(),
-                    _ => repeated(&text, budget).unwrap_or_default(),
+                    _ => repeated(&unmarked(&text), budget).unwrap_or_default(),
                 });
                 col += 1;
             }

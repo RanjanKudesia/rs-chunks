@@ -48,6 +48,11 @@ pub(super) struct TableState {
     pub(super) vmerge: super::rich::VMerge,
     /// Nested tables and images of the current cell, as `RichCell::blocks`.
     pub(super) cell_blocks: Vec<(u32, super::rich::CellBlock)>,
+    /// Note references of the current cell.
+    pub(super) cell_refs: Vec<super::notes::CellRef>,
+    /// The cells that refer to notes, as `(row, column, text with a mark at
+    /// each reference, the notes in the marks' order)`.
+    pub(super) marked: Vec<(usize, usize, String, Vec<(bool, String)>)>,
 }
 
 impl TableState {

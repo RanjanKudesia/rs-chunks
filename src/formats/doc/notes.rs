@@ -116,7 +116,8 @@ pub(super) fn insert(text: &str, marks: &[(usize, String)]) -> String {
     out
 }
 
-/// A table's marks over its cells' texts in reading order, into the cells.
+/// A table's marks, into its cells. Offsets count the cells' texts in reading
+/// order and one more between cells.
 pub(super) fn insert_cells(rows: &mut [Vec<String>], marks: &[(usize, String)]) {
     let mut marks = marks.iter().peekable();
     let mut start = 0;
@@ -131,7 +132,8 @@ pub(super) fn insert_cells(rows: &mut [Vec<String>], marks: &[(usize, String)]) 
         if !own.is_empty() {
             *cell = insert(cell, &own);
         }
-        start = end;
+        // One more between cells: an empty cell's mark is its own.
+        start = end + 1;
     }
 }
 

@@ -537,6 +537,46 @@ fn a_note_is_marked_where_it_is_referred_to() {
     assert_eq!(json["annotations"]["footnotes"][1]["offset"], 11);
 }
 
+/// A table's cells mark their notes too, merged and nested ones included.
+#[test]
+fn a_note_referred_to_in_a_table_cell_is_marked() {
+    let r = |t: &str| format!("<w:r><w:t xml:space=\"preserve\">{t}</w:t></w:r>");
+    let foot_at = |id: u32| format!("<w:r><w:footnoteReference w:id=\"{id}\"/></w:r>");
+    let cell =
+        |pr: &str, runs: String| format!("<w:tc><w:tcPr>{pr}</w:tcPr><w:p>{runs}</w:p></w:tc>");
+    let row = |cells: String| format!("<w:tr>{cells}</w:tr>");
+    let nested = format!("<w:tbl>{}</w:tbl>", row(cell("", r("inner") + &foot_at(4))));
+    let body = format!(
+        "<w:tbl>{}{}</w:tbl>",
+        row(cell(
+            "<w:gridSpan w:val=\"2\"/>",
+            r("Wide  head") + &foot_at(1) + &r(" end")
+        ) + &cell("", foot_at(2))),
+        row(cell("", r("a") + &foot_at(3))
+            + &format!("<w:tc>{nested}<w:p>{}</w:p></w:tc>", r("after"))
+            + &cell("", r("z"))),
+    );
+    let note = |id: u32| {
+        format!(
+            "<w:footnote w:id=\"{id}\">{}</w:footnote>",
+            p(&format!("Note {id}."))
+        )
+    };
+    let notes: String = (1..5).map(note).collect();
+    let data = package_with(&body, &[("word/footnotes.xml", "footnotes", &notes)]);
+    let md = chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap();
+    assert_eq!(
+        md.trim_start(),
+        "| Wide head[^1] end | Wide head end | [^2] |\n| --- | --- | --- |\n\
+         | a[^3] | inner[^4] after | z |\n\n---\n\n\
+         [^1]: Note 1.\n[^2]: Note 2.\n[^3]: Note 3.\n[^4]: Note 4."
+    );
+    for c in chunks_rs::get_chunks_from_bytes(&data, "a.docx", "default", 3, 1, 3, 15).unwrap() {
+        assert!(!c.content.contains("[^"), "{}", c.content);
+    }
+    json_equal_to(data);
+}
+
 #[test]
 fn markdown_has_the_footer_and_the_comments() {
     let body = format!(
