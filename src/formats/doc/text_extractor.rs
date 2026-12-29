@@ -210,12 +210,16 @@ pub fn extract_paragraphs_indexed(
         let unit = &units[idx];
         let prop = props.get(idx).and_then(Option::as_ref);
 
-        if unit.text.starts_with('\x0C') {
+        // A page break ends no paragraph: the text after it is this unit's.
+        let text = unit.text.trim_start_matches('\x0C');
+        for _ in text.len()..unit.text.len() {
             out.push((
                 idx,
                 DocParagraph::plain(String::new(), ParagraphType::PageBreak, Some(page_index)),
             ));
             page_index += 1;
+        }
+        if text.is_empty() && text.len() < unit.text.len() {
             idx += 1;
             continue;
         }
@@ -243,7 +247,7 @@ pub fn extract_paragraphs_indexed(
             continue;
         }
 
-        if let Some(paragraph) = classify_paragraph(unit.text, prop, stylesheet) {
+        if let Some(paragraph) = classify_paragraph(text, prop, stylesheet) {
             out.push((
                 idx,
                 DocParagraph {
@@ -388,6 +392,24 @@ mod tests {
             istd,
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn tabs_part_words_and_a_page_break_keeps_its_paragraph() {
+        let story = story_of("one\ttwo\r\x0Cafter the break.\r");
+        let paragraphs = extract_paragraphs(&story, &[None, None, None], &empty_styles());
+        let seen: Vec<_> = paragraphs
+            .iter()
+            .map(|p| (p.content.as_str(), p.page_index))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("one two", Some(0)),
+                ("", Some(0)),
+                ("after the break.", Some(1))
+            ]
+        );
     }
 
     /// Heading level now comes from the paragraph's style, not from guessing at
