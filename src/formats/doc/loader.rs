@@ -7,6 +7,7 @@
 //! they belong to.
 
 use super::fib::Fib;
+use super::notes;
 use super::paragraph_props::{index_by_paragraph, ParagraphProp};
 use super::piece_table::{self, Piece, ReconstructedText};
 use super::stylesheet::StyleSheet;
@@ -68,7 +69,12 @@ impl ParsedDoc {
 
     /// Reconstruct the CP range `[cp_from, cp_to)` and resolve its paragraph
     /// properties against it.
-    fn story(&self, cp_from: u32, cp_to: i32) -> Result<(Story, Vec<Piece>), String> {
+    fn story(
+        &self,
+        cp_from: u32,
+        cp_to: i32,
+        marks: &[(u32, String)],
+    ) -> Result<(Story, Vec<Piece>), String> {
         let pieces = piece_table::parse_pieces_range(
             &self.table,
             self.fib.fc_clx,
@@ -76,19 +82,16 @@ impl ParsedDoc {
             cp_from,
             cp_to,
         )?;
-        let text = piece_table::reconstruct_without(&self.word_doc, &pieces, &self.deleted);
+        let text = piece_table::reconstruct_without(&self.word_doc, &pieces, &self.deleted, marks);
         let props = index_by_paragraph(&self.props, &pieces, &text);
         Ok((Story { text, props }, pieces))
-    }
-
-    pub fn main_story(&self) -> Result<(Story, Vec<Piece>), String> {
-        self.story(0, self.fib.ccp_text)
     }
 
     /// Paragraphs of the main text, each tagged with its Word-paragraph
     /// ordinal so inline images can be anchored back to it.
     pub fn main_paragraphs_indexed(&self) -> Result<Vec<(usize, DocParagraph)>, String> {
-        let (story, _) = self.main_story()?;
+        let (refs, _) = notes::marks(&self.table, &self.fib);
+        let (story, _) = self.story(0, self.fib.ccp_text, &refs)?;
         Ok(text_extractor::extract_paragraphs_indexed(
             &story.text,
             &story.props,
@@ -136,6 +139,8 @@ impl ParsedDoc {
     fn append_side_stories(&self, paragraphs: &mut Vec<DocParagraph>) {
         let f = &self.fib;
         let mut cp = f.ccp_text.max(0) as u32;
+        // Each note's text is labelled as its mark in the main text.
+        let (_, definitions) = notes::marks(&self.table, f);
         let stories: [(&str, i32); 6] = [
             ("Footnotes", f.ccp_ftn),
             ("Headers and footers", f.ccp_hdd),
@@ -151,7 +156,7 @@ impl ParsedDoc {
             }
             let (from, to) = (cp, cp + len);
             cp = to;
-            let Ok((story, _)) = self.story(from, to as i32) else {
+            let Ok((story, _)) = self.story(from, to as i32, &definitions) else {
                 continue;
             };
             let extracted =

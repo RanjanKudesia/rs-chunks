@@ -1,3 +1,7 @@
+use std::borrow::Cow;
+
+use super::notes;
+use super::tables::DocTable;
 use super::text_extractor::{DocParagraph, ParagraphType, NOTES_LABEL};
 use crate::formats::md::inline::escape_block_start;
 
@@ -12,10 +16,26 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
             rendered.push(format!("> **Notes:** {}", text.replace('\n', " ")));
             continue;
         }
+        if let Some(label) = notes::definition(&p.marks) {
+            // Whatever the paragraph was taken for, it is the note's text.
+            let text = escape_block_start(p.content.trim()).into_owned();
+            let rest: Vec<_> = p.marks[1..].to_vec();
+            rendered.push(format!("{label}{}", notes::insert(&text, &rest)));
+            continue;
+        }
+        let marked = match (&p.table_rows, p.marks.is_empty()) {
+            (_, true) => Cow::Borrowed(p.content.as_str()),
+            (Some(rows), false) => {
+                let mut rows = rows.clone();
+                notes::insert_cells(&mut rows, &p.marks);
+                DocTable { rows }.to_markdown().into()
+            }
+            (None, false) => notes::insert(&p.content, &p.marks).into(),
+        };
         match p.paragraph_type {
             ParagraphType::PageBreak => rendered.push("\n\n---\n\n".to_string()),
             ParagraphType::Heading(level) => {
-                let content = p.content.trim();
+                let content = marked.trim();
                 if content.is_empty() {
                     continue;
                 }
@@ -27,7 +47,7 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
                 rendered.push(line);
             }
             ParagraphType::ListItem => {
-                let content = p.content.trim();
+                let content = marked.trim();
                 if content.is_empty() {
                     continue;
                 }
@@ -40,14 +60,14 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
             ParagraphType::Table => {
                 // The content is already a Markdown pipe table — the extractor
                 // assembles it from the cell and row marks (TECH_DEBT #12).
-                let content = p.content.trim();
+                let content = marked.trim();
                 if content.is_empty() {
                     continue;
                 }
                 rendered.push(content.to_string());
             }
             ParagraphType::Normal => {
-                let content = p.content.trim();
+                let content = marked.trim();
                 if content.is_empty() {
                     continue;
                 }

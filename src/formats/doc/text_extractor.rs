@@ -1,3 +1,4 @@
+use super::notes;
 use super::paragraph_props::ParagraphProp;
 use super::piece_table::ReconstructedText;
 use super::stylesheet::{StyleKind, StyleSheet};
@@ -41,6 +42,10 @@ pub struct DocParagraph {
     /// `content` pads them). Set only on a `Table` paragraph; the structured
     /// JSON is built from it.
     pub table_rows: Option<Vec<Vec<String>>>,
+    /// Footnote and endnote marks `content` does not show, as
+    /// `(char offset, label)`; offsets in a table count over its cells' texts
+    /// in reading order. Markdown and the JSON write them.
+    pub marks: Vec<(usize, String)>,
     /// A slide's speaker notes (`.ppt`): `content` carries the `[Notes]` label
     /// `.pptx` chunks use, and no JSON block holds it (`annotations.slides`).
     pub notes: bool,
@@ -79,6 +84,7 @@ impl DocParagraph {
             block: None,
             table: None,
             table_rows: None,
+            marks: Vec::new(),
             notes: false,
         }
     }
@@ -225,7 +231,21 @@ pub fn extract_paragraphs_indexed(
         }
 
         if is_in_table(unit, prop) {
-            let (table, consumed) = collect_table(&units, props, idx);
+            let (mut table, consumed) = collect_table(&units, props, idx);
+            let mut marks = Vec::new();
+            if units[idx..idx + consumed]
+                .iter()
+                .any(|u| u.text.contains(notes::SENTINEL))
+            {
+                let mut before = 0;
+                for cell in table.rows.iter_mut().flatten() {
+                    let found = notes::positions(cell, false);
+                    let plain = notes::strip(cell).trim().to_string();
+                    marks.extend(found.into_iter().map(|(at, l)| (before + at, l)));
+                    before += plain.chars().count();
+                    *cell = plain;
+                }
+            }
             idx += consumed;
             if !table.is_empty() {
                 let shape = table.shape();
@@ -240,6 +260,7 @@ pub fn extract_paragraphs_indexed(
                         block: None,
                         table: Some(shape),
                         table_rows: Some(table.rows.clone()),
+                        marks,
                         notes: false,
                     },
                 ));
@@ -247,7 +268,10 @@ pub fn extract_paragraphs_indexed(
             continue;
         }
 
-        if let Some(paragraph) = classify_paragraph(text, prop, stylesheet) {
+        if let Some(mut paragraph) = classify_paragraph(&notes::strip(text), prop, stylesheet) {
+            if text.contains(notes::SENTINEL) {
+                paragraph.marks = notes::positions(&text.replace(['\x07', '\x0C'], " "), true);
+            }
             out.push((
                 idx,
                 DocParagraph {
@@ -351,6 +375,7 @@ fn classify_paragraph(
         block: None,
         table: None,
         table_rows: None,
+        marks: Vec::new(),
         notes: false,
     })
 }

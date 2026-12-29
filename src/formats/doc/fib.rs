@@ -22,6 +22,12 @@ pub struct Fib {
     pub lcb_plcf_bte_chpx: u32,
     /// OfficeArtContent (drawing group / blip store) in the table stream.
     /// Optional: 0/0 when absent (document has no drawings).
+    /// Where footnotes and endnotes are referred to, and where each one's
+    /// text is: `(fc, lcb)`.
+    pub plcf_fnd_ref: (u32, u32),
+    pub plcf_fnd_txt: (u32, u32),
+    pub plcf_end_ref: (u32, u32),
+    pub plcf_end_txt: (u32, u32),
     pub fc_dgg_info: u32,
     pub lcb_dgg_info: u32,
 }
@@ -162,6 +168,10 @@ pub fn parse_fib(word_doc: &[u8]) -> Result<Fib, String> {
         ccp_hdr_txbx,
         fc_plcf_bte_chpx,
         lcb_plcf_bte_chpx,
+        plcf_fnd_ref: read_optional(2),
+        plcf_fnd_txt: read_optional(3),
+        plcf_end_ref: read_optional(46),
+        plcf_end_txt: read_optional(47),
         fc_dgg_info,
         lcb_dgg_info,
     })
