@@ -13,7 +13,6 @@ pub(crate) fn letters(n: u32) -> String {
 }
 
 /// `a`..`z`, `aa`, `ab`: HTML counts as spreadsheet columns do.
-#[allow(dead_code)]
 pub(crate) fn columns(mut n: u32) -> String {
     let mut out = Vec::new();
     while n > 0 {
@@ -56,7 +55,6 @@ pub(crate) fn roman(mut n: u32) -> String {
 
 /// A list item's line in chunk text: its number, then its text. A bullet says
 /// nothing the text does not, so callers pass `None` for one.
-#[allow(dead_code)]
 pub(crate) fn line(number: Option<&str>, text: &str) -> String {
     match number {
         Some(n) if !n.is_empty() => format!("{n} {text}"),

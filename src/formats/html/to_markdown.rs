@@ -1,7 +1,7 @@
 use super::common::{list_item, parse_page, HtmlBlockType};
 use crate::formats::md::common::fenced;
 use crate::formats::md::inline::{escape_block_start, literal};
-use crate::formats::md::list::MdList;
+use crate::formats::md::list::{MarkerValues, MdList};
 
 fn escape_pipe(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
@@ -26,12 +26,22 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
                 let guarded = |text| escape_block_start(&literal(text)).into_owned();
                 let mut list = MdList::default();
                 let mut out = String::new();
-                for item in block.content.lines() {
+                let numbered = block.markers.iter().any(Option::is_some);
+                let mut values = MarkerValues::default();
+                for (i, item) in block.content.lines().enumerate() {
                     let (level, text) = list_item(item);
                     let text = text.trim_end();
                     if !text.is_empty() {
                         let level = level as u8;
-                        out.push_str(&list.line(0, level, block.is_ordered, None, &guarded(text)));
+                        let marker = block.markers.get(i).and_then(Option::as_deref);
+                        let number = marker.and_then(|m| values.read(level, m));
+                        // A list with numbers says which lines have none.
+                        let ordered = if numbered {
+                            number.is_some()
+                        } else {
+                            block.is_ordered
+                        };
+                        out.push_str(&list.line(0, level, ordered, number, &guarded(text)));
                     }
                 }
                 out.trim_end().to_string()

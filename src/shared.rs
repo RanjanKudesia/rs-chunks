@@ -264,6 +264,20 @@ pub fn split_block_on_lines_and_sentences(content: &str, max_chars: usize) -> Ve
     out
 }
 
+/// Whether `text` is a list item's number and nothing else: `3.`, `b)`, `iv.`.
+fn is_list_number(text: &str) -> bool {
+    let text = text.trim();
+    let Some(n) = text.strip_suffix(['.', ')']) else {
+        return false;
+    };
+    let n = n.trim_start_matches(['(', '-']);
+    !n.is_empty()
+        && (n.len() <= 12 && n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+            || n.len() <= 8
+                && (n.bytes().all(|b| b.is_ascii_lowercase())
+                    || n.bytes().all(|b| b.is_ascii_uppercase())))
+}
+
 /// Last resort for text with no sentence boundary at all — a minified JSON
 /// line, a base64 blob, a run of hyphenated tokens.
 ///
@@ -286,7 +300,7 @@ fn hard_split(text: &str, max_chars: usize) -> Vec<String> {
         let split_at = window
             .rfind(char::is_whitespace)
             .or_else(|| after_comma(window))
-            .filter(|i| *i > 0)
+            .filter(|i| *i > 0 && !is_list_number(&window[..*i]))
             .unwrap_or(cut);
         let (head, tail) = rest.split_at(split_at);
         if !head.trim().is_empty() {
@@ -804,7 +818,8 @@ pub fn split_at_sentences(text: &str, max_chars: usize) -> Vec<String> {
         } else {
             format!("{current}{sep}{sentence}")
         };
-        if candidate.len() <= max_chars {
+        // A list number is not a sentence to be left on its own.
+        if candidate.len() <= max_chars || is_list_number(&current) {
             current = candidate;
         } else {
             if !current.is_empty() {

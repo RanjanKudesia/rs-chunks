@@ -13,9 +13,9 @@
 use crate::document::{Block, Cell, Common, Document, ListItem, Location, Metadata, Row, SCHEMA};
 
 use super::common::{
-    closes_fence, fence_opened, heading_level, heading_source, is_horizontal_rule,
-    is_list_item_line, is_setext_underline, is_table_delimiter_row, list_items, read_blocks,
-    split_cells, strip_front_matter, strip_inline, MdBlock, MdBlockType,
+    closes_fence, count_lazy, fence_opened, heading_level, heading_source, is_horizontal_rule,
+    is_list_item_line, is_setext_underline, is_table_delimiter_row, list_items, ordered_marker,
+    read_blocks, split_cells, strip_front_matter, strip_inline, MdBlock, MdBlockType,
 };
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
@@ -47,7 +47,10 @@ pub(crate) fn blocks(text: &str, loose_lists: bool) -> Vec<Block> {
                 .map(|b| b.content.as_str())
                 .collect::<Vec<_>>(),
         );
-        let mut b = Builder::default();
+        let mut b = Builder {
+            loose_lists,
+            ..Builder::default()
+        };
         for (block, source) in parsed.iter().zip(sources) {
             b.push(block, source);
         }
@@ -165,6 +168,7 @@ fn front_matter(fm: &str) -> Metadata {
 
 #[derive(Default)]
 struct Builder {
+    loose_lists: bool,
     out: Vec<Block>,
     next: usize,
     outline: Vec<(u32, usize)>,
@@ -235,6 +239,17 @@ impl Builder {
                     .content
                     .trim_start()
                     .starts_with(|c: char| c.is_ascii_digit());
+                let mut counted = b.content.clone();
+                if self.loose_lists {
+                    count_lazy(&mut counted);
+                }
+                // One line an item starts at, as `list_items` cuts them.
+                let mut markers = counted
+                    .lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .enumerate()
+                    .filter(|&(i, l)| i == 0 || is_list_item_line(l))
+                    .map(|(_, l)| ordered_marker(l).map(str::to_string));
                 let items = list_items(b.content.lines())
                     .into_iter()
                     .map(|(level, lines)| ListItem {
@@ -244,7 +259,7 @@ impl Builder {
                             .map(strip_inline)
                             .collect::<Vec<_>>()
                             .join(" "),
-                        marker: None,
+                        marker: markers.next().flatten(),
                         spans: Vec::new(),
                         common: self.common(None),
                     })

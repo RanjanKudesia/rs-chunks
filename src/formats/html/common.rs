@@ -85,6 +85,9 @@ pub struct HtmlBlock {
     /// `true` when the list came from `<ol>`, `false` for `<ul>`.
     /// Always `false` for non-List blocks.
     pub is_ordered: bool,
+    /// A list's numbers as a browser shows them, one for each line of
+    /// `content`. Empty for other blocks.
+    pub markers: Vec<Option<String>>,
     /// The structured document's id of this block (set by `blocks_of`, and
     /// by `lower` to the document's own): what a chunk's `blocks` lists.
     pub id: usize,
@@ -150,6 +153,7 @@ fn image_block(image: HtmlImage) -> HtmlBlock {
         content: String::new(),
         heading_level: 0,
         is_ordered: false,
+        markers: Vec::new(),
         id: 0,
         images: vec![image],
         region: None,
@@ -734,6 +738,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                         content: text,
                         heading_level: 0,
                         is_ordered: false,
+                        markers: Vec::new(),
                         id: 0,
                         images: Vec::new(),
                         region,
@@ -859,6 +864,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
         }
         let mut cell_images = Vec::new();
         // `before` and `after` the block: the images it cannot hold itself.
+        let (mut markers, mut ordered) = (Vec::new(), false);
         let (content, before, after) = if block_type == HtmlBlockType::Table {
             let mut outside = (Vec::new(), Vec::new());
             let content = render_table_with(raw, "\n", 0, Some((&mut cell_images, &mut outside)));
@@ -867,11 +873,14 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
             let (after, before): (Vec<_>, Vec<_>) =
                 images_in(raw).into_iter().partition(|(_, after)| *after);
             let images = |v: Vec<(HtmlImage, bool)>| v.into_iter().map(|(img, _)| img).collect();
-            (
-                extract_block_content(raw, &tag.name, block_type),
-                images(before),
-                images(after),
-            )
+            let content = if block_type == HtmlBlockType::List {
+                let list = list_content(raw);
+                (markers, ordered) = (list.markers, list.ordered);
+                (!list.content.is_empty()).then_some(list.content)
+            } else {
+                extract_block_content(raw, &tag.name, block_type)
+            };
+            (content, images(before), images(after))
         };
         let image_block = |image| HtmlBlock {
             region: inner,
@@ -883,7 +892,8 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
                 block_type,
                 content,
                 heading_level: heading_level_from_tag(&tag.name),
-                is_ordered: tag.name == "ol",
+                is_ordered: ordered,
+                markers,
                 id: 0,
                 images: cell_images,
                 region: inner,
@@ -925,37 +935,7 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
                 Some(text)
             }
         }
-        HtmlBlockType::List => {
-            let mut items: Vec<String> = Vec::new();
-            // Lists open around the current position, this one included.
-            let (mut open, mut seen, mut level) = (0usize, 0usize, None);
-            for li_raw in extract_tag_blocks(raw, "li") {
-                let at = li_raw.as_ptr() as usize - raw.as_ptr() as usize;
-                list_parts(&raw[seen..at], &mut open, |_, _| {});
-                seen = at + li_raw.len();
-                if let Some(inner) = extract_inner_html(li_raw, "li") {
-                    // Items of a list inside this one are lines of their own,
-                    // indented by how deep they sit.
-                    list_parts(&inner, &mut open, |part, open| {
-                        for line in lines_of(part, |t| t == "li").lines() {
-                            // No level is skipped: the first item is a
-                            // top-level one, and a child is one below.
-                            let depth = open
-                                .saturating_sub(1)
-                                .min(level.map_or(0, |l| l + 1))
-                                .min(MAX_LIST_LEVEL);
-                            level = Some(depth);
-                            items.push(format!("{}{line}", "  ".repeat(depth)));
-                        }
-                    });
-                }
-            }
-            if items.is_empty() {
-                None
-            } else {
-                Some(items.join("\n"))
-            }
-        }
+        HtmlBlockType::List => Some(list_content(raw).content).filter(|c| !c.is_empty()),
         HtmlBlockType::Table => render_table_with(raw, "\n", 0, None),
         HtmlBlockType::Image => None,
     }
@@ -969,35 +949,260 @@ fn holds_code(html: &str) -> bool {
 /// The deepest list level told apart; deeper items are shown at it.
 pub(crate) const MAX_LIST_LEVEL: usize = 8;
 
-/// Cut `html` at each list tag, keeping count of the lists `open`, and give
-/// every part between them to `part`.
-fn list_parts(html: &str, open: &mut usize, mut part: impl FnMut(&str, usize)) {
+/// A `<ul>` or `<ol>`, as far as its numbers go.
+#[derive(Default)]
+struct ListTag {
+    ordered: bool,
+    start: Option<i32>,
+    reversed: bool,
+    style: Option<char>,
+    /// Its CSS shows no number.
+    hidden: bool,
+    items: i32,
+}
+
+struct ItemTag {
+    list: usize,
+    value: Option<i32>,
+    style: Option<char>,
+    hidden: bool,
+}
+
+/// A list open around the current position.
+struct OpenList {
+    list: usize,
+    /// Inside an `<li>` of it.
+    in_item: bool,
+    /// The item whose first line is still to come.
+    item: Option<usize>,
+}
+
+struct ListContent {
+    content: String,
+    markers: Vec<Option<String>>,
+    /// An `<ol>` that shows its numbers.
+    ordered: bool,
+}
+
+/// The lines of a list, one an item and more of an item, indented by how deep
+/// they sit, and the number a browser shows before each. One pass, so that
+/// items and lists left open cost no more than closed ones.
+fn list_content(raw: &str) -> ListContent {
+    let mut lists: Vec<ListTag> = Vec::new();
+    let mut items: Vec<ItemTag> = Vec::new();
+    let mut open: Vec<OpenList> = Vec::new();
+    // How many of `open` are inside an item: text outside all of them is not
+    // the list's.
+    let mut within = 0usize;
+    let mut lines: Vec<String> = Vec::new();
+    let mut owners: Vec<Option<usize>> = Vec::new();
+    let mut level = None;
     let (mut from, mut i) = (0, 0);
-    while i < html.len() {
-        if html.as_bytes()[i] != b'<' {
-            i += 1;
-            continue;
+    loop {
+        let next = raw[i..].find('<').map(|k| i + k);
+        let mut tag = None;
+        if let Some(at) = next {
+            if let Some(after) = skip_non_element_markup(raw, at) {
+                i = after;
+                continue;
+            }
+            let Some(parsed) = parse_tag_at(raw, at) else {
+                i = at + 1;
+                continue;
+            };
+            i = parsed.end;
+            if !parsed.is_closing && is_rawtext_element(&parsed.name) {
+                i = ignored_end(raw, &parsed);
+                continue;
+            }
+            if !matches!(&*parsed.name, "ul" | "ol" | "li") {
+                continue;
+            }
+            tag = Some((at, parsed));
         }
-        if let Some(after) = skip_non_element_markup(html, i) {
-            i = after;
-            continue;
-        }
-        let Some(tag) = parse_tag_at(html, i) else {
-            i += 1;
-            continue;
-        };
-        if matches!(&*tag.name, "ul" | "ol") {
-            part(&html[from..i], *open);
-            from = tag.end;
-            if tag.is_closing {
-                *open = open.saturating_sub(1);
-            } else if !tag.is_self_closing {
-                *open += 1;
+        let end = tag.as_ref().map_or(raw.len(), |t| t.0);
+        if within > 0 {
+            for line in lines_of(&raw[from..end], |t| t == "li").lines() {
+                // No level is skipped: the first item is a top-level one,
+                // and a child is one below.
+                let depth = open
+                    .len()
+                    .saturating_sub(1)
+                    .min(level.map_or(0, |l| l + 1))
+                    .min(MAX_LIST_LEVEL);
+                level = Some(depth);
+                owners.push(open.last_mut().and_then(|o| o.item.take()));
+                lines.push(format!("{}{line}", "  ".repeat(depth)));
             }
         }
-        i = tag.end;
+        let Some((at, tag)) = tag else { break };
+        from = tag.end;
+        let markup = &raw[at..tag.end];
+        if &*tag.name == "li" {
+            let Some(top) = open.last_mut() else { continue };
+            within -= usize::from(top.in_item);
+            top.in_item = !tag.is_closing;
+            top.item = None;
+            if tag.is_closing {
+                continue;
+            }
+            within += 1;
+            let list = &mut lists[top.list];
+            list.items = list.items.saturating_add(1);
+            let (value, style, hidden) = list_attrs(markup, "value");
+            top.item = Some(items.len());
+            items.push(ItemTag {
+                list: top.list,
+                value,
+                style,
+                hidden,
+            });
+        } else if tag.is_closing {
+            if let Some(closed) = open.pop() {
+                within -= usize::from(closed.in_item);
+            }
+        } else if !tag.is_self_closing {
+            let ordered = &*tag.name == "ol";
+            let (start, style, hidden) = list_attrs(markup, "start");
+            lists.push(ListTag {
+                ordered,
+                start,
+                reversed: ordered && has_attr(markup, "reversed"),
+                style,
+                hidden,
+                items: 0,
+            });
+            open.push(OpenList {
+                list: lists.len() - 1,
+                in_item: false,
+                item: None,
+            });
+        }
     }
-    part(&html[from..], *open);
+    let mut counters: Vec<i32> = lists
+        .iter()
+        .map(|l| l.start.unwrap_or(if l.reversed { l.items } else { 1 }))
+        .collect();
+    let numbers: Vec<Option<String>> = items
+        .iter()
+        .map(|item| {
+            let list = &lists[item.list];
+            if !list.ordered {
+                return None;
+            }
+            let n = item.value.unwrap_or(counters[item.list]);
+            counters[item.list] = n.saturating_add(if list.reversed { -1 } else { 1 });
+            (!list.hidden && !item.hidden)
+                .then(|| marker(n, item.style.or(list.style).unwrap_or('1')))
+        })
+        .collect();
+    ListContent {
+        content: lines.join("\n"),
+        markers: owners
+            .into_iter()
+            .map(|owner| owner.and_then(|k| numbers[k].clone()))
+            .collect(),
+        ordered: lists.first().is_some_and(|l| l.ordered && !l.hidden),
+    }
+}
+
+/// An `<ol>` item's number as `type` writes it; decimal where the style has
+/// none for it.
+fn marker(n: i32, style: char) -> String {
+    use crate::list_number::{columns, roman};
+    let n_u = u32::try_from(n).unwrap_or(0);
+    let text = match style {
+        'a' if n_u > 0 => columns(n_u),
+        'A' if n_u > 0 => columns(n_u).to_ascii_uppercase(),
+        'i' if (1..4000).contains(&n_u) => roman(n_u),
+        'I' if (1..4000).contains(&n_u) => roman(n_u).to_ascii_uppercase(),
+        _ => n.to_string(),
+    };
+    format!("{text}.")
+}
+
+/// The whole number at the start of `value`, as browsers read one.
+fn integer(value: &str) -> Option<i32> {
+    let value = value.trim_start();
+    let sign = usize::from(value.starts_with(['-', '+']));
+    let digits = value[sign..]
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(value.len() - sign);
+    value[..sign + digits].parse().ok()
+}
+
+/// A list or item tag's number (`number` names the attribute), its number
+/// style, and whether its CSS hides the number.
+fn list_attrs(tag: &str, number: &str) -> (Option<i32>, Option<char>, bool) {
+    // Most have no attributes.
+    if tag.len() <= 5 {
+        return (None, None, false);
+    }
+    let lower = tag.to_ascii_lowercase();
+    let lower = &lower[..lower.len() - 1];
+    let value = |name| super::json::attr(tag, 0, lower, name);
+    let mut style = value("type").and_then(|v| match v.trim() {
+        "1" => Some('1'),
+        "a" => Some('a'),
+        "A" => Some('A'),
+        "i" => Some('i'),
+        "I" => Some('I'),
+        _ => None,
+    });
+    let mut hidden = false;
+    // The tag's own CSS wins over its `type`.
+    for declaration in value("style").unwrap_or_default().split(';') {
+        let Some((name, css)) = declaration.split_once(':') else {
+            continue;
+        };
+        let name = name.trim();
+        if !name.eq_ignore_ascii_case("list-style") && !name.eq_ignore_ascii_case("list-style-type")
+        {
+            continue;
+        }
+        for word in css.split_ascii_whitespace() {
+            match word
+                .trim_end_matches("!important")
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "none" | "disc" | "circle" | "square" => hidden = true,
+                "decimal" => style = Some('1'),
+                "lower-alpha" | "lower-latin" => style = Some('a'),
+                "upper-alpha" | "upper-latin" => style = Some('A'),
+                "lower-roman" => style = Some('i'),
+                "upper-roman" => style = Some('I'),
+                _ => {}
+            }
+        }
+    }
+    (value(number).and_then(|v| integer(&v)), style, hidden)
+}
+
+/// Whether the tag has the attribute `name`, with a value or none.
+fn has_attr(tag: &str, name: &str) -> bool {
+    let mut quote = None;
+    // Words outside quoted values.
+    let bare: String = tag
+        .chars()
+        .map(|c| match quote {
+            Some(q) => {
+                quote = (c != q).then_some(q);
+                ' '
+            }
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                ' '
+            }
+            None => c,
+        })
+        .collect();
+    bare.split(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>')
+        .any(|word| {
+            word.split('=')
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case(name))
+        })
 }
 
 /// Blocks of `tag` that are *direct* content of `html` — occurrences inside a
@@ -1401,6 +1606,26 @@ pub fn strip_tags(input: &str, breaks: fn(&str) -> bool) -> String {
         out.push_str(&input[text_start..i]);
     }
     decode_html_entities(&out)
+}
+
+/// Put each list line's number before its text, as chunks show it.
+pub(crate) fn number_lines(block: &mut HtmlBlock) {
+    let markers = std::mem::take(&mut block.markers);
+    if markers.iter().all(Option::is_none) {
+        return;
+    }
+    let lines: Vec<String> = block
+        .content
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| {
+            let text = line.trim_start_matches(' ');
+            let indent = &line[..line.len() - text.len()];
+            let number = markers.get(i).and_then(Option::as_deref);
+            format!("{indent}{}", crate::list_number::line(number, text))
+        })
+        .collect();
+    block.content = lines.join("\n");
 }
 
 /// A list item line as `(level, text)`: two spaces of indent per level.

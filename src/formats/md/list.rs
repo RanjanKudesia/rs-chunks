@@ -65,6 +65,68 @@ impl MdList {
     }
 }
 
+/// Reads the number back out of each marker of one list, `"12."`, `"c)"` or
+/// `"iv."`, since Markdown writes them all in decimal.
+#[derive(Default)]
+pub(crate) struct MarkerValues([Option<u32>; 9]);
+
+impl MarkerValues {
+    /// `None` for a number Markdown cannot write: a negative one.
+    pub(crate) fn read(&mut self, level: u8, marker: &str) -> Option<u32> {
+        let last = &mut self.0[usize::from(level).min(8)];
+        let core = marker.trim_start_matches('(').trim_end_matches(['.', ')']);
+        let core = core.rsplit('.').next().unwrap_or(core);
+        let value = if core.bytes().all(|b| b.is_ascii_digit()) {
+            core.parse().ok()
+        } else if core.bytes().all(|b| b.is_ascii_alphabetic()) {
+            let lower = core.to_ascii_lowercase();
+            // `aa` is 27 to HTML and to Word alike; `bb` is Word's 28.
+            let letters = lower.bytes().try_fold(0u32, |n, b| {
+                n.checked_mul(26)?.checked_add(u32::from(b - b'a') + 1)
+            });
+            // `i.`, `v.`, `c.`: the reading that follows the last one, else
+            // the usual one.
+            let roman = roman_value(&lower);
+            let next = last.map(|n| n.saturating_add(1));
+            match roman {
+                Some(r) if letters == next => letters.or(Some(r)),
+                Some(r) if Some(r) == next => Some(r),
+                Some(r) if lower.len() > 1 || "ivx".contains(&lower) => Some(r),
+                _ => letters,
+            }
+        } else {
+            None
+        };
+        *last = value.or(*last);
+        // CommonMark reads nine digits.
+        value.filter(|&n| n < 1_000_000_000)
+    }
+}
+
+fn roman_value(s: &str) -> Option<u32> {
+    let mut total = 0u32;
+    let mut above = 0;
+    for b in s.bytes().rev() {
+        let v: u32 = match b {
+            b'i' => 1,
+            b'v' => 5,
+            b'x' => 10,
+            b'l' => 50,
+            b'c' => 100,
+            b'd' => 500,
+            b'm' => 1000,
+            _ => return None,
+        };
+        total = if v < above {
+            total.checked_sub(v)?
+        } else {
+            total.checked_add(v)?
+        };
+        above = v;
+    }
+    (crate::list_number::roman(total) == s).then_some(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::MdList;

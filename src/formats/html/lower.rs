@@ -12,6 +12,7 @@ pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Ve
         content,
         heading_level,
         is_ordered,
+        markers: Vec::new(),
         id: 0,
         images: Vec::new(),
         region: None,
@@ -36,22 +37,33 @@ pub(crate) fn html_blocks<'a>(blocks: impl IntoIterator<Item = &'a Block>) -> Ve
                     Block::Code { text, .. } => {
                         Some(block(HtmlBlockType::Code, text.clone(), 0, false))
                     }
-                    Block::List { ordered, items, .. } => Some(block(
-                        HtmlBlockType::List,
-                        items
+                    Block::List { ordered, items, .. } => Some(HtmlBlock {
+                        // One for each line: an edited item may hold several.
+                        markers: items
                             .iter()
-                            .map(|i| {
-                                format!(
-                                    "{}{}",
-                                    "  ".repeat((i.level as usize).min(MAX_LIST_LEVEL)),
-                                    i.text
-                                )
+                            .flat_map(|i| {
+                                let more = i.text.matches('\n').count();
+                                std::iter::once(i.marker.clone())
+                                    .chain(std::iter::repeat_n(None, more))
                             })
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                        0,
-                        *ordered,
-                    )),
+                            .collect(),
+                        ..block(
+                            HtmlBlockType::List,
+                            items
+                                .iter()
+                                .map(|i| {
+                                    format!(
+                                        "{}{}",
+                                        "  ".repeat((i.level as usize).min(MAX_LIST_LEVEL)),
+                                        i.text
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                            0,
+                            *ordered,
+                        )
+                    }),
                     Block::Table { rows, .. } => Some(block(
                         HtmlBlockType::Table,
                         rows.iter()

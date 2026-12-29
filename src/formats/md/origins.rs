@@ -213,16 +213,27 @@ impl BlockIds {
         loose_lists: bool,
     ) -> (Vec<MdBlock>, Option<Vec<Vec<usize>>>) {
         let unbounded = super::common::read_blocks(text, loose_lists);
+        // Counted before the size cut; places are still the text's own.
+        let cut = |mut blocks: Vec<MdBlock>, first| {
+            if loose_lists {
+                for b in &mut blocks {
+                    if b.block_type == MdBlockType::List {
+                        super::common::count_lazy(&mut b.content);
+                    }
+                }
+            }
+            bounded(blocks, first)
+        };
         match self {
-            BlockIds::Unknown => (bounded(unbounded, 0), None),
+            BlockIds::Unknown => (cut(unbounded, 0), None),
             BlockIds::Own => {
                 let own: Vec<usize> = own_ids(&unbounded).collect();
-                let blocks = bounded(unbounded, 0);
+                let blocks = cut(unbounded, 0);
                 let ids = blocks.iter().map(|b| vec![own[b.source]]).collect();
                 (blocks, Some(ids))
             }
             BlockIds::At(origins) => {
-                let blocks = bounded(unbounded.clone(), 0);
+                let blocks = cut(unbounded.clone(), 0);
                 let contents: Vec<&str> = unbounded.iter().map(|b| b.content.as_str()).collect();
                 let ids = ids_at(
                     text,

@@ -124,7 +124,8 @@ pub(crate) fn records_from_blocks(
     let blocks = blocks
         .into_iter()
         .filter(|b| b.block_type != common::HtmlBlockType::Image)
-        .flat_map(|b| {
+        .flat_map(|mut b| {
+            common::number_lines(&mut b);
             let parts = match b.block_type {
                 common::HtmlBlockType::Table | common::HtmlBlockType::Code => {
                     crate::shared::cap_block(&b.content)
@@ -140,6 +141,7 @@ pub(crate) fn records_from_blocks(
             parts.into_iter().map(move |content| common::HtmlBlock {
                 content,
                 images: Vec::new(),
+                markers: Vec::new(),
                 ..b
             })
         })

@@ -90,10 +90,11 @@ impl Builder {
                         .content
                         .split('\n')
                         .map(list_item)
-                        .map(|(level, t)| ListItem {
+                        .enumerate()
+                        .map(|(i, (level, t))| ListItem {
                             level: level as u32,
                             text: t.to_string(),
-                            marker: None,
+                            marker: b.markers.get(i).cloned().flatten(),
                             spans: Vec::new(),
                             // The list says where its items are.
                             common: Common {

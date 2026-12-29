@@ -9,11 +9,15 @@ use crate::document::Block;
 use crate::formats::docx::lower_table::merged_rows;
 
 pub(crate) fn body(blocks: &[Block]) -> String {
-    body_with_origins(blocks).0
+    assemble(blocks, false).0
 }
 
-/// [`body`], and where in it each block's text sits.
+/// The body as chunks are cut from it, and where in it each block's text sits.
 pub(crate) fn body_with_origins(blocks: &[Block]) -> (String, Vec<Origin>) {
+    assemble(blocks, true)
+}
+
+fn assemble(blocks: &[Block], chunks: bool) -> (String, Vec<Origin>) {
     let mut out = Assembled::default();
     let mut after_rendered = false;
     // The id the block after this one has in the file: anything else was moved
@@ -22,7 +26,7 @@ pub(crate) fn body_with_origins(blocks: &[Block]) -> (String, Vec<Origin>) {
     for b in blocks {
         let (piece, rendered) = match &b.common().source {
             Some(s) => (s.clone(), false),
-            None => (render(b), true),
+            None => (render_as(b, chunks), true),
         };
         if piece.is_empty() {
             continue;
@@ -49,6 +53,12 @@ pub(crate) fn body_with_origins(blocks: &[Block]) -> (String, Vec<Origin>) {
 /// A block as Markdown, from its fields: plain text, so anything in it that
 /// would read as markup is escaped.
 pub(crate) fn render(b: &Block) -> String {
+    render_as(b, false)
+}
+
+/// `chunks`: chunk text invents no number, so an ordered item with no marker
+/// has none there, and a marker keeps its `)`.
+fn render_as(b: &Block, chunks: bool) -> String {
     match b {
         Block::Heading { level, text, .. } => {
             format!(
@@ -62,12 +72,27 @@ pub(crate) fn render(b: &Block) -> String {
         Block::List { ordered, items, .. } => {
             let mut list = super::list::MdList::default();
             let mut out = String::new();
+            let numbered = items.iter().any(|it| it.marker.is_some());
+            let mut values = super::list::MarkerValues::default();
             for it in items {
                 let text = escape_block_start(&literal(&it.text)).into_owned();
                 let mut lines = text.lines();
                 let first = lines.next().unwrap_or("");
                 let level = it.level.min(u8::MAX.into()) as u8;
-                out.push_str(&list.line(0, level, *ordered, None, first));
+                let marker = it.marker.as_deref();
+                let number = marker.and_then(|m| values.read(level, m));
+                // Without any marker (an older document) the list's own flag
+                // decides, in Markdown only.
+                let ordered = if numbered || chunks {
+                    number.is_some()
+                } else {
+                    *ordered
+                };
+                let mut line = list.line(0, level, ordered, number, first);
+                if chunks && number.is_some() && marker.is_some_and(|m| m.ends_with(')')) {
+                    line = line.replacen(". ", ") ", 1);
+                }
+                out.push_str(&line);
                 for more in lines {
                     out.push_str(&list.continuation(more));
                 }
@@ -110,7 +135,7 @@ pub(crate) fn render(b: &Block) -> String {
         ),
         Block::TextBox { blocks, .. } | Block::Drawing { blocks, .. } => blocks
             .iter()
-            .map(render)
+            .map(|b| render_as(b, chunks))
             .filter(|s| !s.is_empty())
             .collect::<Vec<_>>()
             .join("\n\n"),

@@ -14,8 +14,8 @@ use std::collections::{HashMap, HashSet};
 use super::common::{
     current_section_heading, current_section_level, extend_span, extract_heading_text,
     has_keyword_overlap, heading_level, heading_path_strings, strip_block_content,
-    tokenize_keywords, update_heading_stack, BlockSpan, ChunkRecordInput, ContentType, MdBlockType,
-    SpannedRecord,
+    strip_list_prefix, tokenize_keywords, update_heading_stack, BlockSpan, ChunkRecordInput,
+    ContentType, MdBlockType, SpannedRecord,
 };
 use crate::shared::{
     ci_starts_with, CAUSE_EFFECT_STARTS, CONTRAST_CONTINUATION, ELABORATION_STARTS, EXAMPLE_STARTS,
@@ -140,7 +140,11 @@ fn decide_merge(
         return None;
     }
 
-    let t = clean.trim_start();
+    let mut t = clean.trim_start();
+    // Signals are read from what the item says, not its number.
+    if matches!(block_type, MdBlockType::List) {
+        t = strip_list_prefix(t);
+    }
 
     // 1. Transition break: topic has genuinely shifted.
     if TRANSITION_BREAKS.iter().any(|s| ci_starts_with(t, s)) {
@@ -178,12 +182,12 @@ fn decide_merge(
     }
 
     // 8. Definition label expansion: prev was "Term:" and this explains it.
-    if accum.ends_with_definition_label && clean.len() > 60 {
+    if accum.ends_with_definition_label && t.len() > 60 {
         return Some("definition_expansion");
     }
 
     // 9. Short paragraph — absorb rather than emit a tiny standalone chunk.
-    if clean.len() <= 80 {
+    if t.len() <= 80 {
         return Some("short_paragraph");
     }
 

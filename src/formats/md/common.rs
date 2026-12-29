@@ -805,9 +805,9 @@ pub fn is_list_item_line(line: &str) -> bool {
     if t.starts_with("[x] ") || t.starts_with("[ ] ") || t.starts_with("[X] ") {
         return true;
     }
-    let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if !digits.is_empty() && digits.len() <= 4 {
-        let rest = &t[digits.len()..];
+    let digits = digit_run(t);
+    if digits > 0 {
+        let rest = &t[digits..];
         if matches!(rest.chars().next(), Some('.') | Some(')')) && rest.len() > 1 {
             return true;
         }
@@ -911,10 +911,10 @@ pub fn strip_block_content(text: &str, strip_bullets: bool) -> String {
         while l.starts_with('>') {
             l = l.trim_start_matches('>').trim_start();
         }
-        let l = if strip_bullets {
-            strip_list_prefix(l)
+        let (number, l) = if strip_bullets {
+            (ordered_marker(l), strip_list_prefix(l))
         } else {
-            l
+            (None, l)
         };
         let body = strip_inline(l);
         let body = body.trim();
@@ -934,7 +934,7 @@ pub fn strip_block_content(text: &str, strip_bullets: bool) -> String {
                 out.extend(std::iter::repeat_n(' ', indent));
             }
         }
-        out.push_str(body);
+        out.push_str(&crate::list_number::line(number, body));
     }
     out
 }
@@ -951,14 +951,92 @@ pub fn strip_list_prefix(line: &str) -> &str {
             return rest.trim_start();
         }
     }
-    let digits: String = t.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if !digits.is_empty() && digits.len() <= 4 {
-        let rest = &t[digits.len()..];
-        if rest.starts_with(". ") || rest.starts_with(") ") {
-            return rest[2..].trim_start();
-        }
+    if let Some(number) = ordered_marker(t) {
+        return t[number.len() + 1..].trim_start();
     }
     t
+}
+
+/// The digits a list number may have, as CommonMark reads it: 0 for none or
+/// too many.
+fn digit_run(t: &str) -> usize {
+    let n = t.bytes().take(10).take_while(u8::is_ascii_digit).count();
+    if n < 10 {
+        n
+    } else {
+        0
+    }
+}
+
+/// The number a list item line starts with, `"3."` or `"3)"`.
+pub(crate) fn ordered_marker(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    let digits = digit_run(t);
+    let rest = &t[digits..];
+    (digits > 0 && (rest.starts_with(". ") || rest.starts_with(") "))).then(|| &t[..digits + 1])
+}
+
+/// A list typed lazily, `1. 1. 1.`, shows 1, 2, 3: where the second item of a
+/// level repeats the first one's number, count from it. Other lists are left
+/// as written.
+pub(crate) fn count_lazy(content: &mut String) {
+    struct Level {
+        indent: usize,
+        first: u64,
+        items: u64,
+        lazy: bool,
+    }
+    let mut open: Vec<Level> = Vec::new();
+    let mut out: Vec<std::borrow::Cow<str>> = Vec::new();
+    let mut changed = false;
+    for line in content.split('\n') {
+        let mut written = std::borrow::Cow::Borrowed(line);
+        if is_list_item_line(line) {
+            let indent = indent_width(line);
+            // Sub-lists as `list_items` cuts them.
+            while open.last().is_some_and(|l| indent < l.indent) {
+                open.pop();
+            }
+            if open.last().is_some_and(|l| indent >= l.indent + 2) || open.is_empty() {
+                open.push(Level {
+                    indent,
+                    first: 0,
+                    items: 0,
+                    lazy: false,
+                });
+            }
+            let level = open.last_mut().expect("just pushed");
+            let number = ordered_marker(line)
+                .and_then(|m| m[..m.len() - 1].parse::<u64>().ok().map(|n| (n, m)));
+            match number {
+                // A bullet ends the numbered list at its level.
+                None => level.items = 0,
+                Some((n, marker)) => {
+                    match level.items {
+                        0 => (level.first, level.lazy) = (n, false),
+                        1 => level.lazy = n == level.first,
+                        _ => {}
+                    }
+                    if level.lazy && level.items > 0 {
+                        let start = line.len() - line.trim_start().len();
+                        written = format!(
+                            "{}{}{}",
+                            &line[..start],
+                            level.first + level.items,
+                            &line[start + marker.len() - 1..]
+                        )
+                        .into();
+                        changed = true;
+                    }
+                    level.items += 1;
+                }
+            }
+        }
+        out.push(written);
+    }
+    if changed {
+        *content = out.join("\n");
+    }
 }
 
 // split_sentences, split_at_sentences, tokenize_keywords, has_keyword_overlap
