@@ -4,31 +4,10 @@ use calamine::Data;
 use serde_json::json;
 
 use super::common::{
-    cell_to_string, detect_header_row, row_is_empty_public, row_line, stamp_last, widest, Title,
-    XlsxChunkRecord, CT_SEMANTIC,
+    build_headers, cell_to_string, detect_header_row, row_is_empty_public, row_line, stamp_last,
+    widest, Title, XlsxChunkRecord, CT_SEMANTIC,
 };
 use crate::shared::MAX_SEMANTIC_CHARS;
-
-fn build_headers(
-    rows: &[&[Data]],
-    header_row_index: Option<usize>,
-    col_count: usize,
-) -> Vec<String> {
-    let mut headers = Vec::with_capacity(col_count);
-    for idx in 0..col_count {
-        let header = header_row_index
-            .and_then(|row_index| rows.get(row_index))
-            .and_then(|row| row.get(idx))
-            .map(cell_to_string)
-            .unwrap_or_default();
-        if header.trim().is_empty() {
-            headers.push(format!("Column {}", idx + 1));
-        } else {
-            headers.push(header);
-        }
-    }
-    headers
-}
 
 fn detect_category_column(data_rows: &[(usize, &[Data])]) -> Option<usize> {
     let col_count = data_rows
@@ -181,7 +160,7 @@ pub fn build_semantic_chunks(
         let base_row_index = base_row_index + title.skip;
         let rows = &rows[title.skip..];
         let header_row_index = detect_header_row(rows);
-        let headers = build_headers(rows, header_row_index, col_count);
+        let headers = build_headers(rows, header_row_index, col_count, base_col);
         let data_start_row =
             super::common::data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
 
@@ -275,7 +254,7 @@ pub fn build_semantic_chunks(
                             "sheet_name": allow.label(&sheet_name),
                             "sheet_index": sheet_index,
                             "blocks": [sheet.table_id],
-                            "category_column": cat_col,
+                            "category_column": base_col + cat_col,
                             "category_value": category,
                             "used_fallback": false,
                             "low_grouping_quality": low_grouping_quality,

@@ -8,7 +8,7 @@ use quick_xml::Reader as XmlReader;
 use serde_json::json;
 
 use super::common::{
-    cell_to_string, detect_header_row, parse_range_ref, row_is_empty_public, row_line,
+    build_headers, detect_header_row, parse_range_ref, row_is_empty_public, row_line,
     split_lines_below, stamp_last, widest, Title, XlsxChunkRecord, CT_PAGE_AWARE,
 };
 
@@ -46,27 +46,6 @@ pub(super) fn range_ref_from_indices(
         col_index_to_letter(end_col),
         end_row + 1
     )
-}
-
-fn build_headers(
-    rows: &[&[Data]],
-    header_row_index: Option<usize>,
-    col_count: usize,
-) -> Vec<String> {
-    let mut headers = Vec::with_capacity(col_count);
-    for idx in 0..col_count {
-        let header = header_row_index
-            .and_then(|row_index| rows.get(row_index))
-            .and_then(|row| row.get(idx))
-            .map(cell_to_string)
-            .unwrap_or_default();
-        if header.trim().is_empty() {
-            headers.push(format!("Column {}", idx + 1));
-        } else {
-            headers.push(header);
-        }
-    }
-    headers
 }
 
 fn row_slice_with_fill(row: &[Data], start_col: usize, end_col: usize) -> Vec<Data> {
@@ -229,8 +208,6 @@ pub fn build_page_aware_chunks(
 
                 let local_row_start = start_row.saturating_sub(base_row);
                 let local_row_end = end_row.saturating_sub(base_row);
-                let local_col_start = start_col.saturating_sub(base_col);
-                let local_col_end = end_col.saturating_sub(base_col);
 
                 if local_row_start >= rows.len()
                     || local_row_end >= rows.len()
@@ -241,7 +218,12 @@ pub fn build_page_aware_chunks(
 
                 let col_count = end_col - start_col + 1;
                 let region_rows_owned: Vec<Vec<Data>> = (local_row_start..=local_row_end)
-                    .map(|rid| row_slice_with_fill(rows[rid], local_col_start, local_col_end))
+                    .map(|rid| {
+                        (*start_col..=*end_col)
+                            .map(|c| c.checked_sub(base_col).and_then(|i| rows[rid].get(i)))
+                            .map(|cell| cell.cloned().unwrap_or(Data::Empty))
+                            .collect()
+                    })
                     .collect();
                 let region_row_refs: Vec<&[Data]> =
                     region_rows_owned.iter().map(|r| r.as_slice()).collect();
@@ -250,7 +232,8 @@ pub fn build_page_aware_chunks(
                 let first_row = start_row + title.skip;
                 let region_row_refs = &region_row_refs[title.skip..];
                 let header_row_index = detect_header_row(region_row_refs);
-                let headers = build_headers(region_row_refs, header_row_index, col_count);
+                let headers =
+                    build_headers(region_row_refs, header_row_index, col_count, *start_col);
                 let data_start = super::common::data_start_with_header_fallback(
                     region_row_refs,
                     header_row_index,
@@ -322,7 +305,7 @@ pub fn build_page_aware_chunks(
             let mut title = Title::of(&rows, base_row);
             let table_rows = &rows[title.skip..];
             let header_row_index = detect_header_row(table_rows);
-            let headers = build_headers(table_rows, header_row_index, col_count);
+            let headers = build_headers(table_rows, header_row_index, col_count, base_col);
             let data_start = super::common::data_start_with_header_fallback(
                 table_rows,
                 header_row_index,

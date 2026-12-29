@@ -8,7 +8,7 @@ use serde_json::json;
 use zip::ZipArchive;
 
 use super::common::{
-    cell_to_string, detect_contiguous_regions, header_below_title, parse_range_ref,
+    build_headers, detect_contiguous_regions, header_below_title, parse_range_ref,
     row_is_empty_public, row_line, stamp_last, widest, Title, XlsxChunkRecord, CT_TABLE,
 };
 
@@ -217,19 +217,6 @@ fn split_lines_by_max_chars(
     parts
 }
 
-fn build_headers_from_cells(row_cells: &[Data], col_count: usize) -> Vec<String> {
-    (0..col_count)
-        .map(|idx| {
-            let value = row_cells.get(idx).map(cell_to_string).unwrap_or_default();
-            if value.trim().is_empty() {
-                format!("Column {}", idx + 1)
-            } else {
-                value
-            }
-        })
-        .collect()
-}
-
 pub(super) fn read_named_tables_for_sheet(
     archive: &mut ZipArchive<std::io::Cursor<Vec<u8>>>,
     sheet_index_1based: usize,
@@ -436,11 +423,10 @@ pub fn build_table_chunks(
                     if let Some(header_row) = rows.get(header_local) {
                         let header_values =
                             get_row_values(header_row, base_col, table.start_col, table.end_col);
-                        table.headers = build_headers_from_cells(&header_values, col_count);
+                        table.headers =
+                            build_headers(&[&header_values], Some(0), col_count, table.start_col);
                     } else {
-                        table.headers = (0..col_count)
-                            .map(|i| format!("Column {}", i + 1))
-                            .collect();
+                        table.headers = build_headers(&[], None, col_count, table.start_col);
                     }
                 }
             } else {
@@ -472,13 +458,16 @@ pub fn build_table_chunks(
                     .and_then(|rel| region_rows_owned.get(rel))
                     .cloned()
                     .unwrap_or_else(|| vec![Data::Empty; col_count]);
-                table.headers = build_headers_from_cells(&header_cells, col_count);
+                table.headers =
+                    build_headers(&[&header_cells], Some(0), col_count, table.start_col);
             }
 
             if table.headers.len() < col_count {
-                table
-                    .headers
-                    .extend((table.headers.len()..col_count).map(|i| format!("Column {}", i + 1)));
+                let named = table.headers.len();
+                table.headers.extend(
+                    (table.start_col + named..table.start_col + col_count)
+                        .map(|c| format!("Column {}", c + 1)),
+                );
             }
             if table.headers.len() > col_count {
                 table.headers.truncate(col_count);

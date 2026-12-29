@@ -24,7 +24,7 @@ use crate::chunk::Chunk;
 use crate::error::{ChunkError, Result};
 
 use super::common::{
-    cell_to_string, data_start_with_header_fallback, detect_header_row, filled,
+    build_headers, data_start_with_header_fallback, detect_header_row, filled,
     open_spreadsheet_from_bytes, read_worksheet_range, row_is_empty_public, row_line, Title,
     XlsxChunkRecord, CT_ROW, CT_SLIDING_WINDOW,
 };
@@ -48,27 +48,6 @@ struct SheetData {
 fn row_slice_owned(row: &[Data], col_count: usize) -> Vec<Data> {
     (0..col_count)
         .map(|i| row.get(i).cloned().unwrap_or(Data::Empty))
-        .collect()
-}
-
-fn build_headers_from_rows(
-    rows: &[&[Data]],
-    header_row_index: Option<usize>,
-    col_count: usize,
-) -> Vec<String> {
-    (0..col_count)
-        .map(|idx| {
-            let h = header_row_index
-                .and_then(|ri| rows.get(ri))
-                .and_then(|row| row.get(idx))
-                .map(cell_to_string)
-                .unwrap_or_default();
-            if h.trim().is_empty() {
-                format!("Column {}", idx + 1)
-            } else {
-                h
-            }
-        })
         .collect()
 }
 
@@ -137,7 +116,7 @@ fn parse_sheets_for_streaming(
         let base_row_index = base_row_index + title.skip;
         let rows = &rows[title.skip..];
         let header_row_index = detect_header_row(rows);
-        let headers = build_headers_from_rows(rows, header_row_index, col_count);
+        let headers = build_headers(rows, header_row_index, col_count, base_col);
         // Shared with every batch builder, so the two paths cannot drift — they
         // did, and that was TECH_DEBT #80.
         let data_start = data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
