@@ -9,7 +9,8 @@ use quick_xml::Reader as XmlReader;
 
 use super::changes::Changes;
 use super::container::OdfKind;
-use crate::document::Revision;
+use super::extras::{inline_image, read_element};
+use crate::document::{Comment, Revision};
 use crate::formats::md::common::is_list_item_line;
 use crate::formats::md::inline::{escape_block_start, mark, settle};
 use crate::formats::md::list::MdList;
@@ -138,6 +139,8 @@ struct Walker {
     description: String,
     in_description: bool,
     in_frame: bool,
+    /// The open frame holds a table: its picture is only a preview of it.
+    framed_table: bool,
     /// Original basename → hashed image key, from the container.
     image_names: std::collections::HashMap<String, String>,
     /// `<text:list-style>` name -> numbers its items.
@@ -167,6 +170,19 @@ struct Walker {
     slide_count: usize,
     changes: Changes,
     repeat_budget: usize,
+    extras: Extras,
+}
+
+/// What the walk finds that is not body markdown.
+#[derive(Default)]
+pub(super) struct Extras {
+    /// Each comment with the block (then byte) it sits at.
+    pub comments: Vec<(Comment, Option<usize>)>,
+    /// Pictures stored inline in `content.xml`.
+    pub images: crate::chunk::ExtractedImages,
+    /// The header and footer declarations of a presentation.
+    pub headers: Vec<String>,
+    pub footers: Vec<String>,
 }
 
 pub(super) fn local(name: &[u8]) -> &[u8] {
@@ -198,6 +214,7 @@ impl Walker {
             description: String::new(),
             in_description: false,
             in_frame: false,
+            framed_table: false,
             image_names: std::collections::HashMap::new(),
             list_styles: std::collections::HashMap::new(),
             tables: Vec::new(),
@@ -213,6 +230,7 @@ impl Walker {
             slide_count: 0,
             changes: Changes::default(),
             repeat_budget: MAX_REPEATED_BYTES,
+            extras: Extras::default(),
         }
     }
 
@@ -345,6 +363,67 @@ impl Walker {
         self.blocks.push(md.trim_end().to_string());
     }
 
+    /// An image contributes nothing to the text otherwise, so a reader cannot
+    /// tell one was there (#53). A real Markdown image reference, not a literal
+    /// "[Image]": the Markdown chunker strips `[` and `]` as link syntax, so a
+    /// bare placeholder arrives as the word "Image".
+    ///
+    /// Several pictures in one frame are the same picture in several forms:
+    /// one is written, the first this library can name.
+    fn image(&mut self, e: &quick_xml::events::BytesStart) {
+        if self.framed_table {
+            return;
+        }
+        let href = attr(e, b"xlink:href").unwrap_or_default();
+        let base = href.rsplit('/').next().unwrap_or(&href);
+        // A part of the package that is no picture here has no name to give.
+        let name = match self.image_names.get(base) {
+            Some(name) => name.clone(),
+            None if href.contains("://") => base.to_string(),
+            None => String::new(),
+        };
+        match &self.image {
+            Some((at, old)) if old.is_empty() => self.blocks[*at] = format!("![]({name})"),
+            Some(_) => return,
+            None => self.blocks.push(format!("![]({name})")),
+        }
+        let at = self.image.as_ref().map_or(self.blocks.len() - 1, |i| i.0);
+        self.image = Some((at, name));
+    }
+
+    /// The bytes of the open picture, written in place of a link.
+    fn inline_picture(&mut self, base64: &str) {
+        let Some((at, ref old)) = self.image else {
+            return;
+        };
+        if !old.is_empty() {
+            return;
+        }
+        if let Some((name, bytes)) = inline_image(base64) {
+            self.blocks[at] = format!("![]({name})");
+            self.image = Some((at, name.clone()));
+            self.extras.images.push((name, bytes));
+        }
+    }
+
+    fn comment(&mut self, reader: &mut XmlReader<&[u8]>) -> Result<(), String> {
+        let element = read_element(reader)?;
+        if !element.text.is_empty() {
+            let comment = Comment {
+                id: self.extras.comments.len().to_string(),
+                author: element.author,
+                date: element.date,
+                text: element.text,
+                ..Comment::default()
+            };
+            // The block being read is the next one written.
+            self.extras
+                .comments
+                .push((comment, Some(self.blocks.len())));
+        }
+        Ok(())
+    }
+
     fn start_slide(&mut self) {
         self.slide_count += 1;
         self.blocks.push(format!("## Slide {}", self.slide_count));
@@ -410,10 +489,7 @@ fn ordered_list_styles(content_xml: &str) -> std::collections::HashMap<String, b
 pub type Walked = (String, usize, Vec<(Revision, Option<usize>)>);
 
 /// Byte offsets of the markdown blocks `found` names, in the settled text.
-fn offsets(
-    blocks: &[String],
-    found: Vec<(Revision, Option<usize>)>,
-) -> Vec<(Revision, Option<usize>)> {
+fn offsets<T>(blocks: &[String], found: Vec<(T, Option<usize>)>) -> Vec<(T, Option<usize>)> {
     if found.is_empty() {
         return found;
     }
@@ -450,6 +526,14 @@ pub fn content_to_markdown(
     kind: OdfKind,
     image_names: &std::collections::HashMap<String, String>,
 ) -> Result<Walked, String> {
+    Ok(walk(content_xml, kind, image_names)?.0)
+}
+
+pub(super) fn walk(
+    content_xml: &str,
+    kind: OdfKind,
+    image_names: &std::collections::HashMap<String, String>,
+) -> Result<(Walked, Extras), String> {
     let mut reader = XmlReader::from_str(content_xml);
     reader.config_mut().trim_text(false);
     let mut w = Walker::new();
@@ -474,6 +558,35 @@ pub fn content_to_markdown(
             Ok(Event::Start(e)) if e.name().as_ref() == b"text:tracked-changes" => {
                 w.changes.declare(&mut reader)?;
             }
+            // Read here, whole, as tracked changes are.
+            Ok(Event::Start(e)) if e.name().as_ref() == b"office:annotation" => {
+                w.comment(&mut reader)?;
+            }
+            Ok(Event::Start(e)) if e.name().as_ref() == b"office:binary-data" => {
+                let end = e.to_end().into_owned();
+                let data = reader
+                    .read_text(end.name())
+                    .map_err(|e| format!("ODF content.xml is malformed at byte {pos}: {e}"))?;
+                w.inline_picture(&data);
+            }
+            Ok(Event::Start(e))
+                if matches!(
+                    e.name().as_ref(),
+                    b"presentation:header-decl"
+                        | b"presentation:footer-decl"
+                        | b"presentation:date-time-decl"
+                ) =>
+            {
+                let header = e.name().as_ref() == b"presentation:header-decl";
+                let text = read_element(&mut reader)?.text;
+                if !text.is_empty() {
+                    let to = match header {
+                        true => &mut w.extras.headers,
+                        false => &mut w.extras.footers,
+                    };
+                    to.push(text);
+                }
+            }
             Ok(Event::Start(e)) => {
                 depth += 1;
                 let name = e.name();
@@ -486,25 +599,10 @@ pub fn content_to_markdown(
                             .and_then(|s| s.parse::<u8>().ok())
                             .or(Some(1))
                     }
-                    // An image contributes nothing to the text otherwise, so a
-                    // reader cannot tell one was there. Same `[Image]`
-                    // placeholder docx, pptx and Markdown already emit. (#53)
-                    b"image" => {
-                        // Emit a real Markdown image reference, not a literal
-                        // "[Image]". The Markdown chunker strips `[` and `]` as
-                        // link syntax, so a bare placeholder arrives as the word
-                        // "Image"; `![](…)` is converted to `[Image]` by the
-                        // stripper itself and survives intact. It also makes
-                        // get_markdown correct, and points at the hashed key the
-                        // caller gets back from list_images. (#53)
-                        let href = attr(&e, b"xlink:href").unwrap_or_default();
-                        let base = href.rsplit('/').next().unwrap_or(&href).to_string();
-                        let name = w.image_names.get(&base).cloned().unwrap_or(base);
-                        w.image = Some((w.blocks.len(), name.clone()));
-                        w.blocks.push(format!("![]({name})"));
-                    }
+                    b"image" => w.image(&e),
                     b"frame" => {
                         w.in_frame = true;
+                        w.framed_table = false;
                         w.image = None;
                         w.description.clear();
                     }
@@ -523,7 +621,10 @@ pub fn content_to_markdown(
                         w.ordered_stack.push(ordered);
                     }
                     b"list-item" => w.in_list_item = true,
-                    b"table" => w.tables.push(TableState::default()),
+                    b"table" => {
+                        w.framed_table |= w.in_frame;
+                        w.tables.push(TableState::default());
+                    }
                     b"table-row" => {
                         if let Some(t) = w.tables.last_mut() {
                             t.current_row = Vec::new();
@@ -565,6 +666,7 @@ pub fn content_to_markdown(
                         let alt = collapse_ws(&w.description);
                         w.description.clear();
                         w.in_frame = false;
+                        w.framed_table = false;
                         match w.image.take() {
                             Some((at, name)) if !alt.is_empty() => {
                                 w.blocks[at] = format!("![{}]({name})", mark(&alt));
@@ -621,6 +723,7 @@ pub fn content_to_markdown(
             Ok(Event::Empty(e)) => match local(e.name().as_ref()) {
                 b"tab" | b"s" => w.push_text(" "),
                 b"line-break" => w.push_text("\n"),
+                b"image" => w.image(&e),
                 name @ (b"change" | b"change-start" | b"change-end") => w.changes.mark(name, &e),
                 // An empty ODF cell is written `<table:table-cell/>`, which
                 // quick-xml reports as Empty, not Start+End — so it never
@@ -665,9 +768,14 @@ pub fn content_to_markdown(
     w.blocks.append(&mut w.notes);
 
     let changes = offsets(&w.blocks, std::mem::take(&mut w.changes).finish());
+    let mut extras = w.extras;
+    extras.comments = offsets(&w.blocks, extras.comments);
     Ok((
-        settle(&join_blocks(&w.blocks)).trim().to_string(),
-        w.slide_count,
-        changes,
+        (
+            settle(&join_blocks(&w.blocks)).trim().to_string(),
+            w.slide_count,
+            changes,
+        ),
+        extras,
     ))
 }

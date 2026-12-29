@@ -140,7 +140,7 @@ pub(super) fn running(parts: &[HeaderFooter]) -> Option<String> {
         .map(|h| h.text.clone())
 }
 
-pub(super) fn comment_lines(
+pub(crate) fn comment_lines(
     comments: &[crate::document::Comment],
 ) -> Vec<(Option<String>, String)> {
     comments
@@ -150,7 +150,7 @@ pub(super) fn comment_lines(
 }
 
 /// Markdown's header (or footer) line: every one, in document order, deduped.
-pub(super) fn header_line(headers: &[HeaderFooter]) -> String {
+pub(crate) fn header_line(headers: &[HeaderFooter]) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for h in headers {
         if !parts.contains(&h.text.as_str()) {

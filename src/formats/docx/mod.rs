@@ -36,6 +36,8 @@ use crate::formats::ooxml_runs as runs;
 mod sections;
 mod source;
 mod to_markdown;
+pub(crate) use source::{comment_lines, header_line};
+pub(crate) use to_markdown::with_surrounds;
 mod xml_text;
 
 use std::fs;

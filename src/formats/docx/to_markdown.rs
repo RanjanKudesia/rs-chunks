@@ -298,22 +298,31 @@ pub(super) fn markdown_from_source(src: &Source) -> String {
     let body = blocks_to_markdown(&src.blocks, &src.aux, &mut |_, alt| {
         format!("{}\n\n", image_placeholder(alt))
     });
-    with_surrounds(&src.aux, body)
+    surround(&src.aux, body)
+}
+
+fn surround(aux: &Aux, body: String) -> String {
+    with_surrounds(&aux.md_header, &aux.md_footer, &aux.md_comments, body)
 }
 
 /// The body between what stands around it: the header line above; below, the
 /// footer line and then each comment with its author.
-fn with_surrounds(aux: &Aux, body: String) -> String {
+pub(crate) fn with_surrounds(
+    header: &str,
+    footer: &str,
+    comments: &[(Option<String>, String)],
+    body: String,
+) -> String {
     let quote = |line: &str| (!line.is_empty()).then(|| format!("> {line}"));
-    let comments = aux.md_comments.iter().filter_map(|(author, text)| {
+    let comments = comments.iter().filter_map(|(author, text)| {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let by = author.as_ref().map_or(String::new(), |a| format!(" ({a})"));
         (!text.is_empty()).then(|| format!("> **Comment{by}:** {text}"))
     });
-    quote(&aux.md_header)
+    quote(header)
         .into_iter()
         .chain((!body.is_empty()).then_some(body))
-        .chain(quote(&aux.md_footer))
+        .chain(quote(footer))
         .chain(comments)
         .collect::<Vec<_>>()
         .join("\n\n")
@@ -344,5 +353,5 @@ pub(super) fn to_markdown_with_images(
             None => format!("{}\n\n", image_placeholder(alt)),
         }
     });
-    Ok((with_surrounds(&src.aux, body), image_out))
+    Ok((surround(&src.aux, body), image_out))
 }

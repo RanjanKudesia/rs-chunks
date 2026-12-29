@@ -1001,8 +1001,10 @@ pub fn render_markdown(json: &str) -> Result<String> {
             "epub" => Ok(formats::epub::markdown_from_document(&doc)),
             "md" => Ok(formats::md::markdown_from_document(&doc)),
             "txt" => Ok(formats::txt::markdown_from_document(&doc)),
-            "eml" | "mbox" | "msg" | "odt" | "odp" | "rtf" | "ipynb" | "json" | "jsonl"
-            | "ndjson" => Ok(formats::md::lower::body(&doc.blocks)),
+            "eml" | "mbox" | "msg" | "rtf" | "ipynb" | "json" | "jsonl" | "ndjson" => {
+                Ok(formats::md::lower::body(&doc.blocks))
+            }
+            "odt" | "odp" => Ok(formats::odf::markdown_from_document(&doc)),
             "doc" | "ppt" => Ok(formats::doc::markdown_from_document(&doc)),
             other => Err(unsupported_document(other)),
         }
