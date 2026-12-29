@@ -63,6 +63,14 @@ impl MdList {
         let indent = self.open.last().map_or(0, |&(_, col)| col);
         format!("{}{text}\n", " ".repeat(indent))
     }
+
+    /// One more paragraph of the last item at `level`, after any list in it.
+    pub(crate) fn paragraph(&mut self, level: u8, text: &str) -> String {
+        while self.open.last().is_some_and(|&(l, _)| l > level) {
+            self.open.pop();
+        }
+        format!("\n{}", self.continuation(text))
+    }
 }
 
 /// Reads the number back out of each marker of one list, `"12."`, `"c)"` or

@@ -257,7 +257,7 @@ fn a_nested_list_keeps_its_levels() {
     };
     let got: Vec<(u32, &str)> = items.iter().map(|i| (i.level, i.text.as_str())).collect();
     assert_eq!(got, [(0, "a"), (1, "b"), (2, "c"), (0, "tail"), (0, "d")]);
-    assert_eq!(md, "1. a\n   - b\n     - c\n- tail\n2. d");
+    assert_eq!(md, "1. a\n   - b\n     - c\n\n   tail\n2. d");
     assert_eq!(chunks[0].content, "1. a\n  b\n    c\ntail\n2. d");
     assert_eq!(chunks_rs::formats::html::markdown_from_document(&again), md);
 }

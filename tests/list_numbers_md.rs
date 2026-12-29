@@ -264,3 +264,10 @@ fn huge_and_hostile_lists_are_quick() {
     }
     assert!(started.elapsed().as_secs() < 30);
 }
+
+#[test]
+fn a_second_paragraph_stays_in_its_numbered_item() {
+    let html = "<ol><li><p>one</p><ul><li>dot</li></ul><p>more</p></li><li>two</li></ol>";
+    let md = chunks_rs::get_markdown_from_bytes(html.as_bytes(), "a.html").unwrap();
+    assert_eq!(md.trim(), "1. one\n   - dot\n\n   more\n2. two");
+}
