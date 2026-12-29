@@ -194,7 +194,8 @@ impl Out {
         }
     }
 
-    pub fn len(&self) -> usize {
+    /// Bytes written so far.
+    pub fn written(&self) -> usize {
         self.text.len()
     }
 

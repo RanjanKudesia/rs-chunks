@@ -649,7 +649,7 @@ fn handle_control_word(
                 } else if word == b"sect" {
                     // A section starts a new page unless its `\sbk…` says not.
                     ctx.out.page_break(true);
-                    ctx.section_break = Some(ctx.out.len());
+                    ctx.section_break = Some(ctx.out.written());
                 }
                 requeue_heading(ctx);
             }
@@ -659,7 +659,7 @@ fn handle_control_word(
                 ctx.out.undo_page_break(at);
             }
         }
-        b"pagebb" if !top.skip && num != Some(0) && ctx.out.len() > 0 => {
+        b"pagebb" if !top.skip && num != Some(0) && ctx.out.written() > 0 => {
             flush_raw(raw, &top, ctx);
             ctx.out.page_break(false);
         }

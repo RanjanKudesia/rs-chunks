@@ -54,8 +54,12 @@ pub(super) struct TableState {
     pub(super) cell_refs: Vec<super::notes::CellRef>,
     /// The cells that refer to notes, as `(row, column, text with a mark at
     /// each reference, the notes in the marks' order)`.
-    pub(super) marked: Vec<(usize, usize, String, Vec<(bool, String)>)>,
+    pub(super) marked: Vec<MarkedCell>,
 }
+
+/// A cell that refers to notes: row, column, its text with a mark at each
+/// reference, and the notes in the marks' order.
+pub(super) type MarkedCell = (usize, usize, String, Vec<(bool, String)>);
 
 impl TableState {
     /// The most columns a span can cover here.

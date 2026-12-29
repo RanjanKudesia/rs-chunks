@@ -163,7 +163,7 @@ impl TableState {
             // A covered cell holds nothing. Where one does (or two spans
             // overlap) the cells are left as they are.
             let mut places = Vec::new();
-            for r in row..row + rows {
+            for (r, cells) in grid.iter().enumerate().skip(row).take(rows) {
                 for c in col..col + cols {
                     if (r, c) == (row, col) {
                         continue;
@@ -172,7 +172,7 @@ impl TableState {
                     if repeated("", budget).is_none() {
                         break 'spans;
                     }
-                    if grid[r].get(c).is_none_or(|t| !t.is_empty()) || covered.contains(&(r, c)) {
+                    if cells.get(c).is_none_or(|t| !t.is_empty()) || covered.contains(&(r, c)) {
                         places.clear();
                         continue 'spans;
                     }

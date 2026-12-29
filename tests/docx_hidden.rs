@@ -148,8 +148,7 @@ fn hidden_text_is_marked_outside_the_body_too() {
         assert_eq!(notes[key][0]["hidden"], true, "{key}: {notes}");
     }
     assert_eq!(doc["blocks"][0]["rows"][0]["cells"][0]["hidden"], true);
-    let chunks =
-        chunks_rs::get_chunks_from_bytes(&data, "a.docx", "default", 3, 1, 3, 15).unwrap();
+    let chunks = chunks_rs::get_chunks_from_bytes(&data, "a.docx", "default", 3, 1, 3, 15).unwrap();
     for c in &chunks {
         assert_eq!(c.metadata["has_hidden_text"], true, "{c:?}");
     }

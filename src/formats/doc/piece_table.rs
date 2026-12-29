@@ -321,7 +321,10 @@ pub(super) fn reconstruct_without(
     marks: &[(u32, String)],
 ) -> ReconstructedText {
     // Room for one byte a character, which all but a mangled table stays in.
-    let chars: usize = pieces.iter().map(|p| (p.cp_end - p.cp_start) as usize).sum();
+    let chars: usize = pieces
+        .iter()
+        .map(|p| (p.cp_end - p.cp_start) as usize)
+        .sum();
     let chars = chars.min(word_doc.len());
     let mut text = String::with_capacity(chars);
     let mut cp_to_byte = Vec::with_capacity(chars);
