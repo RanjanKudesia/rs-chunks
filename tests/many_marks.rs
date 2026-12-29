@@ -421,3 +421,16 @@ fn a_long_language_name_in_a_notebook() {
     );
     stays_small("a.ipynb", data.as_bytes(), &["default"], 64 << 20);
 }
+
+#[test]
+fn a_docx_whose_links_cannot_be_read_still_gives_its_text() {
+    let rels = " ".repeat(11 << 20);
+    let data = docx_of(
+        "<w:p><w:r><w:t>Body</w:t></w:r></w:p>",
+        ("word/_rels/document.xml.rels", &rels),
+    );
+    let json = chunks_rs::get_json_from_bytes(&data, "a.docx").unwrap();
+    assert!(json.contains("Body"));
+    let chunks = chunks_rs::get_chunks_from_bytes(&data, "a.docx", "semantic", 3, 1, 3, 15);
+    assert_eq!(chunks.unwrap()[0].content, "Body");
+}

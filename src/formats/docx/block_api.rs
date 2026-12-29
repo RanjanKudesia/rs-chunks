@@ -302,7 +302,9 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     let links = match rich || numbered {
         true => {
             let (_, rels) = super::images_rels::rels_path(main_part);
-            super::docx_aux::read_zip_entry(archive, &rels, MAX_NUMBERING_BYTES)?
+            super::docx_aux::read_zip_entry(archive, &rels, MAX_NUMBERING_BYTES)
+                .ok()
+                .flatten()
                 .as_deref()
                 .map(super::to_markdown::parse_rels_xml)
                 .unwrap_or_default()
