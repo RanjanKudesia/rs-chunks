@@ -320,6 +320,7 @@ mod span_tests {
                 kind: None,
                 colspan: u32::MAX,
                 rowspan: u32::MAX,
+                value: None,
                 blocks: Vec::new(),
             }],
             header: false,

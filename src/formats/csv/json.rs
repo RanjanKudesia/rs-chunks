@@ -28,6 +28,7 @@ pub(crate) fn document_from_bytes(data: &[u8], delimiter: Option<u8>) -> Result<
                         kind: None,
                         colspan: 1,
                         rowspan: 1,
+                        value: None,
                         blocks: Vec::new(),
                     })
                     .collect(),

@@ -67,6 +67,7 @@ pub(super) fn build(
                 blocks.push(b);
             }
             cells.push(Cell {
+                value: None,
                 text: c.text.clone(),
                 kind: None,
                 colspan: c.colspan.max(1),

@@ -12,6 +12,7 @@
 
 use calamine::{Data, Range, Reader};
 
+use super::cell_formats::Raw;
 use super::common::{
     get_named_table_names_for_sheet, get_ods_named_ranges_for_sheet, open_spreadsheet_from_bytes,
     read_worksheet_range, OdsNamedRange,
@@ -29,6 +30,8 @@ pub(crate) struct Needs {
     pub table_names: bool,
     /// `page_aware`: `_xlnm.Print_Area`.
     pub print_areas: bool,
+    /// The JSON document: the plain numbers behind formatted ones.
+    pub numbers: bool,
 }
 
 /// One grid the modes read: a sheet, or, for a JSON document that holds
@@ -50,6 +53,8 @@ pub(crate) struct BookSheet {
     /// `_xlnm.Print_Area`, when the sheet has one.
     pub print_areas: Option<Vec<(usize, usize, usize, usize)>>,
     pub hidden: Hidden,
+    /// The plain text of each number `range` shows formatted.
+    pub numbers: Raw,
 }
 
 pub(crate) struct Book {
@@ -66,7 +71,7 @@ impl Book {
             Default::default()
         };
         let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
-        let mut budget = super::grid::GridBudget::default();
+        let mut budget = super::grid::GridBudget::new(data, &workbook);
         let names = workbook.sheet_names().to_vec();
         let mut hidden = super::hidden::read(data, ext, workbook.sheets_metadata()).into_iter();
         let mut archive = if needs.tables {
@@ -81,29 +86,34 @@ impl Book {
         let sheets = names
             .iter()
             .enumerate()
-            .map(|(i, name)| BookSheet {
-                index: i,
-                name: name.clone(),
-                table_id: i,
-                range: read_worksheet_range(&mut workbook, name, &mut budget),
-                tables: match (&mut archive, ext == "ods") {
-                    (Some(a), false) => {
-                        super::table_region::read_named_tables_for_sheet(a, i + 1, name)
-                    }
-                    _ => Ok(Vec::new()),
-                },
-                ods_ranges: match &content {
-                    Ok(Some(c)) => Ok(get_ods_named_ranges_for_sheet(c, name)),
-                    Ok(None) => Ok(Vec::new()),
-                    Err(e) => Err(e.clone()),
-                },
-                table_names: if needs.table_names {
-                    get_named_table_names_for_sheet(data, ext, i + 1, name)
-                } else {
-                    Ok(Vec::new())
-                },
-                print_areas: print_areas.remove(&i),
-                hidden: hidden.next().unwrap_or_default(),
+            .map(|(i, name)| {
+                budget.raw = needs.numbers.then(Raw::new);
+                let range = read_worksheet_range(&mut workbook, name, &mut budget);
+                BookSheet {
+                    index: i,
+                    name: name.clone(),
+                    table_id: i,
+                    range,
+                    numbers: budget.raw.take().unwrap_or_default(),
+                    tables: match (&mut archive, ext == "ods") {
+                        (Some(a), false) => {
+                            super::table_region::read_named_tables_for_sheet(a, i + 1, name)
+                        }
+                        _ => Ok(Vec::new()),
+                    },
+                    ods_ranges: match &content {
+                        Ok(Some(c)) => Ok(get_ods_named_ranges_for_sheet(c, name)),
+                        Ok(None) => Ok(Vec::new()),
+                        Err(e) => Err(e.clone()),
+                    },
+                    table_names: if needs.table_names {
+                        get_named_table_names_for_sheet(data, ext, i + 1, name)
+                    } else {
+                        Ok(Vec::new())
+                    },
+                    print_areas: print_areas.remove(&i),
+                    hidden: hidden.next().unwrap_or_default(),
+                }
             })
             .collect();
         Ok(Book {

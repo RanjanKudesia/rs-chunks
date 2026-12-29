@@ -206,6 +206,7 @@ impl Builder {
                                     kind: None,
                                     colspan: c.grid_span.max(1),
                                     rowspan: c.row_span.max(1),
+                                    value: None,
                                     blocks: Vec::new(),
                                 })
                                 .collect(),
@@ -277,6 +278,7 @@ impl Builder {
                                 kind: None,
                                 colspan: 1,
                                 rowspan: 1,
+                                value: None,
                                 blocks: Vec::new(),
                             })
                             .collect(),
