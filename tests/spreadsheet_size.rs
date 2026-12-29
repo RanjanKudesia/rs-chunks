@@ -188,11 +188,11 @@ fn a_long_string_in_many_cells_counts_every_time() {
     let row = (1..=5_000)
         .map(|r| format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#))
         .collect::<String>();
-    assert!(refused(&xlsx(&[row], &text), "xlsx").contains("too large"));
+    assert!(refused(&xlsx(&[row], &text), "xlsx").contains("the cells' text"));
     let cell = format!(
         r#"<table:table table:name="S"><table:table-row table:number-rows-repeated="5000"><table:table-cell office:value-type="string"><text:p>{text}</text:p></table:table-cell></table:table-row></table:table>"#
     );
-    assert!(refused(&ods(&cell), "ods").contains("too large"));
+    assert!(refused(&ods(&cell), "ods").contains("the cells' text"));
 }
 
 #[test]
