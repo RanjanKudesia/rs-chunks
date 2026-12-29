@@ -114,10 +114,14 @@ where
     {
         return false;
     }
-    let mut below = rows[1..].iter().filter_map(|r| kind(&r.1));
-    below
-        .next()
-        .is_some_and(|first| below.any(|other| other != first))
+    // Truly mixed: no kind makes up more than two thirds of the values, so a
+    // table with a few odd ones (`absent` among scores) keeps its header.
+    let mut counts = [0usize; 3];
+    for found in rows[1..].iter().filter_map(|r| kind(&r.1)) {
+        counts[found as usize] += 1;
+    }
+    let most = counts.into_iter().max().unwrap_or(0);
+    most > 0 && most * 3 <= counts.iter().sum::<usize>() * 2
 }
 
 #[cfg(test)]
@@ -151,6 +155,8 @@ mod tests {
             "Name|Ann;Born|1990-01-01;Born|25",
             "Name|Ann|x;Born|1990-01-01;Paid|25",
             "Name|Ann",
+            "Product|Stock;Apple|5;Pear|out of stock;Fig|7;Kiwi|9;Lime|12",
+            "Student|Score;Ann|81;Bob|absent;Cy|67;Dee|90",
         ] {
             assert!(!form(table), "{table}");
         }
