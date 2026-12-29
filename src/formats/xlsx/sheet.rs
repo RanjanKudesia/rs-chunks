@@ -142,7 +142,7 @@ pub fn build_sheet_chunks(
                     "blocks": [sheet.table_id],
                     "row_count": row_count,
                     "col_count": col_count,
-                    "header_row": &headers,
+                    "header_row": crate::shared::header_row(&headers),
                     "has_named_tables": !table_names.is_empty(),
                     "named_tables": &table_names,
                     "chunk_index": chunk_index,

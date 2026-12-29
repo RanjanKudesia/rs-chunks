@@ -539,6 +539,12 @@ fn over_cap(text: &str) -> bool {
     text.len() > MAX_PART_CHARS && text.chars().count() > MAX_PART_CHARS
 }
 
+/// The column names `header_row` carries: the first 1,024 at most (`col_count`
+/// has the real number). Every chunk of a sheet holds its own copy.
+pub(crate) fn header_row(names: &[String]) -> &[String] {
+    &names[..names.len().min(1024)]
+}
+
 /// Bytes of column names, or of a category's value, that each part of a cut
 /// chunk may carry.
 const MAX_HEADER_BYTES: usize = 4 << 10;

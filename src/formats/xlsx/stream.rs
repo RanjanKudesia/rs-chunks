@@ -261,7 +261,7 @@ impl RowStreamState {
                     "sheet_name": sheet_name,
                     "sheet_index": sheet_index,
                     "row_index": first_row_index,
-                    "header_row": headers,
+                    "header_row": crate::shared::header_row(&headers),
                     "col_count": col_count,
                     "rows_per_chunk": rows_per_chunk,
                     "actual_row_count": actual_row_count,
@@ -377,7 +377,7 @@ impl SlidingWindowStreamState {
                     "window_index": window_index,
                     "start_row": start_row,
                     "end_row": end_row,
-                    "header_row": headers,
+                    "header_row": crate::shared::header_row(&headers),
                     "col_count": col_count,
                     "chunk_index": chunk_index,
             });

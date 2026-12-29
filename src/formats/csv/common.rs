@@ -193,19 +193,73 @@ fn row_label(headers: &[String], idx: usize) -> String {
 }
 
 pub fn serialize_row_kv(headers: &[String], row: &[String]) -> String {
-    let width = headers.len().max(row.len());
-    (0..width)
-        .map(|idx| {
-            format!(
-                "{}: {}",
-                row_label(headers, idx),
-                row.get(idx).cloned().unwrap_or_default()
-            )
+    kv_row(headers, row, &mut { usize::MAX })
+}
+
+/// Bytes that may be written, over one file, to fill short rows out to its
+/// columns: without a limit, a wide header over many short rows is columns
+/// times rows of output.
+pub(crate) const PAD_BYTES: usize = 16 << 20;
+
+/// `row` as `label: value` entries, then empty ones for the columns it lacks
+/// while `pad` bytes are left.
+fn kv_row(headers: &[String], row: &[String], pad: &mut usize) -> String {
+    let mut entries: Vec<String> = row
+        .iter()
+        .enumerate()
+        .map(|(idx, value)| format!("{}: {value}", row_label(headers, idx)))
+        .collect();
+    for idx in row.len()..headers.len() {
+        let entry = format!("{}: ", row_label(headers, idx));
+        // With the " | " before it.
+        let Some(left) = pad.checked_sub(entry.len() + 3) else {
+            break;
+        };
+        *pad = left;
+        entries.push(entry);
+    }
+    entries.join(" | ")
+}
+
+/// The rows of one chunk as text.
+pub(crate) fn rows_text(
+    headers: &[String],
+    rows: &[Vec<String>],
+    include_headers: bool,
+    pad: &mut usize,
+) -> String {
+    rows.iter()
+        .map(|row| {
+            if include_headers {
+                kv_row(headers, row, pad)
+            } else {
+                serialize_row_values(row)
+            }
         })
         .collect::<Vec<_>>()
-        .join(" | ")
+        .join("\n")
 }
 
 pub fn serialize_row_values(row: &[String]) -> String {
     row.join(" | ")
+}
+
+/// The records of `reader`, each as its cells. Not `Reader::records`: that
+/// copies the whole buffer of the widest record so far for every record after
+/// it, which is that width times the number of rows.
+pub(crate) fn cell_records<R: std::io::Read>(
+    mut reader: csv::Reader<R>,
+) -> impl Iterator<Item = csv::Result<Vec<String>>> {
+    let mut record = csv::StringRecord::new();
+    std::iter::from_fn(move || match reader.read_record(&mut record) {
+        Ok(false) => None,
+        Ok(true) => {
+            let cells = record.iter().map(str::to_string).collect();
+            if record.len() > 1024 || record.as_slice().len() > 64 << 10 {
+                record = csv::StringRecord::new();
+            }
+            Some(Ok(cells))
+        }
+        Err(err) => Some(Err(err)),
+    })
 }

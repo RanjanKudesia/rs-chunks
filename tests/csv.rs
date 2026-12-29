@@ -393,3 +393,59 @@ fn a_stray_quote_in_a_csv_keeps_every_later_row() {
     }
     assert!(start.elapsed().as_secs() < 60);
 }
+
+#[test]
+fn a_wide_header_is_bounded_in_metadata_padding_and_time() {
+    let both = |p: &str, mode: &str| {
+        let batch = csv::chunk(p, mode, 2, 3, 1, true, None, "auto", true).unwrap();
+        let streamed: Vec<_> = csv::stream(p, mode, 2, 3, 1, true, None, "auto", true)
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let text = |cs: &[chunks_rs::Chunk]| -> Vec<String> {
+            cs.iter().map(|c| c.content.clone()).collect()
+        };
+        assert_eq!(text(&batch), text(&streamed));
+        assert_eq!(batch[0].metadata, streamed[0].metadata);
+        batch
+    };
+
+    // `header_row` names 1,024 columns at most; `col_count` counts them all.
+    let header: Vec<String> = (0..1100).map(|i| format!("name_{i}")).collect();
+    let row = vec!["1"; 1100].join(",");
+    let p = temp(
+        "names.csv",
+        &format!("{}\n{row}\n{row}\n", header.join(",")),
+    );
+    for mode in ["row", "sliding_window"] {
+        let chunks = both(&p, mode);
+        let names = chunks[0].metadata["header_row"].as_array().unwrap();
+        assert_eq!(names.len(), 1024);
+        assert_eq!(chunks[0].metadata["col_count"], 1100);
+        let all: String = chunks.iter().map(|c| c.content.as_str()).collect();
+        assert!(all.contains("name_1099: 1"), "the text keeps every column");
+    }
+
+    // Short rows are filled out only so far, and not copied at the widest
+    // record's size: either would be columns times rows here.
+    let columns = 200_000;
+    let p = temp(
+        "pad.csv",
+        &format!("{}\n{}", "x,".repeat(columns), "7\n".repeat(5_000)),
+    );
+    let start = std::time::Instant::now();
+    let chunks = both(&p, "row");
+    let bytes: usize = chunks.iter().map(|c| c.content.len()).sum();
+    assert!(bytes < 32 << 20, "{bytes}");
+    let kept: usize = chunks
+        .iter()
+        .map(|c| c.content.matches(": 7").count())
+        .sum();
+    assert_eq!(kept, 5_000);
+    let markdown = csv::to_markdown(&p, None, "utf-8").unwrap();
+    assert!(markdown.len() < 32 << 20, "{}", markdown.len());
+    assert_eq!(markdown.matches("| 7 |").count(), 5_000);
+    let read = chunks_rs::formats::md::to_document_from_bytes(markdown.as_bytes()).unwrap();
+    assert!(serde_json::to_string(&read).unwrap().contains("\"7\""));
+    assert!(start.elapsed().as_secs() < 60);
+}

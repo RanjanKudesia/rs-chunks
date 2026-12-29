@@ -64,10 +64,13 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
     }
     headers = normalize_headers(headers, max_width);
 
+    // Cells are added while the padding budget lasts, at three bytes each; a
+    // row left short is still a row of the table.
+    let mut pad = super::common::PAD_BYTES;
     for row in &mut data_rows {
-        while row.len() < max_width {
-            row.push(String::new());
-        }
+        let more = max_width.saturating_sub(row.len()).min(pad / 3);
+        pad -= more * 3;
+        row.resize(row.len() + more, String::new());
     }
 
     if max_width == 0 {
@@ -89,7 +92,8 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
             .collect::<Vec<_>>()
             .join(" | ")
     );
-    let sep_line = format!("| {} |", vec!["---"; max_width].join(" | "));
+    // As many cells as the header has, or it is no table.
+    let sep_line = format!("| {} |", vec!["---"; headers.len()].join(" | "));
 
     let mut lines: Vec<String> = vec![header_line, sep_line];
     for row in &data_rows {

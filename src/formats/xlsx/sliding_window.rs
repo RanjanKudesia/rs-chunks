@@ -137,7 +137,7 @@ pub fn build_sliding_window_chunks(
                     "window_index": window_index,
                     "start_row": start_row,
                     "end_row": end_row,
-                    "header_row": headers,
+                    "header_row": crate::shared::header_row(&headers),
                     "col_count": col_count,
                     "chunk_index": chunk_index,
                 }),

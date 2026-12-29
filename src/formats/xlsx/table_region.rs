@@ -563,7 +563,7 @@ pub fn build_table_chunks(
                         "blocks": [sheet.table_id],
                         "table_name": table.name,
                         "is_named_table": table.is_named_table,
-                        "header_row": table.headers,
+                        "header_row": crate::shared::header_row(&table.headers),
                         "start_row": part_start_row,
                         "end_row": part_end_row,
                         "start_col": table.start_col,

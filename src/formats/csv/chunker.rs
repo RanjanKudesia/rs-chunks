@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::formats::xlsx::common::TITLE_SEARCH_ROWS;
 
-use super::common::{serialize_row_kv, serialize_row_values, CsvChunkRecord, CT_ROW_GROUP};
+use super::common::{rows_text, CsvChunkRecord, CT_ROW_GROUP, PAD_BYTES};
 
 pub(crate) fn normalize_headers(mut headers: Vec<String>, width: usize) -> Vec<String> {
     if headers.len() < width {
@@ -115,17 +115,14 @@ pub(crate) fn split_title(records: &[Vec<String>]) -> (String, usize) {
 /// held no records at all.
 pub(crate) type HeaderDecision = (Vec<String>, bool, Vec<Vec<String>>, String);
 
-pub(crate) fn read_header_with_lookahead<R: std::io::Read>(
-    records: &mut csv::StringRecordsIter<'_, R>,
+pub(crate) fn read_header_with_lookahead(
+    records: &mut impl Iterator<Item = csv::Result<Vec<String>>>,
     skip_empty_rows: bool,
 ) -> Result<Option<HeaderDecision>, String> {
-    let strings = |record: csv::StringRecord| record.iter().map(str::to_string).collect();
     let mut head: Vec<Vec<String>> = Vec::new();
     for record in records.by_ref().take(TITLE_SEARCH_ROWS + 1) {
         let what = if head.is_empty() { "header" } else { "row" };
-        head.push(strings(
-            record.map_err(|err| format!("Failed to read CSV {what}: {err}"))?,
-        ));
+        head.push(record.map_err(|err| format!("Failed to read CSV {what}: {err}"))?);
     }
     let (title, skip) = split_title(&head);
     let mut head = head.into_iter().skip(skip);
@@ -141,9 +138,7 @@ pub(crate) fn read_header_with_lookahead<R: std::io::Read>(
         let row: Vec<String> = match head.next() {
             Some(row) => row,
             None => match records.next() {
-                Some(record) => {
-                    strings(record.map_err(|err| format!("Failed to read CSV row: {err}"))?)
-                }
+                Some(record) => record.map_err(|err| format!("Failed to read CSV row: {err}"))?,
                 None => break,
             },
         };
@@ -215,19 +210,6 @@ pub(crate) fn prefix_title(title: &mut String, content: &mut String) {
     }
 }
 
-fn build_content(headers: &[String], rows: &[Vec<String>], include_headers: bool) -> String {
-    rows.iter()
-        .map(|row| {
-            if include_headers {
-                serialize_row_kv(headers, row)
-            } else {
-                serialize_row_values(row)
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn delimiter_str(delimiter: u8) -> String {
     char::from(delimiter).to_string()
 }
@@ -250,6 +232,7 @@ pub(crate) fn build_row_chunks(
     let mut chunks = Vec::new();
     let mut row_start = 1usize;
     let mut headers = headers;
+    let mut pad = PAD_BYTES;
 
     for (chunk_index, group) in data_rows.chunks(rows_per_chunk).enumerate() {
         let row_count = group.len();
@@ -260,7 +243,7 @@ pub(crate) fn build_row_chunks(
         if widest > headers.len() {
             headers = normalize_headers(headers, widest);
         }
-        let mut content = build_content(&headers, group, include_headers);
+        let mut content = rows_text(&headers, group, include_headers, &mut pad);
         prefix_title(&mut title, &mut content);
         chunks.push(CsvChunkRecord {
             content,
@@ -270,7 +253,7 @@ pub(crate) fn build_row_chunks(
                 "row_end": row_end,
                 "row_count": row_count,
                 "col_count": headers.len(),
-                "header_row": headers,
+                "header_row": crate::shared::header_row(&headers),
                 "has_header": has_header,
                 "delimiter_detected": delimiter_str(delimiter),
                 "encoding": encoding.to_ascii_lowercase(),
