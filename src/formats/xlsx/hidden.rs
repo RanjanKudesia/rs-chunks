@@ -419,12 +419,26 @@ struct OdsAt {
     note: Option<comments::Odf>,
     notes: Option<Vec<Vec<comments::Raw>>>,
     note_count: usize,
+    /// Where in this window a CDATA section ends: a `<` before it is text.
+    cdata_end: usize,
 }
 
 impl OdsAt {
     fn tags(&mut self, xml: &[u8], names: &[String], out: &mut [Hidden]) {
+        self.cdata_end = 0;
         for at in find(xml, b"<") {
+            if at < self.cdata_end {
+                continue;
+            }
             let rest = &xml[at + 1..];
+            if let (Some(note), Some(data)) = (&mut self.note, rest.strip_prefix(b"![CDATA[")) {
+                let end = find(data, b"]]>").next().unwrap_or(data.len());
+                let after = data.get(end + 3..).unwrap_or_default();
+                let after = after.split(|&b| b == b'<').next().unwrap_or_default();
+                note.cdata(&data[..end], after);
+                self.cdata_end = at + b"<![CDATA[".len() + end;
+                continue;
+            }
             if self.notes.is_some() && self.annotation(&xml[at..]) {
                 continue;
             }
@@ -530,20 +544,35 @@ impl OdsAt {
 }
 
 impl OdsAt {
+    fn end_note(&mut self) {
+        if let (Some(note), Some(sheet), Some(notes)) =
+            (self.note.take(), self.sheet, &mut self.notes)
+        {
+            if self.note_count < 10_000 {
+                self.note_count += 1;
+                notes[sheet].push(note.finish());
+            }
+        }
+    }
+
     /// Whether the tag at the start of `xml` belongs to an annotation, which
     /// is read into the sheet's notes.
     fn annotation(&mut self, xml: &[u8]) -> bool {
         let rest = &xml[1..];
         if rest.starts_with(b"/office:annotation>") {
-            if let (Some(note), Some(sheet), Some(notes)) =
-                (self.note.take(), self.sheet, &mut self.notes)
-            {
-                if self.note_count < 10_000 {
-                    self.note_count += 1;
-                    notes[sheet].push(note.finish());
-                }
-            }
+            self.end_note();
             return true;
+        }
+        // An annotation left open ends with its cell, row or sheet.
+        const ENDS: [&[u8]; 4] = [
+            b"/table:table-cell>",
+            b"/table:covered-table-cell>",
+            b"/table:table-row>",
+            b"/table:table>",
+        ];
+        if ENDS.iter().any(|end| rest.starts_with(end)) {
+            self.end_note();
+            return false;
         }
         let end = tag_end(xml);
         let name_end = rest
@@ -563,6 +592,9 @@ impl OdsAt {
             true => tag(xml, 0).map(|t| t.1).unwrap_or_default(),
             false => Vec::new(),
         };
+        if starts && xml[..end].ends_with(b"/") {
+            return true; // `<office:annotation/>` says nothing.
+        }
         if starts {
             // Annotations of drawings and nested tables have no cell.
             if self.depth == 1 {
@@ -764,6 +796,23 @@ mod tests {
         xlsb(&bin[..], &mut hidden);
         assert_eq!(hidden.rows, [(2, 2)]);
         assert_eq!(hidden.column_names(), ["B:C"]);
+    }
+
+    #[test]
+    fn an_annotation_never_swallows_the_rest_of_the_part() {
+        // Self-closing, then one with no end tag; CDATA with a tag in it.
+        let xml = br#"<table:table table:name="S"><table:table-row><table:table-cell><office:annotation/></table:table-cell><table:table-cell><office:annotation><text:p>open<![CDATA[ <a> ]]>end</text:p></table:table-cell></table:table-row><table:table-row table:visibility="collapse"><table:table-cell table:number-columns-spanned="2"/></table:table-row></table:table>"#;
+        let mut out = [Hidden::default()];
+        ods(
+            &xml[..],
+            &["S".into()],
+            &mut out,
+            Some(&mut Limits::default()),
+        );
+        assert_eq!(out[0].merged, [(1, 0, 1, 1)]);
+        assert_eq!(out[0].rows, [(1, 1)]);
+        let texts: Vec<&str> = out[0].comments.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["open <a> end"]);
     }
 
     #[test]
