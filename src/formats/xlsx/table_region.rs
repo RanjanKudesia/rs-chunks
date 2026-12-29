@@ -186,7 +186,7 @@ fn get_row_values(row: &[Data], base_col: usize, start_col: usize, end_col: usiz
 }
 
 fn split_lines_by_max_chars(
-    lines: &[(usize, String)],
+    lines: Vec<(usize, String)>,
     max_chunk_chars: usize,
     reserved: usize,
 ) -> Vec<Vec<(usize, String)>> {
@@ -204,10 +204,10 @@ fn split_lines_by_max_chars(
         let proposed = current_len + sep_len + line_len;
         if !current.is_empty() && proposed > max_chunk_chars {
             parts.push(current);
-            current = vec![(*row_index, line.clone())];
+            current = vec![(row_index, line)];
             current_len = line_len;
         } else {
-            current.push((*row_index, line.clone()));
+            current.push((row_index, line));
             current_len = proposed;
         }
     }
@@ -535,8 +535,9 @@ pub fn build_table_chunks(
                 continue;
             }
 
+            // By value: a copy would hold every row's text a second time.
             let split_parts =
-                split_lines_by_max_chars(&row_lines, max_chunk_chars, title.reserved());
+                split_lines_by_max_chars(row_lines, max_chunk_chars, title.reserved());
             let is_split = split_parts.len() > 1;
             for (split_part, part_rows) in split_parts.into_iter().enumerate() {
                 if part_rows.is_empty() {
