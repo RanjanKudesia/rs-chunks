@@ -106,6 +106,12 @@ fn pictures_of_nested_messages_get_their_own_names() {
     let (_, images) = msg::to_markdown_with_images_from_bytes(&bytes).unwrap();
     let images: Vec<(&str, &[u8])> = images.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
     assert_eq!(images.len(), 2, "{images:?}");
-    assert!(images.contains(&("image001.png", &b"one"[..])), "{images:?}");
-    assert!(images.contains(&("image001-2.png", &b"two"[..])), "{images:?}");
+    assert!(
+        images.contains(&("image001.png", &b"one"[..])),
+        "{images:?}"
+    );
+    assert!(
+        images.contains(&("image001-2.png", &b"two"[..])),
+        "{images:?}"
+    );
 }

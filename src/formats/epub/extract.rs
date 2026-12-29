@@ -4,9 +4,7 @@
 use serde_json::json;
 
 use super::package::EpubPackage;
-use crate::formats::html::common::{
-    parse_page, ChunkRecordInput, HtmlBlock, HtmlBlockType,
-};
+use crate::formats::html::common::{parse_page, ChunkRecordInput, HtmlBlock, HtmlBlockType};
 use crate::formats::html::to_markdown::blocks_to_markdown;
 use crate::formats::html::{blocks_of, number, records_from_blocks};
 

@@ -908,9 +908,8 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
                 normalize_inline_text(&strip_tags(&inner, |_| true))
             };
             // A definition is a list item: marks alone are its text.
-            let noise = || {
-                is_noise_text(&text) && !matches!(tag, "dd" | "dt") && !holds_code(&inner)
-            };
+            let noise =
+                || is_noise_text(&text) && !matches!(tag, "dd" | "dt") && !holds_code(&inner);
             if text.is_empty() || noise() {
                 None
             } else {
@@ -1534,7 +1533,10 @@ pub fn parse_page(input: &str) -> Vec<HtmlBlock> {
     }
     let shown = unshown(&cleaned, true);
     let fallback = parse_html_blocks(&shown);
-    if fallback.iter().any(|b| b.block_type != HtmlBlockType::Image) {
+    if fallback
+        .iter()
+        .any(|b| b.block_type != HtmlBlockType::Image)
+    {
         fallback
     } else {
         blocks
