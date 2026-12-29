@@ -216,3 +216,38 @@ fn a_picture_placed_over_and_over_is_unpacked_once() {
         assert!(started.elapsed().as_secs() < 5, "{mode}");
     }
 }
+
+/// A one-sheet workbook holding these rows and shared strings.
+fn workbook(rows: &str, strings: &str) -> Vec<u8> {
+    let rel = |id: &str, kind: &str, target: &str| {
+        format!(
+            r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{target}"/>"#
+        )
+    };
+    let rels = format!(
+        "<Relationships>{}{}</Relationships>",
+        rel("r1", "worksheet", "worksheets/sheet1.xml"),
+        rel("r2", "sharedStrings", "sharedStrings.xml")
+    );
+    let book = r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" sheetId="1" r:id="r1"/></sheets></workbook>"#;
+    let sheet = format!("<worksheet><sheetData>{rows}</sheetData></worksheet>");
+    let shared = format!("<sst>{strings}</sst>");
+    zip_of(&[
+        ("xl/workbook.xml", book.as_bytes()),
+        ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
+        ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ("xl/sharedStrings.xml", shared.as_bytes()),
+    ])
+}
+
+#[test]
+fn a_sparse_sheet_is_written_as_its_whole_grid() {
+    let data = workbook(
+        r#"<row r="1"><c r="A1"><v>1</v></c></row><row r="3"><c r="C3"><v>2</v></c></row>"#,
+        "",
+    );
+    assert_eq!(
+        engine::get_markdown_from_bytes(&data, "a.xlsx").unwrap(),
+        "## S\n\n| 1 |  |  |\n| --- | --- | --- |\n|  |  |  |\n|  |  | 2 |"
+    );
+}
