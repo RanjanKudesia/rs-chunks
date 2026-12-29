@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "rs-chunks"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "base64",
  "calamine",

@@ -14,6 +14,8 @@ Earlier history is in the git log.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-30
+
 Page keys and chunk text change in some formats, so re-index your documents.
 
 ### Page numbers
