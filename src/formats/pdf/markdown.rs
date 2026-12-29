@@ -7,7 +7,7 @@
 //! while italic only survives when it covers a whole block (a note, a caption).
 
 use crate::formats::md::common::is_list_item_line;
-use crate::formats::md::inline::{literal, mark, settle};
+use crate::formats::md::inline::{literal, mark, plain_lines, settle};
 use crate::formats::md::origins::Assembled;
 
 use super::blocks::Block;
@@ -53,7 +53,12 @@ fn separator(above: &str, below: &str) -> &'static str {
 pub(crate) fn part(item: &Item) -> String {
     match item {
         Item::Image(name) => format!("![]({name})"),
-        Item::Text(text) => literal(text),
+        Item::Text(text) => plain_lines(&literal(text)).into_owned(),
+        // A paragraph is the page's text; headings, items and tables are
+        // markdown written here.
+        Item::Block(block @ Block::Paragraph { .. }) => {
+            plain_lines(&settle(&render(block))).into_owned()
+        }
         Item::Block(block) => settle(&render(block)),
     }
 }

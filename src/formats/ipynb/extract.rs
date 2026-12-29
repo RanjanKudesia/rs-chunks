@@ -10,6 +10,7 @@ use base64::Engine;
 use serde_json::Value;
 
 use crate::formats::html::to_markdown::html_to_markdown_str;
+use crate::formats::md::inline::plain_lines;
 
 /// Cap on the base64 text of a single embedded image.
 const MAX_IMAGE_B64_BYTES: usize = 64 * 1024 * 1024;
@@ -215,7 +216,7 @@ pub fn extract(bytes: &[u8]) -> Result<IpynbDoc, String> {
             _ => {
                 // raw / unknown — include as plain text.
                 if !source.trim().is_empty() {
-                    md.push_str(source.trim_end());
+                    md.push_str(&plain_lines(source.trim_end()));
                     md.push_str("\n\n");
                 }
             }

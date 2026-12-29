@@ -5,6 +5,7 @@
 //! `a < b`, a lone backtick. One deliberate leniency: emphasis may close
 //! against a letter (`**标题：**内容`, `**Note:**text`), as people write it.
 
+use super::common::{closes_fence, fence_opened};
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -589,6 +590,133 @@ pub(crate) fn escape_block_start(text: &str) -> Cow<'_, str> {
         })
         .collect();
     lines.join("\n").into()
+}
+
+/// Plain text put into a markdown document, escaped only where a line start
+/// would be eaten or misread: a `#` that reads as a heading, a number that is
+/// not part of a list counted from 1 one by one, and a line of `-` or `=`
+/// under text, which would make a heading of it. Quotes and bullet lists stay
+/// what they look like.
+pub(crate) fn plain_lines(text: &str) -> Cow<'_, str> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    // The byte of each line to put a backslash before.
+    let mut escapes: Vec<Option<usize>> = vec![None; lines.len()];
+    // Numbered lists still open, the deepest last.
+    let mut runs: Vec<Numbered> = Vec::new();
+    let mut fence = None;
+    let (mut blank, mut under_text) = (false, false);
+    for (i, line) in lines.iter().enumerate() {
+        let rest = line.trim_start_matches([' ', '\t']);
+        let indent = line.len() - rest.len();
+        let body = rest.trim_end();
+        if let Some(open) = fence {
+            if closes_fence(body, open) {
+                fence = None;
+            }
+            continue;
+        }
+        fence = fence_opened(body);
+        if body.is_empty() {
+            (blank, under_text) = (true, false);
+            continue;
+        }
+        let digits = body.len() - body.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let mut after = body[digits..].chars();
+        let delimiter = after.next().filter(|c| matches!(c, '.' | ')'));
+        let number = body[..digits.min(9)].parse::<u32>().ok();
+        match (number, delimiter) {
+            (Some(n), Some(delimiter))
+                if digits <= 9 && after.next().is_none_or(char::is_whitespace) =>
+            {
+                while runs
+                    .last()
+                    .is_some_and(|r| (r.indent, r.delimiter) != (indent, delimiter))
+                    && runs.last().is_some_and(|r| r.indent >= indent)
+                {
+                    close(&mut runs, &mut escapes);
+                }
+                let at = (i, indent + digits);
+                match runs.last_mut().filter(|r| r.indent == indent) {
+                    Some(run) => {
+                        run.counts &= n == run.next;
+                        run.next = n.saturating_add(1);
+                        run.items.push(at);
+                    }
+                    None => runs.push(Numbered {
+                        indent,
+                        delimiter,
+                        next: n.saturating_add(1),
+                        counts: n == 1,
+                        items: vec![at],
+                    }),
+                }
+            }
+            // Prose set apart by a blank line ends every list.
+            _ if blank && indent == 0 => {
+                while !runs.is_empty() {
+                    close(&mut runs, &mut escapes);
+                }
+            }
+            _ => {}
+        }
+        let hashes = body.len() - body.trim_start_matches('#').len();
+        let heading = (1..=6).contains(&hashes)
+            && body[hashes..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace);
+        let underline = under_text
+            && body.len() >= 2
+            && (body.bytes().all(|b| b == b'-') || body.bytes().all(|b| b == b'='));
+        if heading || underline {
+            escapes[i] = Some(indent);
+        }
+        (blank, under_text) = (false, true);
+    }
+    while !runs.is_empty() {
+        close(&mut runs, &mut escapes);
+    }
+    if escapes.iter().all(Option::is_none) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 8);
+    for (i, (line, at)) in lines.iter().zip(escapes).enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        match at {
+            Some(at) => {
+                out.push_str(&line[..at]);
+                out.push('\\');
+                out.push_str(&line[at..]);
+            }
+            None => out.push_str(line),
+        }
+    }
+    out.into()
+}
+
+/// A numbered list being read by [`plain_lines`].
+struct Numbered {
+    indent: usize,
+    delimiter: char,
+    next: u32,
+    /// Whether it started at 1 and has gone up by one.
+    counts: bool,
+    /// (line, byte of its delimiter).
+    items: Vec<(usize, usize)>,
+}
+
+/// End the deepest list. One item alone, or numbers a list would not keep, are
+/// text.
+fn close(runs: &mut Vec<Numbered>, escapes: &mut [Option<usize>]) {
+    if let Some(run) = runs.pop() {
+        if !run.counts || run.items.len() < 2 {
+            for (line, at) in run.items {
+                escapes[line] = Some(at);
+            }
+        }
+    }
 }
 
 fn unmark(c: char) -> char {

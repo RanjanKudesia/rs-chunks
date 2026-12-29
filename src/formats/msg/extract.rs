@@ -12,7 +12,7 @@ use encoding_rs::{Encoding, BIG5, GBK, SHIFT_JIS, UTF_8, WINDOWS_1251, WINDOWS_1
 
 use super::rtf::compressed_rtf_to_text;
 use crate::formats::html::to_markdown::html_to_markdown_str;
-use crate::formats::md::inline::{literal, literal_address};
+use crate::formats::md::inline::{literal, literal_address, plain_lines};
 
 type Cfb<'a> = cfb::CompoundFile<std::io::Cursor<&'a [u8]>>;
 
@@ -461,7 +461,7 @@ fn read_body(
     // 1) Plain body — cleanest for chunking, present in almost all messages.
     if let Some(b) = read_string(cfb, prefix, PID_BODY, codepage) {
         if !b.trim().is_empty() {
-            return Ok(Some(literal(&b)));
+            return Ok(Some(plain_lines(&literal(&b)).into_owned()));
         }
     }
     // 2) HTML body → text.

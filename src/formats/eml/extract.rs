@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use mail_parser::{Address, Encoding, Message, MessageParser, MessagePart, MimeHeaders, PartType};
 
 use crate::formats::html::to_markdown::html_to_markdown_str;
-use crate::formats::md::inline::{literal, literal_address};
+use crate::formats::md::inline::{literal, literal_address, plain_lines};
 
 #[derive(Default, Clone)]
 pub struct EmlAttachment {
@@ -130,7 +130,8 @@ fn select_body(msg: &Message) -> (String, HashSet<usize>) {
                 // The declared charset can be wrong; check the result before
                 // trusting it. (#72)
                 let t = redecode_if_charset_mismatched(msg, t).unwrap_or_else(|| t.to_string());
-                return (literal(plain_words(part, &t).trim()), used);
+                let words = literal(plain_words(part, &t).trim());
+                return (plain_lines(&words).into_owned(), used);
             }
         }
     }
@@ -161,7 +162,7 @@ fn select_body(msg: &Message) -> (String, HashSet<usize>) {
             }
         }
     }
-    (literal(&collected), used)
+    (plain_lines(&literal(&collected)).into_owned(), used)
 }
 
 fn image_ext(mime: Option<&str>) -> &'static str {
@@ -372,7 +373,8 @@ pub fn document_from_message(msg: &Message) -> EmlDocument {
                 let embedded = if is_non_prose_text(mime.as_deref()) {
                     None
                 } else {
-                    readable_attachment_text(&plain_words(Some(part), t)).map(|t| literal(&t))
+                    readable_attachment_text(&plain_words(Some(part), t))
+                        .map(|t| plain_lines(&literal(&t)).into_owned())
                 };
                 doc.attachments.push(EmlAttachment {
                     filename: part.attachment_name().map(|s| s.to_string()),

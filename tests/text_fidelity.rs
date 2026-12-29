@@ -316,3 +316,62 @@ fn a_question_stays_a_heading_and_a_statement_does_not() {
     assert_eq!(kind("什么是统一码？"), "heading");
     assert_ne!(kind("今天天气很好。"), "heading");
 }
+
+/// A text/plain mail body: its chunk text and markdown, the JSON agreeing.
+fn mail(body: &str) -> (String, String) {
+    let data = format!("Content-Type: text/plain\n\n{body}\n").into_bytes();
+    let all: Vec<String> = chunks(&data, "a.eml", "default")
+        .into_iter()
+        .map(|c| c.content)
+        .collect();
+    let markdown = get_markdown_from_bytes(&data, "a.eml").unwrap();
+    let json = get_json_from_bytes(&data, "a.eml").unwrap();
+    for mode in MODES {
+        let from_json = chunk_document(&json, mode, 3, 1, 3, 15).unwrap();
+        let content = |c: &[chunks_rs::Chunk]| -> Vec<String> {
+            c.iter().map(|c| c.content.clone()).collect()
+        };
+        assert_eq!(content(&from_json), content(&chunks(&data, "a.eml", mode)));
+    }
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), markdown);
+    (all.join("\n"), markdown)
+}
+
+#[test]
+fn a_plain_line_of_hashes_and_words_is_not_a_heading() {
+    let (text, markdown) = mail("# 5 items left\n\n###\n\nC# stays");
+    assert_eq!(text, "# 5 items left\n###\nC# stays");
+    assert_eq!(markdown, "\\# 5 items left\n\n\\###\n\nC# stays");
+}
+
+#[test]
+fn a_number_outside_a_list_from_one_stays_text() {
+    for body in [
+        "1999. It was a good year.",
+        "4. four\n5. five",
+        "1. one\n3. three",
+    ] {
+        let (text, markdown) = mail(body);
+        assert_eq!(text, body);
+        assert!(markdown.contains("\\."), "{markdown}");
+    }
+    // A list a reader sees stays one.
+    let list = "1. one\n\n2. two\n   more of it\n3. three";
+    assert_eq!(mail(list).1, list);
+}
+
+#[test]
+fn a_line_drawn_under_text_does_not_make_it_a_heading() {
+    for line in ["---", "=====", "___", "***"] {
+        let (text, _) = mail(&format!("Totals\n{line}"));
+        assert!(text.starts_with("Totals"), "{text:?}");
+        let data = format!("Content-Type: text/plain\n\nTotals\n{line}\n");
+        for c in chunks(data.as_bytes(), "a.eml", "default") {
+            assert_ne!(c.content_type, "heading", "{line}: {c:?}");
+            assert!(!c.content.contains('\\'), "{:?}", c.content);
+        }
+    }
+    // Quotes, bullets and what is inside a line are left alone.
+    let kept = "> quoted\n\n- dash\n* star\n\nsee # 1999. here";
+    assert_eq!(mail(kept).1, kept);
+}

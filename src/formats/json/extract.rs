@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use crate::formats::md::inline::literal;
+use crate::formats::md::inline::{literal, plain_lines};
 
 /// Max nesting depth we expand in the markdown; deeper values are compacted to
 /// inline JSON so output stays readable and bounded.
@@ -205,6 +205,10 @@ pub fn parse_document(raw: &[u8]) -> Result<JsonDoc, String> {
             record_count += 1;
         }
     }
+    // A value's lines are text, whatever they look like.
+    for record in &mut rendered {
+        *record = plain_lines(record).into_owned();
+    }
     let record_starts = block_starts(&rendered);
     Ok(JsonDoc {
         markdown: rendered.join("\n\n").trim().to_string(),
@@ -243,6 +247,9 @@ pub fn parse_lines(raw: &[u8]) -> JsonDoc {
             Ok(v) => sections.push(render_record(&v)),
             Err(_) => sections.push(literal(trimmed)),
         }
+    }
+    for section in &mut sections {
+        *section = plain_lines(section).into_owned();
     }
     let record_starts = block_starts(&sections);
     JsonDoc {
