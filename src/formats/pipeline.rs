@@ -63,16 +63,27 @@ fn records_for(starts: &[usize], span: (usize, usize)) -> Option<(usize, usize)>
     Some((record_of(span.0), record_of(span.1)))
 }
 
-/// Deduplicate images by name, first occurrence winning — matching the Python
-/// engine, which returns images as a `dict` (later duplicate keys collapse).
+/// Images under names of their own: a different picture under a name already
+/// taken is numbered, so none is lost where images are kept by name.
+fn name_images(images: &[(String, Vec<u8>)]) -> Vec<String> {
+    crate::image_naming::number_duplicates(
+        images
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+    )
+}
+
+/// One entry per name, first occurrence first; only the same picture again
+/// under the same name is left out.
 pub(crate) fn dedup_images(images: crate::chunk::ExtractedImages) -> crate::chunk::ExtractedImages {
-    let mut out: crate::chunk::ExtractedImages = Vec::with_capacity(images.len());
-    for (name, bytes) in images {
-        if !out.iter().any(|(n, _)| n == &name) {
-            out.push((name, bytes));
-        }
-    }
-    out
+    let names = name_images(&images);
+    let mut seen = std::collections::HashSet::new();
+    names
+        .into_iter()
+        .zip(images)
+        .filter(|(name, _)| seen.insert(name.clone()))
+        .map(|(name, (_, bytes))| (name, bytes))
+        .collect()
 }
 
 fn build_records(
@@ -193,10 +204,9 @@ pub(crate) fn chunk_with_images(
         sentences_per_chunk,
         paragraphs_per_page,
     )?;
-    let mut chunks: Vec<Chunk> = loaded
-        .images
-        .iter()
-        .map(|(name, _)| {
+    let mut chunks: Vec<Chunk> = name_images(&loaded.images)
+        .into_iter()
+        .map(|name| {
             Chunk::new(
                 name.clone(),
                 "image",

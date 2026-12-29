@@ -69,3 +69,43 @@ fn embedded_message_keeps_recipients_and_attachments() {
         assert!(md.contains(part), "{part}: {md}");
     }
 }
+
+#[test]
+fn pictures_of_nested_messages_get_their_own_names() {
+    let mut c = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    props(&mut c, "", 32, &[]);
+    // A picture of the message, then an attached message with two more: the
+    // same name, one with other bytes and one with the same.
+    let picture = |c: &mut Cfb, storage: String, bytes: &[u8]| {
+        c.create_storage(&storage).unwrap();
+        props(c, &storage, 8, &[(0x3705, 1)]);
+        text(c, &storage, 0x3707, "image001.png");
+        stream(c, &format!("{storage}/__substg1.0_37010102"), bytes);
+    };
+    picture(&mut c, "/__attach_version1.0_#00000000".into(), b"one");
+    let att = "/__attach_version1.0_#00000001";
+    c.create_storage(att).unwrap();
+    props(&mut c, att, 8, &[(0x3705, 5)]);
+    let inner = format!("{att}/__substg1.0_3701000D");
+    c.create_storage(&inner).unwrap();
+    props(&mut c, &inner, 24, &[]);
+    text(&mut c, &inner, 0x1000, "Inner body.");
+    picture(
+        &mut c,
+        format!("{inner}/__attach_version1.0_#00000000"),
+        b"two",
+    );
+    picture(
+        &mut c,
+        format!("{inner}/__attach_version1.0_#00000001"),
+        b"one",
+    );
+    c.flush().unwrap();
+    let bytes = c.into_inner().into_inner();
+
+    let (_, images) = msg::to_markdown_with_images_from_bytes(&bytes).unwrap();
+    let images: Vec<(&str, &[u8])> = images.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    assert_eq!(images.len(), 2, "{images:?}");
+    assert!(images.contains(&("image001.png", &b"one"[..])), "{images:?}");
+    assert!(images.contains(&("image001-2.png", &b"two"[..])), "{images:?}");
+}

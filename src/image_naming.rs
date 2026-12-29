@@ -77,6 +77,33 @@ pub fn name_for_path(bytes: &[u8], path: &str) -> Option<String> {
     name_with_ext(bytes, ext)
 }
 
+/// The names of pictures that come with their own (file or attachment names):
+/// each keeps its name, numbered (`a.png`, `a-2.png`) where a different picture
+/// already has it. The same picture under the same name is given the same one.
+pub(crate) fn number_duplicates<'a>(
+    pictures: impl IntoIterator<Item = (&'a str, &'a [u8])>,
+) -> Vec<String> {
+    let mut taken = std::collections::HashMap::new();
+    // The last number given to each name.
+    let mut last = std::collections::HashMap::new();
+    pictures
+        .into_iter()
+        .map(|(file, bytes)| {
+            let mut name = file.to_string();
+            let n = last.entry(file).or_insert(1);
+            while taken.get(&name).is_some_and(|&other| other != bytes) {
+                *n += 1;
+                name = match file.rsplit_once('.') {
+                    Some((stem, ext)) => format!("{stem}-{n}.{ext}"),
+                    None => format!("{file}-{n}"),
+                };
+            }
+            taken.insert(name.clone(), bytes);
+            name
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
