@@ -8,8 +8,6 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
-use zip::ZipArchive;
-
 use super::block_model::{DocxBlock, PageBreakSignal};
 use crate::document::HeaderFooter;
 
@@ -73,14 +71,21 @@ impl Source {
             "DOCX is not a valid zip archive",
         )?;
         let numbered = matches!(needs, Needs::BlocksNumbered | Needs::Markdown);
-        let (mut blocks, pager, section_refs) =
-            super::block_api::blocks_from_archive(&mut archive, false, numbered)?;
+        let super::block_api::Walk {
+            mut blocks,
+            pager,
+            sections,
+            parts,
+            styles,
+        } = super::block_api::blocks_from_archive(&mut archive, false, numbered)?;
         if needs != Needs::Markdown {
             let mut numbering = None;
             super::provenance::assign_ids(&mut blocks, |b| match &b.number {
                 Some(n) => n.ordered,
                 None => super::numbering::is_ordered(
-                    numbering.get_or_insert_with(|| super::block_api::read_numbering(&mut archive)),
+                    numbering.get_or_insert_with(|| {
+                        super::block_api::read_numbering(&mut archive, &parts)
+                    }),
                     b.num_id.filter(|&id| id != 0),
                     b.heading_style.as_deref(),
                 ),
@@ -88,20 +93,13 @@ impl Source {
         }
         let mut aux = Aux::default();
         if matches!(needs, Needs::Structural | Needs::Markdown) {
-            let notes = |archive: &mut ZipArchive<Cursor<&[u8]>>,
-                         part: &str,
-                         styles: &super::styles::Styles,
-                         tag: &str| {
-                read_zip_entry(archive, part, MAX_AUX_XML_BYTES).map(|x| {
+            let mut read = |kind: &str, fallback: &str, tag: &str| {
+                let part = parts.get(kind, fallback);
+                read_zip_entry(&mut archive, part, MAX_AUX_XML_BYTES).map(|x| {
                     x.as_deref()
-                        .map(|x| (extract_notes_map(x, tag), hidden_notes(x, tag, styles)))
+                        .map(|x| (extract_notes_map(x, tag), hidden_notes(x, tag, &styles)))
                         .unwrap_or_default()
                 })
-            };
-            let styles = super::styles::read(&mut archive);
-            let mut read = |kind: &str, fallback: &str, tag: &str| {
-                let part = super::images_rels::related_part(&mut archive, kind, fallback);
-                notes(&mut archive, &part, &styles, tag)
             };
             (aux.footnotes, aux.hidden_footnotes) =
                 read("footnotes", "word/footnotes.xml", "footnote")?;
@@ -110,22 +108,25 @@ impl Source {
         match needs {
             Needs::Blocks | Needs::BlocksNumbered => {}
             Needs::Structural => {
-                let (headers, footers) = read_sections(&mut archive, &section_refs);
+                let (headers, footers) =
+                    super::sections::resolve(&mut archive, &parts.main, &styles, &sections);
                 aux.header_text = running(&headers);
                 aux.footer_text = running(&footers);
                 aux.running_hidden = running_hidden(&headers) || running_hidden(&footers);
             }
             Needs::Markdown => {
-                let (_, rels) = super::images_rels::rels_path(&main_part(&mut archive));
+                let (_, rels) = super::images_rels::rels_path(&parts.main);
                 let rels = read_zip_entry(&mut archive, &rels, MAX_AUX_XML_BYTES)?;
                 aux.hyperlinks = rels
                     .as_deref()
                     .map(super::to_markdown::parse_rels_xml)
                     .unwrap_or_default();
-                let (headers, footers) = read_sections(&mut archive, &section_refs);
+                let (headers, footers) =
+                    super::sections::resolve(&mut archive, &parts.main, &styles, &sections);
                 aux.md_header = header_line(&headers);
                 aux.md_footer = header_line(&footers);
-                aux.md_comments = comment_lines(&super::json::read_comments(&mut archive));
+                aux.md_comments =
+                    comment_lines(&super::json::read_comments(&mut archive, &parts, &styles));
             }
         }
         let (_, estimate) = super::page_estimate::apply(&mut blocks, pager.pagination());
@@ -135,18 +136,6 @@ impl Source {
             aux,
         })
     }
-}
-
-fn read_sections(
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
-    refs: &[super::sections::SectionRefs],
-) -> (Vec<HeaderFooter>, Vec<HeaderFooter>) {
-    let main = main_part(archive);
-    super::sections::resolve(archive, &main, refs)
-}
-
-fn main_part(archive: &mut ZipArchive<Cursor<&[u8]>>) -> String {
-    super::images_rels::resolve_main_part(archive).unwrap_or_else(|| "word/document.xml".into())
 }
 
 /// The first section's default header or footer, if it has one.

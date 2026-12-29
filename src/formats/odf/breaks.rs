@@ -30,6 +30,8 @@ impl BreakStyles {
                 _ => continue,
             };
             match local(e.name().as_ref()) {
+                // Every style comes before these.
+                b"body" | b"master-styles" => break,
                 b"style" => {
                     let own = attr(e, b"style:name");
                     if let Some(own) = &own {

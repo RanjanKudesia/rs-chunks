@@ -143,6 +143,7 @@ fn even_and_odd<R: Read + Seek>(archive: &mut ZipArchive<R>) -> bool {
 pub(crate) fn resolve<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     main_part: &str,
+    styles: &super::styles::Styles,
     sections: &[SectionRefs],
 ) -> (Vec<HeaderFooter>, Vec<HeaderFooter>) {
     if sections
@@ -162,7 +163,6 @@ pub(crate) fn resolve<R: Read + Seek>(
 
     // Any number of sections may name one part: it is read once, and the
     // copies of its text come out of the same allowance as a table cell's.
-    let styles = super::styles::read(archive);
     let mut texts: HashMap<String, Option<(String, bool)>> = HashMap::new();
     let mut budget = MAX_REPEATED_BYTES;
     let mut resolve =
@@ -186,7 +186,7 @@ pub(crate) fn resolve<R: Read + Seek>(
                                 .flatten()
                                 .and_then(|xml| {
                                     let text = extract_text_from_xml(&xml).ok()?;
-                                    Some((text.trim().to_string(), holds_hidden(&xml, &styles)))
+                                    Some((text.trim().to_string(), holds_hidden(&xml, styles)))
                                 })
                                 .filter(|(t, _)| !t.is_empty());
                             texts.insert(path, text.clone());

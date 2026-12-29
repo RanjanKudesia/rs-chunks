@@ -225,9 +225,11 @@ impl Styles {
     }
 }
 
-pub(super) fn read<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Styles {
-    let part = super::images_rels::related_part(archive, "styles", "word/styles.xml");
-    let Ok(f) = archive.by_name(&part) else {
+pub(super) fn read<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    parts: &super::images_rels::Parts,
+) -> Styles {
+    let Ok(f) = archive.by_name(parts.get("styles", "word/styles.xml")) else {
         return Styles::default();
     };
     let mut xml = String::new();
