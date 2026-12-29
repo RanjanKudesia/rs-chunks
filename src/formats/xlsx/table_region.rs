@@ -11,6 +11,7 @@ use super::common::{
     build_headers, detect_contiguous_regions, header_below_title, parse_range_ref,
     row_is_empty_public, row_line, stamp_last, widest, Title, XlsxChunkRecord, CT_TABLE,
 };
+use super::merged::fill_header;
 
 #[derive(Debug, Clone)]
 pub struct TableInfo {
@@ -421,8 +422,14 @@ pub fn build_table_chunks(
                 if table.headers.is_empty() {
                     let header_local = table.start_row.saturating_sub(base_row_index);
                     if let Some(header_row) = rows.get(header_local) {
-                        let header_values =
+                        let mut header_values =
                             get_row_values(header_row, base_col, table.start_col, table.end_col);
+                        fill_header(
+                            &mut header_values,
+                            &sheet.hidden.merged,
+                            table.start_row,
+                            table.start_col,
+                        );
                         table.headers =
                             build_headers(&[&header_values], Some(0), col_count, table.start_col);
                     } else {
@@ -454,10 +461,16 @@ pub fn build_table_chunks(
                 header_row_abs = table.start_row + header_rel.unwrap_or(caption.skip);
                 data_start_row = header_rel.map_or(header_row_abs, |rel| table.start_row + rel + 1);
 
-                let header_cells = header_rel
+                let mut header_cells = header_rel
                     .and_then(|rel| region_rows_owned.get(rel))
                     .cloned()
                     .unwrap_or_else(|| vec![Data::Empty; col_count]);
+                fill_header(
+                    &mut header_cells,
+                    &sheet.hidden.merged,
+                    header_row_abs,
+                    table.start_col,
+                );
                 table.headers =
                     build_headers(&[&header_cells], Some(0), col_count, table.start_col);
             }

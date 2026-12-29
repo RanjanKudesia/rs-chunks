@@ -31,7 +31,11 @@ fn xlsx_of(rows: &[(u32, &[(&str, &str)])], merges: &[&str]) -> Vec<u8> {
         .map(|(n, cells)| {
             let cells: String = cells
                 .iter()
-                .map(|(c, t)| format!(r#"<c r="{c}{n}" t="inlineStr"><is><t>{t}</t></is></c>"#))
+                // `#5` is the number 5.
+                .map(|(c, t)| match t.strip_prefix('#') {
+                    Some(v) => format!(r#"<c r="{c}{n}"><v>{v}</v></c>"#),
+                    None => format!(r#"<c r="{c}{n}" t="inlineStr"><is><t>{t}</t></is></c>"#),
+                })
                 .collect();
             format!(r#"<row r="{n}">{cells}</row>"#)
         })
@@ -139,6 +143,22 @@ fn merges_beyond_the_grid_or_the_sheet_are_bounded() {
     assert_eq!(chunks(&data, "xlsx", "row"), ["k: k | v: w"]);
     let doc = xlsx::to_document_from_bytes(&data, "xlsx").unwrap();
     assert_eq!(doc.annotations.sheets[0].merged_cells, ["A1:XFD1048576"]);
+    agrees_everywhere(&data, "xlsx");
+}
+
+#[test]
+fn a_second_table_fills_its_own_merged_header() {
+    let data = xlsx_of(
+        &[
+            (1, &[("A", "a"), ("B", "b"), ("C", "c")]),
+            (2, &[("A", "#1"), ("B", "#2"), ("C", "#3")]),
+            (4, &[("A", "Name"), ("B", "Q1")]),
+            (5, &[("A", "x"), ("B", "#7"), ("C", "#8")]),
+        ],
+        &["B4:C4"],
+    );
+    let all = chunks(&data, "xlsx", "table");
+    assert_eq!(all[1..], ["Name: x | Q1: 7 | Q1: 8"], "{all:?}");
     agrees_everywhere(&data, "xlsx");
 }
 
