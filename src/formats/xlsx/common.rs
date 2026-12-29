@@ -1,4 +1,5 @@
 use super::grid::{check_ods, check_xls, GridBudget, CFB_MAGIC, MAX_CELLS};
+use crate::formats::csv::chunker::looks_numeric;
 use crate::shared::Allowance;
 use calamine::{Data, Reader, XlsOptions};
 use quick_xml::events::Event;
@@ -334,8 +335,13 @@ pub fn cell_to_string(cell: &Data) -> String {
 
 pub fn detect_header_row(rows: &[&[Data]]) -> Option<usize> {
     let header = header_shaped_row(rows)?;
+    // What matters of a formatted number is that it is one, not its words.
+    let text = |cell: &Data| match cell {
+        Data::DurationIso(_) => "0".to_string(),
+        cell => cell_to_string(cell),
+    };
     let table = rows[header..].iter();
-    let form = crate::formats::two_column::is_form(table.map(|r| r.iter().map(cell_to_string)));
+    let form = crate::formats::two_column::is_form(table.map(|r| r.iter().map(text)));
     (!form).then_some(header)
 }
 
@@ -359,7 +365,12 @@ fn header_shaped_row(rows: &[&[Data]]) -> Option<usize> {
         }
         // Numeric index column (e.g. 0, 1, 2…) followed by all-string labels → header
         if non_empty.len() >= 2
-            && matches!(non_empty[0], Data::Float(_) | Data::Int(_))
+            && match non_empty[0] {
+                Data::Float(_) | Data::Int(_) => true,
+                // The same number, shown as its format says (`001`).
+                Data::DurationIso(s) => looks_numeric(s),
+                _ => false,
+            }
             && non_empty[1..].iter().all(|c| matches!(c, Data::String(_)))
         {
             return Some(i);
@@ -1316,6 +1327,26 @@ mod cell_rendering_tests {
     /// significant DIGITS. Places are magnitude-dependent, so small values lost
     /// everything: `3.5E-4` came out `0.0003`, a 14% error, and anything below
     /// 5e-5 collapsed to the literal string "0".
+    #[test]
+    fn a_number_counts_as_one_however_it_is_shown() {
+        use super::detect_header_row;
+        let (text, shown) = (
+            |s: &str| Data::String(s.into()),
+            |s: &str| Data::DurationIso(s.into()),
+        );
+        let index = [shown("001"), text("Name"), text("City")];
+        assert_eq!(detect_header_row(&[&index]), Some(0));
+        let time = [shown("10:30:00"), text("Call"), text("Ann")];
+        assert_eq!(detect_header_row(&[&time]), None);
+        // `Years: 40` and `$5.00` are one kind of value: a table, not a form.
+        let rows = [
+            [text("Name"), text("Age")],
+            [text("Ann"), shown("Years: 40")],
+            [text("Bob"), shown("$5.00")],
+        ];
+        assert_eq!(detect_header_row(&[&rows[0], &rows[1], &rows[2]]), Some(0));
+    }
+
     #[test]
     fn small_magnitudes_keep_their_value() {
         assert_eq!(cell_to_string(&Data::Float(3.5e-4)), "0.00035");
