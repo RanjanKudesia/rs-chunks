@@ -90,8 +90,8 @@ impl SlideContent {
         if self.has_table {
             // "Table:" before the first table, so classify_chunk sees it.
             let before = self.body_paragraphs.iter().take(self.table_at);
-            let at = usize::from(self.title.is_some())
-                + before.filter(|p| !p.trim().is_empty()).count();
+            let at =
+                usize::from(self.title.is_some()) + before.filter(|p| !p.trim().is_empty()).count();
             if let Some(table) = parts.get_mut(at) {
                 *table = format!("Table: {table}");
             }

@@ -28,6 +28,8 @@ use super::records::{
     TX_TYPE_TITLE,
 };
 
+const RT_NOTES_ATOM: u16 = 0x03F1;
+
 fn decode_utf16le(body: &[u8]) -> String {
     let units: Vec<u16> = body
         .chunks_exact(2)
@@ -169,23 +171,32 @@ fn split_unplaced(
     let mut slides: Vec<Vec<DocParagraph>> = Vec::new();
     let mut unplaced: Vec<DocParagraph> = Vec::new();
     let mut escher: Vec<Vec<String>> = Vec::new();
-    let mut notes: &[Option<usize>] = &[];
+    let mut notes: Vec<Option<usize>> = Vec::new();
+    let mut ids: Vec<u32> = Vec::new();
     match live {
         super::persist::LiveModel::Persist {
             document_body,
             slide_offsets,
             notes_offsets,
         } => {
-            collect_slwt_slides(stream, document_body.0, document_body.1, &mut slides);
+            collect_slwt_slides(
+                stream,
+                document_body.0,
+                document_body.1,
+                &mut slides,
+                &mut ids,
+            );
             escher = slide_offsets
                 .iter()
                 .map(|off| off.map_or_else(Vec::new, |off| container_text(stream, off)))
                 .collect();
-            notes = notes_offsets;
+            notes.clone_from(notes_offsets);
         }
         super::persist::LiveModel::Fallback => {
-            collect_slwt_slides(stream, 0, stream.len(), &mut slides);
-            collect_escher_slides(stream, 0, stream.len(), &mut escher);
+            collect_slwt_slides(stream, 0, stream.len(), &mut slides, &mut ids);
+            let mut pages = Vec::new();
+            collect_escher_slides(stream, 0, stream.len(), &mut escher, &mut pages);
+            notes = match_notes(stream, &pages, &ids);
         }
     }
     if slides.iter().all(Vec::is_empty) && (slides.is_empty() || slides.len() == escher.len()) {
@@ -204,7 +215,7 @@ fn split_unplaced(
         merge_freeform(&mut all, &escher.concat());
         unplaced = all.split_off(known);
     }
-    for (slide, off) in slides.iter_mut().zip(notes) {
+    for (slide, &off) in slides.iter_mut().zip(&notes) {
         let lines: Vec<String> = off
             .map_or_else(Vec::new, |off| container_text(stream, off))
             .iter()
@@ -216,6 +227,25 @@ fn split_unplaced(
         }
     }
     (slides, unplaced)
+}
+
+/// Without a persist directory, a notes page still names its slide
+/// (`NotesAtom.slideIdRef`). A later page, and a later list, is a later save.
+/// A page naming no listed slide is left out, as one no slide names is when
+/// the directory is read.
+fn match_notes(stream: &[u8], pages: &[usize], ids: &[u32]) -> Vec<Option<usize>> {
+    let word = |at: usize| Some(u32::from_le_bytes(*stream.get(at..)?.first_chunk()?));
+    let mut by_id: std::collections::HashMap<u32, usize> = pages
+        .iter()
+        .filter_map(|&off| {
+            let (page, _) = parse_header(stream, off, stream.len())?;
+            let (atom, _) = parse_header(stream, page.body_start, page.body_end)?;
+            (atom.rec_type == RT_NOTES_ATOM).then(|| Some((word(atom.body_start)?, off)))?
+        })
+        .collect();
+    let mut out: Vec<_> = ids.iter().rev().map(|id| by_id.remove(id)).collect();
+    out.reverse();
+    out
 }
 
 /// The raw text atoms of the container at `off`.
@@ -338,8 +368,14 @@ fn merge_freeform(slide: &mut Vec<DocParagraph>, escher_raw: &[String]) {
 }
 
 /// Find the slides SlideListWithText (recInstance 0) and collect its slides.
-fn collect_slwt_slides(data: &[u8], start: usize, end: usize, slides: &mut Vec<Vec<DocParagraph>>) {
-    collect_slwt_slides_at(data, start, end, slides, 0)
+fn collect_slwt_slides(
+    data: &[u8],
+    start: usize,
+    end: usize,
+    slides: &mut Vec<Vec<DocParagraph>>,
+    ids: &mut Vec<u32>,
+) {
+    collect_slwt_slides_at(data, start, end, slides, ids, 0)
 }
 
 /// Depth-capped worker. Container nesting costs 8 bytes a level, so an uncapped
@@ -350,6 +386,7 @@ fn collect_slwt_slides_at(
     start: usize,
     end: usize,
     slides: &mut Vec<Vec<DocParagraph>>,
+    ids: &mut Vec<u32>,
     depth: usize,
 ) {
     let mut pos = start;
@@ -359,12 +396,12 @@ fn collect_slwt_slides_at(
         }
         if hdr.rec_type == RT_SLIDE_LIST_WITH_TEXT {
             if hdr.rec_instance == SLWT_INSTANCE_SLIDES {
-                parse_slwt_children(data, hdr.body_start, hdr.body_end, slides);
+                parse_slwt_children(data, hdr.body_start, hdr.body_end, slides, ids);
             }
         } else if hdr.rec_ver == REC_VER_CONTAINER
             && depth < crate::formats::odraw::MAX_RECORD_DEPTH
         {
-            collect_slwt_slides_at(data, hdr.body_start, hdr.body_end, slides, depth + 1);
+            collect_slwt_slides_at(data, hdr.body_start, hdr.body_end, slides, ids, depth + 1);
         }
         pos = next;
     }
@@ -372,7 +409,13 @@ fn collect_slwt_slides_at(
 
 /// Iterate a SlideListWithText's children: SlidePersistAtom starts a slide,
 /// TextHeaderAtom sets the current txType, text atoms accumulate.
-fn parse_slwt_children(data: &[u8], start: usize, end: usize, slides: &mut Vec<Vec<DocParagraph>>) {
+fn parse_slwt_children(
+    data: &[u8],
+    start: usize,
+    end: usize,
+    slides: &mut Vec<Vec<DocParagraph>>,
+    ids: &mut Vec<u32>,
+) {
     let mut pos = start;
     let mut runs: Vec<Run> = Vec::new();
     let mut cur_txtype: Option<u32> = None;
@@ -395,6 +438,8 @@ fn parse_slwt_children(data: &[u8], start: usize, end: usize, slides: &mut Vec<V
                 }
                 started = true;
                 cur_txtype = None;
+                let id = body.get(12..).and_then(|b| b.first_chunk());
+                ids.push(id.map_or(0, |b| u32::from_le_bytes(*b)));
             }
             RT_TEXT_HEADER_ATOM => cur_txtype = read_txtype(body),
             RT_TEXT_CHARS_ATOM => runs.push(Run {
@@ -415,8 +460,14 @@ fn parse_slwt_children(data: &[u8], start: usize, end: usize, slides: &mut Vec<V
 }
 
 /// Collect raw text per SlideContainer drawing (in document order).
-fn collect_escher_slides(data: &[u8], start: usize, end: usize, out: &mut Vec<Vec<String>>) {
-    collect_escher_slides_at(data, start, end, out, 0)
+fn collect_escher_slides(
+    data: &[u8],
+    start: usize,
+    end: usize,
+    out: &mut Vec<Vec<String>>,
+    notes_pages: &mut Vec<usize>,
+) {
+    collect_escher_slides_at(data, start, end, out, notes_pages, 0)
 }
 
 /// Depth-capped worker. Container nesting costs 8 bytes a level, so an uncapped
@@ -427,6 +478,7 @@ fn collect_escher_slides_at(
     start: usize,
     end: usize,
     out: &mut Vec<Vec<String>>,
+    notes_pages: &mut Vec<usize>,
     depth: usize,
 ) {
     let mut pos = start;
@@ -440,12 +492,20 @@ fn collect_escher_slides_at(
                 collect_text_strings(data, hdr.body_start, hdr.body_end, &mut raw);
                 out.push(raw);
             }
-            RT_NOTES_CONTAINER | RT_MAIN_MASTER => {}
+            RT_NOTES_CONTAINER => notes_pages.push(pos),
+            RT_MAIN_MASTER => {}
             _ => {
                 if hdr.rec_ver == REC_VER_CONTAINER
                     && depth < crate::formats::odraw::MAX_RECORD_DEPTH
                 {
-                    collect_escher_slides_at(data, hdr.body_start, hdr.body_end, out, depth + 1);
+                    collect_escher_slides_at(
+                        data,
+                        hdr.body_start,
+                        hdr.body_end,
+                        out,
+                        notes_pages,
+                        depth + 1,
+                    );
                 }
             }
         }

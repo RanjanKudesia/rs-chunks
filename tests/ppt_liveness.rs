@@ -94,6 +94,11 @@ fn text(s: &str) -> Vec<u8> {
 /// outline, two text boxes with the same words and speaker notes. A third
 /// slide was deleted: its container is still in the stream.
 fn deck() -> Vec<u8> {
+    deck_with(true)
+}
+
+/// `current_user`: without that stream there is no persist directory to read.
+fn deck_with(current_user: bool) -> Vec<u8> {
     let slide = |notes_id: u32, boxes: &[&str]| {
         let mut body = record(2, 0x03EF, &words(&[0, 0, 0, 0, notes_id, 0]));
         boxes.iter().for_each(|b| body.extend(text(b)));
@@ -123,7 +128,16 @@ fn deck() -> Vec<u8> {
         slide(0, &["Box on the first slide", "25", "*"]),
         slide(900, &["Same words", "Same words"]),
         slide(0, &["Deleted slide text"]),
-        record(0xF, 0x03F0, &text("Say this aloud\rand this")),
+        record(
+            0xF,
+            0x03F0,
+            // NotesAtom: the second slide's page.
+            &[
+                record(1, 0x03F1, &words(&[257, 0])),
+                text("Say this aloud\rand this"),
+            ]
+            .concat(),
+        ),
     ];
     let mut stream = Vec::new();
     let mut offsets = Vec::new();
@@ -141,7 +155,8 @@ fn deck() -> Vec<u8> {
 
     let user = record(0, 0x0FF6, &words(&[20, 0xE391_C05F, edit_at]));
     let mut file = cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).unwrap();
-    for (name, bytes) in [("/PowerPoint Document", stream), ("/Current User", user)] {
+    let streams = [("/PowerPoint Document", stream), ("/Current User", user)];
+    for (name, bytes) in streams.into_iter().take(1 + usize::from(current_user)) {
         std::io::Write::write_all(&mut file.create_stream(name).unwrap(), &bytes).unwrap();
     }
     file.flush().unwrap();
@@ -194,4 +209,43 @@ fn every_shape_and_note_lands_on_its_own_slide() {
             "{mode}"
         );
     }
+}
+
+#[test]
+fn notes_are_read_without_a_persist_directory() {
+    let data = deck_with(false);
+    let md = ppt::to_markdown_from_bytes(&data).unwrap();
+    assert!(
+        md.contains("## Outline title\n\n> **Notes:** Say this aloud and this"),
+        "{md}"
+    );
+    let doc = ppt::to_document_from_bytes(&data, "d.ppt").unwrap();
+    assert_eq!(
+        doc.annotations.slides[1].notes.as_deref(),
+        Some("Say this aloud\nand this")
+    );
+    let chunks = ppt::chunk_from_bytes(&data, "d.ppt", "page_aware", 3, 1, 5, 3).unwrap();
+    let with_notes: Vec<_> = chunks
+        .iter()
+        .filter(|c| c.content.contains("[Notes]\nSay this aloud"))
+        .map(|c| c.metadata["slide_number"].as_u64())
+        .collect();
+    assert_eq!(with_notes, [Some(2)]);
+    let from_json = ppt::chunk_document(&doc, "page_aware", 3, 1, 5, 3).unwrap();
+    assert_eq!(
+        format!(
+            "{:?}",
+            from_json
+                .iter()
+                .map(|c| (&c.content, &c.metadata))
+                .collect::<Vec<_>>()
+        ),
+        format!(
+            "{:?}",
+            chunks
+                .iter()
+                .map(|c| (&c.content, &c.metadata))
+                .collect::<Vec<_>>()
+        )
+    );
 }

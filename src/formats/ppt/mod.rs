@@ -369,7 +369,25 @@ pub fn stream(
 pub fn to_document_from_bytes(data: &[u8], source: &str) -> Result<crate::document::Document> {
     let (paragraphs, live_total) =
         structural::load_ppt_paragraphs_bytes(data).map_err(ChunkError::Parse)?;
-    let doc = crate::formats::doc::json::document(&paragraphs, source, "ppt", live_total);
+    let mut doc = crate::formats::doc::json::document(&paragraphs, source, "ppt", live_total);
+    // Without a live slide list the slides have no records, and notes live in
+    // them: make records up to the last slide that has text or notes.
+    if live_total.is_none() && paragraphs.iter().any(|p| p.notes) {
+        let last = paragraphs.iter().filter_map(|p| p.page_index).max();
+        doc.annotations.slides = (0..=last.unwrap_or(0))
+            .map(|i| crate::document::Slide {
+                number: i as u32 + 1,
+                notes: paragraphs
+                    .iter()
+                    .find(|p| p.notes && p.page_index == Some(i))
+                    .map(|p| {
+                        let label = crate::formats::doc::text_extractor::NOTES_LABEL;
+                        p.content.trim_start_matches(label).to_string()
+                    }),
+                ..Default::default()
+            })
+            .collect();
+    }
     Ok(crate::formats::doc::json::with_properties(doc, data))
 }
 
