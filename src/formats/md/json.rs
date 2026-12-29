@@ -264,6 +264,7 @@ impl Builder {
                         cells: split_cells(l)
                             .into_iter()
                             .map(|c| Cell {
+                                hidden: false,
                                 text: strip_inline(c),
                                 kind: None,
                                 colspan: 1,

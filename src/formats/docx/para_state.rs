@@ -51,6 +51,8 @@ pub(super) struct ParaState {
     pub in_rpr: bool,
     pub bold: bool,
     pub italic: bool,
+    /// Some of the paragraph's text is hidden.
+    pub hidden: bool,
     // ── rich capture for the JSON document (see rich.rs) ──
     /// The current run's text VERBATIM — not trimmed, not space-joined.
     pub run_raw: String,

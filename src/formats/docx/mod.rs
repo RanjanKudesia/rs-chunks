@@ -192,14 +192,17 @@ fn chunk_source(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Vec<Chunk> {
-    match mode {
+    let hidden = common::hidden_ids(&src.blocks);
+    let mut chunks = match mode {
         "section" => section::chunk(src),
         "semantic" => semantic::chunk(src),
         "sentence" => sentence::chunk(src, sentences_per_chunk),
         "page_aware" => page_aware::chunk(src, paragraphs_per_page),
         "sliding_window" => sliding_window::chunk(src, window_size, overlap),
         _ => structural::chunk(src),
-    }
+    };
+    common::mark_hidden(&mut chunks, &hidden);
+    chunks
 }
 
 /// No-filesystem Markdown.

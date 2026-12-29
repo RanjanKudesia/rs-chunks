@@ -203,6 +203,9 @@ pub struct Span {
     /// pinyin). Not part of the block's text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ruby: Option<String>,
+    /// Word only: text formatted as hidden.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 impl Span {
@@ -301,6 +304,9 @@ pub struct Cell {
     /// Blocks nested inside the cell (tables within tables), in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<Block>,
+    /// Word only: some of `text` is formatted as hidden.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

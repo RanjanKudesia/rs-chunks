@@ -101,7 +101,13 @@ fn deck() -> Vec<u8> {
     };
     let persist = |id: u32, slide_id: u32| record(0, 0x03F3, &words(&[id, 0, 0, slide_id, 0]));
     let title = record(0, 0x0F9F, &words(&[0]));
-    let slides = [persist(2, 256), persist(3, 257), title, text("Outline title")].concat();
+    let slides = [
+        persist(2, 256),
+        persist(3, 257),
+        title,
+        text("Outline title"),
+    ]
+    .concat();
     let document = record(
         0xF,
         0x03E8,
@@ -150,24 +156,41 @@ fn every_shape_and_note_lands_on_its_own_slide() {
         "Box on the first slide\n\n\n\n---\n\n\n\n## Outline title\n\nSame words\n\n\
          Same words\n\n> **Notes:** Say this aloud and this"
     );
-    assert_eq!(ppt::to_markdown_with_images_from_bytes(&data).unwrap().0, md);
+    assert_eq!(
+        ppt::to_markdown_with_images_from_bytes(&data).unwrap().0,
+        md
+    );
 
     let chunks = ppt::chunk_from_bytes(&data, "d.ppt", "page_aware", 3, 1, 5, 3).unwrap();
     assert_eq!(chunks.len(), 2);
     assert_eq!(chunks[1].metadata["slide_number"], 2);
-    assert!(chunks[1].content.ends_with("[Notes]\nSay this aloud\nand this"));
+    assert!(chunks[1]
+        .content
+        .ends_with("[Notes]\nSay this aloud\nand this"));
 
     let doc = ppt::to_document_from_bytes(&data, "d.ppt").unwrap();
     assert_eq!(
         doc.annotations.slides[1].notes.as_deref(),
         Some("Say this aloud\nand this")
     );
-    for mode in ["structural", "section", "semantic", "sentence", "sliding_window"] {
+    for mode in [
+        "structural",
+        "section",
+        "semantic",
+        "sentence",
+        "sliding_window",
+    ] {
         let of = |c: Vec<chunks_rs::chunk::Chunk>| {
-            c.into_iter().map(|c| (c.content, c.metadata)).collect::<Vec<_>>()
+            c.into_iter()
+                .map(|c| (c.content, c.metadata))
+                .collect::<Vec<_>>()
         };
         let file = of(ppt::chunk_from_bytes(&data, "d.ppt", mode, 3, 1, 5, 3).unwrap());
         assert!(!format!("{file:?}").contains("Deleted"));
-        assert_eq!(file, of(ppt::chunk_document(&doc, mode, 3, 1, 5, 3).unwrap()), "{mode}");
+        assert_eq!(
+            file,
+            of(ppt::chunk_document(&doc, mode, 3, 1, 5, 3).unwrap()),
+            "{mode}"
+        );
     }
 }

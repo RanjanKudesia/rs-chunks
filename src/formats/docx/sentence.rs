@@ -253,8 +253,9 @@ pub(super) fn chunk_with_images(
     sentences_per_chunk: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let items =
-        super::common::indexed_items_with_images(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
+    let src = Source::from_bytes(bytes, Needs::Blocks)?;
+    let hidden = super::common::hidden_ids(&src.blocks);
+    let items = super::common::indexed_items_with_images(src.blocks);
     let mut text_paragraphs: Vec<IndexedParagraph> = Vec::new();
     let mut image_items: Vec<(Option<String>, Option<String>)> = Vec::new();
     let mut para_index = 0usize;
@@ -289,5 +290,6 @@ pub(super) fn chunk_with_images(
     for c in text_chunks {
         chunks.push(crate::chunk::Chunk::new(c.content, "sentence", c.metadata));
     }
+    super::common::mark_hidden(&mut chunks, &hidden);
     Ok((chunks, image_out))
 }

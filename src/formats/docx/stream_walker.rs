@@ -18,6 +18,7 @@ use super::para_state::ParaState;
 use super::rich::{
     coalesce, CellBlock, Pager, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge,
 };
+use super::styles::{on_off, Styles};
 use super::sym_table::sym_lookup;
 use super::table_render::{render_table_inline, render_table_markdown, TableState};
 use super::xml_text::qname_eq;
@@ -69,6 +70,29 @@ fn chart_block(
 /// Cap on the tracked changes reported, as each annotation part is capped.
 const MAX_REVISION_BYTES: usize = 10 * 1024 * 1024;
 
+/// What hides the current run: its own `w:vanish`, else its style's, else
+/// the paragraph style's.
+#[derive(Default)]
+struct Hide {
+    own: Option<bool>,
+    run_style: Option<String>,
+    cell_style: Option<String>,
+    /// Lengths of the paragraph's and the cell's text as the run opened.
+    mark: (usize, usize),
+    /// The current run is hidden text, and so is some of the current table.
+    run_hidden: bool,
+    table: bool,
+}
+
+impl Hide {
+    fn run(&self, par_style: Option<&str>, styles: &Styles) -> bool {
+        self.own
+            .or_else(|| styles.vanish(self.run_style.as_deref()?))
+            .or_else(|| styles.vanish(par_style?))
+            .unwrap_or(false)
+    }
+}
+
 /// `RICH`: capture the structure the JSON document needs (spans, the cell
 /// grid, comment/bookmark anchors, content controls). Chunking passes false —
 /// measured, capturing it unconditionally cost 11% on every DOCX chunk
@@ -79,6 +103,7 @@ const MAX_REVISION_BYTES: usize = 10 * 1024 * 1024;
 /// 2.8% (433 -> 445 ms, interleaved A/B); this compiles it away.
 pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     reader_src: R,
+    styles: &Styles,
 ) -> Result<(Vec<DocxBlock>, Pager, Vec<super::sections::SectionRefs>), String> {
     let mut reader = Reader::from_reader(BufReader::new(reader_src));
     // Page estimate (rich::Pager): fed in every mode — chunk page numbers
@@ -86,6 +111,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     let mut pager = Pager::default();
     // Page of the first content in the outermost open table.
     let mut table_page: Option<u32> = None;
+    let mut hide = Hide::default();
     // Every picture in the outermost open table, repeats included (see
     // DocxBlock::pictures).
     let mut table_pictures: u32 = 0;
@@ -248,6 +274,45 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             }
             _ => {}
         }
+        // Hidden text: judged when its run closes, by what the run added.
+        match &ev {
+            Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.local_name().as_ref() {
+                b"p" => hide.cell_style = None,
+                b"pStyle" if !in_paragraph => hide.cell_style = attr_val(e),
+                b"r" => {
+                    (hide.own, hide.run_style, hide.run_hidden) = (None, None, false);
+                    let cell = table_stack.last().map_or(0, |t| t.current_cell.len());
+                    hide.mark = (ps.runs.text().len(), cell);
+                }
+                b"rStyle" => hide.run_style = attr_val(e),
+                b"vanish" if ps.in_rpr || !in_paragraph => {
+                    hide.own = Some(on_off(attr_val(e).as_deref()));
+                }
+                _ => {}
+            },
+            Ok(Event::End(e)) if e.local_name().as_ref() == b"r" => {
+                let added = |text: &str, from: usize| {
+                    text.get(from..).is_some_and(|t| !t.trim().is_empty())
+                };
+                let cell = table_stack.last().map(|t| t.current_cell.as_str());
+                let in_cell = cell.is_some_and(|t| added(t, hide.mark.1));
+                let in_text = cell.is_none() && added(ps.runs.text(), hide.mark.0);
+                let style = if in_paragraph {
+                    ps.style.as_deref()
+                } else {
+                    hide.cell_style.as_deref()
+                };
+                hide.run_hidden = hide.run(style, styles);
+                if hide.run_hidden {
+                    ps.hidden |= in_text;
+                    hide.table |= in_cell;
+                    if let Some(top) = table_stack.last_mut() {
+                        top.cell_hidden |= in_cell;
+                    }
+                }
+            }
+            _ => {}
+        }
         // An equation is read whole and takes the place of a text element.
         let ev = match ev {
             Ok(Event::Start(ref e)) if e.local_name().as_ref() == b"oMath" => {
@@ -339,6 +404,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 if qname_eq(name, b"tbl") {
                     if table_stack.is_empty() {
                         table_page = None;
+                        hide.table = false;
                         table_pictures = 0;
                         table_nested = 0;
                         table_charts.clear();
@@ -372,6 +438,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     if let Some(top) = table_stack.last_mut() {
                         top.in_cell = true;
                         top.current_cell.clear();
+                        top.cell_hidden = false;
                         top.cell_span = 1;
                         top.cur_cell_is_vmerge_continuation = false;
                         top.cell_raw.clear();
@@ -416,6 +483,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         // the capacity, as the original per-field reset did.
                         ps.run_raw.clear();
                         ps.page = None;
+                        ps.hidden = false;
                         ps.underline = false;
                         ps.strike = false;
                         ps.superscript = false;
@@ -1125,6 +1193,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     field: field_type(&fields),
                                     link_url: field_link(&fields),
                                     ruby: None,
+                                    hidden: false,
                                 });
                             }
                         }
@@ -1205,6 +1274,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             field: field_type(&fields),
                             link_url: field_link(&fields),
                             ruby: None,
+                            hidden: hide.run_hidden,
                         });
                     }
                     // Emphasis is applied when the paragraph is rendered
@@ -1243,6 +1313,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             vmerge: top.vmerge,
                             col: top.col,
                             blocks,
+                            hidden: top.cell_hidden,
                         };
                         top.rich_row.push(cell);
                     }
@@ -1383,6 +1454,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     object: None,
                                     drawings: 0,
                                     shape: false,
+                                    hidden: hide.table,
                                 });
                             }
                             let boxed = txbx_depth > 0;
@@ -1455,6 +1527,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 object: ps.object.take(),
                                 drawings: ps.drawings,
                                 shape: ps.shape,
+                                hidden: ps.hidden,
                             });
                         } else {
                             // Paragraph had soft line breaks — emit one block per segment.
@@ -1510,6 +1583,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     object: if i == 0 { ps.object.take() } else { None },
                                     drawings: if i == 0 { ps.drawings } else { 0 },
                                     shape: ps.shape && i == 0,
+                                    hidden: ps.hidden,
                                 });
                             }
                             // Clear shared fields after all sub-blocks are emitted.

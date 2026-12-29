@@ -226,6 +226,7 @@ impl Builder {
                         cells: r
                             .into_iter()
                             .map(|c| Cell {
+                                hidden: false,
                                 text: c.trim().to_string(),
                                 kind: None,
                                 colspan: 1,

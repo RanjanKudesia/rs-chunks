@@ -35,6 +35,7 @@ fn span_of(s: &RichSpan, ctx: &Ctx) -> Span {
         .or_else(|| s.link_url.clone())
         .or_else(|| s.link_anchor.as_ref().map(|a| format!("#{a}")));
     Span {
+        hidden: s.hidden,
         text: s.text.clone(),
         bold: s.bold,
         italic: s.italic,

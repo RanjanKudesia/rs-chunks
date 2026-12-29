@@ -16,7 +16,9 @@ fn zip(parts: &[(&str, String)]) -> Vec<u8> {
 }
 
 fn slide(body: &str) -> String {
-    format!(r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>{body}</p:spTree></p:cSld></p:sld>"#)
+    format!(
+        r#"<p:sld xmlns:p="p" xmlns:a="a" xmlns:r="r"><p:cSld><p:spTree>{body}</p:spTree></p:cSld></p:sld>"#
+    )
 }
 
 fn shape(text: &str) -> String {
@@ -61,8 +63,14 @@ fn one_branch_of_alternate_content_is_read() {
         ))
     };
     let md = markdown(&both(&shape("From choice"), &shape("From fallback")));
-    assert!(md.contains("From choice") && !md.contains("From fallback"), "{md}");
-    let md = markdown(&both("<p:contentPart r:id=\"rId9\"/>", &shape("From fallback")));
+    assert!(
+        md.contains("From choice") && !md.contains("From fallback"),
+        "{md}"
+    );
+    let md = markdown(&both(
+        "<p:contentPart r:id=\"rId9\"/>",
+        &shape("From fallback"),
+    ));
     assert!(md.contains("From fallback"), "{md}");
 }
 
@@ -80,5 +88,9 @@ fn smartart_cdata_is_read() {
         ),
         ("ppt/diagrams/data1.xml", diagram.to_string()),
     ]);
-    assert!(markdown(&data).contains("In <CDATA> box"), "{}", markdown(&data));
+    assert!(
+        markdown(&data).contains("In <CDATA> box"),
+        "{}",
+        markdown(&data)
+    );
 }

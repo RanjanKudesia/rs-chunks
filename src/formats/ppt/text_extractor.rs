@@ -191,7 +191,10 @@ fn split_unplaced(
         }
     }
     if slides.iter().all(Vec::is_empty) && (slides.is_empty() || slides.len() == escher.len()) {
-        slides = escher.iter().map(|raw| build_slide_paragraphs(raw)).collect();
+        slides = escher
+            .iter()
+            .map(|raw| build_slide_paragraphs(raw))
+            .collect();
     } else if escher.len() == slides.len() {
         for (slide, raw) in slides.iter_mut().zip(&escher) {
             merge_freeform(slide, raw);

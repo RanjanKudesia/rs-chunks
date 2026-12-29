@@ -169,6 +169,7 @@ pub(crate) fn document(
 
 fn cell(t: &str) -> Cell {
     Cell {
+        hidden: false,
         text: t.to_string(),
         kind: None,
         colspan: 1,
@@ -209,6 +210,7 @@ fn rows_of(markdown: &str) -> Vec<Row> {
                 cells: cells
                     .into_iter()
                     .map(|t| Cell {
+                        hidden: false,
                         text: t,
                         kind: None,
                         colspan: 1,
@@ -250,7 +252,10 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
     let mut take_notes = |out: &mut Vec<DocParagraph>, before: u32| {
         while notes.first_key_value().is_some_and(|(&n, _)| n < before) {
             if let Some((n, text)) = notes.pop_first() {
-                out.push(DocParagraph::notes(text, Some(n.saturating_sub(1) as usize)));
+                out.push(DocParagraph::notes(
+                    text,
+                    Some(n.saturating_sub(1) as usize),
+                ));
             }
         }
     };

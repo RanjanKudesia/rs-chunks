@@ -226,6 +226,7 @@ pub(super) fn chunk_with_images(
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
     let src = Source::from_bytes(bytes, Needs::Blocks)?;
+    let hidden = super::common::hidden_ids(&src.blocks);
     let mut blocks = src.blocks;
     // Put the blocks on the caller's pages before the walk below reads them.
     let ends = src
@@ -264,5 +265,6 @@ pub(super) fn chunk_with_images(
             c.metadata,
         ));
     }
+    super::common::mark_hidden(&mut chunks, &hidden);
     Ok((chunks, image_out))
 }

@@ -8,9 +8,13 @@ use chunks_rs::formats::xlsx;
 /// A sheet starting in column B: a line, a declared table at B3:C4 with a
 /// note beside it, a gap and two more rows.
 fn workbook() -> Vec<u8> {
-    let cell = |at: &str, text: &str| format!(r#"<c r="{at}" t="inlineStr"><is><t>{text}</t></is></c>"#);
+    let cell =
+        |at: &str, text: &str| format!(r#"<c r="{at}" t="inlineStr"><is><t>{text}</t></is></c>"#);
     let row = |n: u32, cells: &[(&str, &str)]| {
-        let cells: String = cells.iter().map(|(c, t)| cell(&format!("{c}{n}"), t)).collect();
+        let cells: String = cells
+            .iter()
+            .map(|(c, t)| cell(&format!("{c}{n}"), t))
+            .collect();
         format!(r#"<row r="{n}">{cells}</row>"#)
     };
     let sheet = [
@@ -42,9 +46,19 @@ fn workbook() -> Vec<u8> {
 #[test]
 fn rows_outside_a_declared_table_come_out_once_and_in_order() {
     let data = workbook();
-    let chunks =
-        xlsx::chunk_from_bytes(&data, "xlsx", "table", 50, 3, 1, true, Vec::new(), true, 2000)
-            .unwrap();
+    let chunks = xlsx::chunk_from_bytes(
+        &data,
+        "xlsx",
+        "table",
+        50,
+        3,
+        1,
+        true,
+        Vec::new(),
+        true,
+        2000,
+    )
+    .unwrap();
     let text: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
     // A one-line region is its own header, as anywhere else.
     assert_eq!(

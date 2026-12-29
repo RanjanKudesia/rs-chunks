@@ -400,11 +400,10 @@ pub fn build_table_chunks(
             title = Title::default();
         }
         // What no declared table covers comes out as ordinary regions.
-        let rest = (!tables.is_empty())
-            .then(|| outside_tables(&rows, base_row_index, base_col, &tables));
-        let rest: Option<Vec<&[Data]>> = rest
-            .as_ref()
-            .map(|r| r.iter().map(Vec::as_slice).collect());
+        let rest =
+            (!tables.is_empty()).then(|| outside_tables(&rows, base_row_index, base_col, &tables));
+        let rest: Option<Vec<&[Data]>> =
+            rest.as_ref().map(|r| r.iter().map(Vec::as_slice).collect());
         let free = rest.as_deref().unwrap_or(&rows);
         tables.extend(build_heuristic_tables(
             &free[title.skip..],
@@ -521,7 +520,8 @@ pub fn build_table_chunks(
             if row_lines.is_empty() {
                 let local_header = header_row_abs.saturating_sub(base_row_index);
                 if let Some(header_row) = rows.get(local_header) {
-                    let values = get_row_values(header_row, base_col, table.start_col, table.end_col);
+                    let values =
+                        get_row_values(header_row, base_col, table.start_col, table.end_col);
                     if !row_is_empty_public(&values) {
                         let line = serialize_table_row(&values, &table.headers, include_headers);
                         row_lines.push((header_row_abs, line));

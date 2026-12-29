@@ -72,6 +72,7 @@ pub(super) fn build(
                 colspan: c.colspan.max(1),
                 rowspan,
                 blocks,
+                hidden: c.hidden,
             });
         }
         rows.push(Row {
@@ -127,6 +128,7 @@ mod tests {
             vmerge,
             col,
             blocks: Vec::new(),
+            hidden: false,
         }
     }
 

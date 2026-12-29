@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use crate::document::{Annotations, Block, Common, Document, Span};
+use crate::document::{Annotations, Block, Common, Document, Row, Span};
 
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
 use super::lower_table::{chart_text, grid, table_images};
@@ -123,14 +123,14 @@ fn hyperlinks(spans: &[Span], links: &mut HashMap<String, String>) -> Vec<(Strin
     out
 }
 
+/// Hidden text does not split a link.
 fn same_format(a: &Span, b: &Span) -> bool {
-    Span {
+    let bare = |s: &Span| Span {
         text: String::new(),
-        ..a.clone()
-    } == Span {
-        text: String::new(),
-        ..b.clone()
-    }
+        hidden: false,
+        ..s.clone()
+    };
+    bare(a) == bare(b)
 }
 
 /// Word's counter value, read back from the marker it displays (`9.`, `1.2.`,
@@ -203,6 +203,7 @@ impl Lower<'_> {
             b.text = seg;
             b.json_id = self.top;
             b.continuation = i > 0;
+            b.hidden = spans.iter().any(|s| s.hidden && !s.text.trim().is_empty());
             shape(&mut b);
             if i == 0 {
                 b.footnote_refs = c.footnotes.clone();
@@ -293,6 +294,7 @@ impl Lower<'_> {
                 t.text = render_table_markdown(&grid(rows, &mut self.repeat_budget));
                 t.pictures = table_images(rows, &mut t.images);
                 t.has_drawing = !t.images.is_empty();
+                t.hidden = table_hidden(rows);
                 if !t.text.is_empty() || t.has_drawing {
                     self.out.push(t);
                 }
@@ -355,6 +357,15 @@ impl Lower<'_> {
             Block::SectionBreak { common } => self.holder(common).section_break = true,
         }
     }
+}
+
+fn table_hidden(rows: &[Row]) -> bool {
+    rows.iter().flat_map(|r| &r.cells).any(|c| {
+        c.hidden
+            || c.blocks
+                .iter()
+                .any(|b| matches!(b, Block::Table { rows, .. } if table_hidden(rows)))
+    })
 }
 
 /// A style as the walker sees it: Word's style id. The JSON carries the

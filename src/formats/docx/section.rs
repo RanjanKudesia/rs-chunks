@@ -374,15 +374,16 @@ pub(super) fn chunk(src: Source) -> Vec<crate::chunk::Chunk> {
 
 pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let blocks = lower_blocks(Source::from_bytes(bytes, Needs::Blocks)?.blocks);
+    let src = Source::from_bytes(bytes, Needs::Blocks)?;
+    let hidden = super::common::hidden_ids(&src.blocks);
+    let blocks = lower_blocks(src.blocks);
     let mut image_out = Vec::new();
     let combined =
         build_section_chunks_with_images(blocks, &image_rids_map, &mut archive, &mut image_out);
-    Ok((
-        combined
-            .into_iter()
-            .map(|(ct, c, m)| crate::chunk::Chunk::new(c, ct, m))
-            .collect(),
-        image_out,
-    ))
+    let mut chunks: Vec<crate::chunk::Chunk> = combined
+        .into_iter()
+        .map(|(ct, c, m)| crate::chunk::Chunk::new(c, ct, m))
+        .collect();
+    super::common::mark_hidden(&mut chunks, &hidden);
+    Ok((chunks, image_out))
 }

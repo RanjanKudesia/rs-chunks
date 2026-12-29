@@ -144,7 +144,12 @@ fn build_from_named_sections(
             }),
         });
 
-        flush_section_body(&mut result, Some(&section_name), &section_slides, total_slides);
+        flush_section_body(
+            &mut result,
+            Some(&section_name),
+            &section_slides,
+            total_slides,
+        );
     }
     result
 }
