@@ -377,6 +377,10 @@ pub(super) struct Biff {
     /// the characters still to come.
     open: Option<(usize, usize)>,
     notes: Vec<(usize, Raw)>,
+    /// Set for BIFF5, where a `NOTE` holds its text itself, in this code page.
+    code_page: Option<&'static encoding_rs::Encoding>,
+    /// The cell and bytes of each such note.
+    old_notes: Vec<((usize, usize), Vec<u8>)>,
 }
 
 /// An `XLUnicodeString` without its count: a flags byte, then `count`
@@ -396,8 +400,40 @@ fn characters(b: &[u8], count: usize, into: &mut String, max: usize) -> usize {
 }
 
 impl Biff {
+    /// Reads BIFF8, or BIFF5 when given the workbook's code page.
+    pub fn new(code_page: Option<&'static encoding_rs::Encoding>) -> Biff {
+        Biff {
+            code_page,
+            ..Biff::default()
+        }
+    }
+
+    /// `NOTE` of BIFF5: row, column, length, text. A long text goes on in
+    /// further ones whose row is `0xFFFF` and length that of their part.
+    fn old_note(&mut self, body: &[u8]) {
+        let (Some(row), Some(column), Some(length)) = (le16(body, 0), le16(body, 2), le16(body, 4))
+        else {
+            return;
+        };
+        let text = body.get(6..).unwrap_or_default();
+        let text = &text[..text.len().min(length)];
+        if row != 0xFFFF {
+            if self.old_notes.len() < MAX_COMMENTS {
+                self.old_notes.push(((row, column), text.to_vec()));
+            }
+        } else if let Some((_, held)) = self.old_notes.last_mut() {
+            held.extend_from_slice(&text[..text.len().min(MAX_TEXT.saturating_sub(held.len()))]);
+        }
+    }
+
     /// One record of the sheet's substream.
     pub fn record(&mut self, id: usize, body: &[u8]) {
+        if self.code_page.is_some() {
+            if id == 0x001C {
+                self.old_note(body);
+            }
+            return;
+        }
         if let Some((object, left)) = self.open.take() {
             if id == 0x003C {
                 let text = self.texts.entry(object).or_default();
@@ -440,6 +476,20 @@ impl Biff {
 
     /// The sheet's notes with their text. A text box is one note's.
     pub fn finish(mut self) -> Vec<Raw> {
+        if let Some(code_page) = self.code_page {
+            let notes = self.old_notes.into_iter();
+            return notes
+                .map(|(at, bytes)| {
+                    let mut raw = Raw {
+                        at,
+                        ..Raw::default()
+                    };
+                    let (text, _) = code_page.decode_without_bom_handling(&bytes);
+                    append(&mut raw.text, &text, MAX_TEXT);
+                    raw
+                })
+                .collect();
+        }
         let notes = self.notes.into_iter();
         notes
             .map(|(object, mut raw)| {

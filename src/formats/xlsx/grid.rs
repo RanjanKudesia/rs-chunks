@@ -40,13 +40,13 @@ pub(super) fn grid_budget(listed: usize) -> usize {
 }
 
 /// Bytes of text `listed` filled cells may hold.
-fn text_budget(listed: usize) -> usize {
+pub(crate) fn text_budget(listed: usize) -> usize {
     MAX_TEXT
         .saturating_add(listed.saturating_mul(TEXT_PER_LISTED))
         .min(TEXT_CEILING)
 }
 
-fn check_text(text: usize, listed: usize) -> Result<(), String> {
+pub(crate) fn check_text(text: usize, listed: usize) -> Result<(), String> {
     let limit = text_budget(listed);
     if text > limit {
         return Err(format!(
@@ -250,11 +250,13 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
     }
     let lengths = shared_string_lengths(&stream);
     let (mut text, mut listed) = (0usize, 0usize);
+    let mut formulas = 0usize;
     let globals = biff(&stream, 0).take_while(|&(id, _)| id != EOF);
     // Every sheet in the list is read, two that start at one place included.
     for (_, sheet) in globals.filter(|&(id, _)| id == 0x0085) {
         let Some(at) = le32(sheet, 0) else { continue };
         let mut depth = 0usize;
+        let mut shared = SharedFormulas::default();
         for (id, body) in biff(&stream, at) {
             match id {
                 BOF => depth += 1,
@@ -272,6 +274,7 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
                     ));
                 }
             }
+            shared.read(id, body);
             match id {
                 // LabelSst: the cell, its style, then the string's index.
                 0x00FD => {
@@ -290,8 +293,59 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
                 check_text(whole.max(text), listed)?;
             }
         }
+        formulas = formulas.saturating_add(shared.written_out());
+        if formulas > MAX_TEXT {
+            return Err(format!(
+                "Refused: the shared formulas, written out for each cell, come to {}; \
+                 the limit is {}",
+                bytes(formulas as u64),
+                bytes(MAX_TEXT as u64)
+            ));
+        }
     }
     Ok(true)
+}
+
+/// A formula stored once for a range of cells: calamine writes it out again
+/// for each of them, so a long one in many cells costs far more than the file.
+#[derive(Default)]
+struct SharedFormulas {
+    /// Cells that only point at a shared or array formula.
+    pointers: usize,
+    /// The longest of those formulas, in bytes.
+    longest: usize,
+    /// Each formula's length times the cells of its range.
+    over_ranges: usize,
+}
+
+impl SharedFormulas {
+    fn read(&mut self, id: usize, body: &[u8]) {
+        let length_at = match id {
+            // Formula: a lone PtgExp is the pointer.
+            0x0006 if body.get(22) == Some(&0x01) => return self.pointers += 1,
+            0x04BC => 8,
+            0x0221 => 12,
+            _ => return,
+        };
+        let (Some(top), Some(bottom), Some(&[left, right]), Some(length)) = (
+            le16(body, 0),
+            le16(body, 2),
+            body.get(4..6),
+            le16(body, length_at),
+        ) else {
+            return;
+        };
+        let rows = (bottom + 1).saturating_sub(top);
+        let cells = rows * usize::from(right.saturating_sub(left)) + rows;
+        self.longest = self.longest.max(length);
+        self.over_ranges = self.over_ranges.saturating_add(cells * length);
+    }
+
+    /// No less than the bytes calamine will decode.
+    fn written_out(&self) -> usize {
+        self.over_ranges
+            .min(self.pointers.saturating_mul(self.longest))
+    }
 }
 
 /// The columns of an `.xls` sheet.
@@ -308,8 +362,24 @@ fn last_column(id: usize, body: &[u8]) -> Option<usize> {
     }
 }
 
-/// The length in characters of each string of the shared string table, which
-/// runs on through `CONTINUE` records ([MS-XLS] 2.5.293).
+/// The bytes a run of a BIFF8 string takes as UTF-8, its letters written in
+/// one byte each or two.
+fn utf8_length(run: &[u8], wide: bool) -> usize {
+    if !wide {
+        return run.len() + run.iter().filter(|&&b| b >= 0x80).count();
+    }
+    run.chunks_exact(2)
+        .map(|b| match u16::from_le_bytes([b[0], b[1]]) {
+            0..=0x7F => 1,
+            // Each half of a surrogate pair is two of its four.
+            0x80..=0x7FF | 0xD800..=0xDFFF => 2,
+            _ => 3,
+        })
+        .sum()
+}
+
+/// The length in bytes of each string of the shared string table, which runs
+/// on through `CONTINUE` records ([MS-XLS] 2.5.293).
 fn shared_string_lengths(stream: &[u8]) -> Vec<usize> {
     let mut records = biff(stream, 0)
         .take_while(|&(id, _)| id != EOF)
@@ -341,22 +411,25 @@ fn shared_string_lengths(stream: &[u8]) -> Vec<usize> {
             at += 4;
         }
         part = part.get(at..).unwrap_or_default();
-        lengths.push(length);
         let (mut left, mut wide) = (length, flags & 1 != 0);
+        let mut bytes = 0;
         while left > 0 {
             let width = if wide { 2 } else { 1 };
             let here = left.min(part.len() / width);
             left -= here;
+            bytes += utf8_length(&part[..here * width], wide);
             part = &part[here * width..];
             if left > 0 {
                 // A string cut in two says again how wide its letters are.
                 let Some(next) = rest.next() else {
+                    lengths.push(bytes);
                     return lengths;
                 };
                 wide = next.first().is_some_and(|f| f & 1 != 0);
                 part = next.get(1..).unwrap_or_default();
             }
         }
+        lengths.push(bytes);
         while after > part.len() {
             after -= part.len();
             let Some(next) = rest.next() else {

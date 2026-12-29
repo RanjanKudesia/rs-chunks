@@ -228,3 +228,54 @@ fn many_sheets_and_comments_are_shared_out_once() {
         markdown.contains("## S2999\n\n| cell |\n| --- |\n\n> **Comment by Ed (A1):** note 2999")
     );
 }
+
+/// BIFF5 keeps a note's text in its `NOTE` records, in the workbook's code
+/// page, a long one in several.
+#[test]
+fn biff5_notes_are_read() {
+    fn record(out: &mut Vec<u8>, id: u16, body: &[u8]) {
+        out.extend(id.to_le_bytes());
+        out.extend((body.len() as u16).to_le_bytes());
+        out.extend(body);
+    }
+    let words = |all: &[u16]| {
+        all.iter()
+            .flat_map(|n| n.to_le_bytes())
+            .collect::<Vec<u8>>()
+    };
+    let mut stream = Vec::new();
+    record(&mut stream, 0x0809, &words(&[0x0500, 5, 0, 0]));
+    record(&mut stream, 0x0042, &words(&[1251]));
+    // BoundSheet and EOF are 12 and 4 bytes.
+    let start = stream.len() as u32 + 16;
+    let mut bound = start.to_le_bytes().to_vec();
+    bound.extend([0, 0, 1, b'S']);
+    record(&mut stream, 0x0085, &bound);
+    record(&mut stream, 0x000A, &[]);
+    record(&mut stream, 0x0809, &words(&[0x0500, 0x10, 0, 0]));
+    let mut label = words(&[0, 0, 0, 4]);
+    label.extend(b"cell");
+    record(&mut stream, 0x0204, &label);
+    // Six bytes of Cyrillic in two records, at B3.
+    let mut note = words(&[2, 1, 6]);
+    note.extend([0xCF, 0xF0, 0xE8]);
+    record(&mut stream, 0x001C, &note);
+    let mut more = words(&[0xFFFF, 0, 3]);
+    more.extend([0xE2, 0xE5, 0xF2]);
+    record(&mut stream, 0x001C, &more);
+    record(&mut stream, 0x000A, &[]);
+
+    let mut file = cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).unwrap();
+    file.create_stream("Book")
+        .unwrap()
+        .write_all(&stream)
+        .unwrap();
+    file.flush().unwrap();
+    let data = file.into_inner().into_inner();
+
+    let markdown = markdown_agrees(&data, "xls");
+    assert!(
+        markdown.contains("> **Comment (B3):** Привет"),
+        "{markdown}"
+    );
+}

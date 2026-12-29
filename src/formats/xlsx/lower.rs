@@ -121,7 +121,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
         .sum();
     let budget = grid_budget(listed);
     let mut cells = CellBudget(budget);
-    // Named tables, named ranges and print areas are sizes the modes walk too.
+    // Named tables and named ranges are sizes the modes walk too.
     let mut fact_cells = CellBudget(budget);
     // A table that names no sheet is on the one of the table before it.
     let mut last_sheet = sheets
@@ -325,10 +325,8 @@ fn tables_of(mut sheet: BookSheet, grids: Vec<Grid>, cells: &mut CellBudget) -> 
             part.print_areas = part
                 .print_areas
                 .map(|a| {
-                    a.into_iter()
-                        .filter_map(fit)
-                        .map(&mut bound)
-                        .collect::<Vec<_>>()
+                    // Not bounded: only the data inside one is ever read.
+                    a.into_iter().filter_map(fit).collect::<Vec<_>>()
                 })
                 .filter(|a| !a.is_empty());
             part

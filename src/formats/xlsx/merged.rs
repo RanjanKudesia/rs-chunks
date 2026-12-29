@@ -191,6 +191,38 @@ fn across(
     }
 }
 
+/// [`across`] for a table that has a header row of its own: `cells` are those
+/// of sheet row `row` from column `first_col`, and `merges` is sorted.
+pub(super) fn fill_header(cells: &mut [Data], merges: &[Rect], row: usize, first_col: usize) {
+    let mut filled = cells.iter().filter(|c| !matches!(c, Data::Empty));
+    if filled.nth(1).is_none() {
+        return;
+    }
+    let mut done = 0;
+    for &(r0, c0, _, c1) in &merges[merges.partition_point(|m| m.0 < row)..] {
+        if r0 != row {
+            break;
+        }
+        let Some(at) = c0.checked_sub(first_col).filter(|_| c1 > c0) else {
+            continue;
+        };
+        let Some(Data::String(value)) = cells.get(at) else {
+            continue;
+        };
+        if !(1..=MAX_VALUE).contains(&value.len()) {
+            continue;
+        }
+        let value = cells[at].clone();
+        let end = (c1 - first_col + 1).min(cells.len());
+        for cell in &mut cells[(at + 1).max(done).min(end)..end] {
+            if matches!(cell, Data::Empty) {
+                *cell = value.clone();
+            }
+        }
+        done = done.max(end);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

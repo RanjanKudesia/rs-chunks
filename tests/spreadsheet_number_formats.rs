@@ -100,7 +100,8 @@ fn string12(text: &str) -> Vec<u8> {
     out
 }
 
-fn xlsb_file() -> Vec<u8> {
+/// With `short`, the cells are the records that leave their column out.
+fn xlsb_file(short: bool) -> Vec<u8> {
     let mut book = Vec::new();
     let mut sheet = vec![0, 0, 0, 0, 1, 0, 0, 0];
     sheet.extend(string12("rId1"));
@@ -131,14 +132,22 @@ fn xlsb_file() -> Vec<u8> {
     record12(&mut cells, 0x0091, &[]);
     record12(&mut cells, 0x0000, &[0; 17]);
     let cell = |column: usize, style: usize| {
-        let mut body = (column as u32).to_le_bytes().to_vec();
+        let mut body = match short {
+            true => Vec::new(),
+            false => (column as u32).to_le_bytes().to_vec(),
+        };
         body.extend((style as u32).to_le_bytes());
         body
+    };
+    let (string, number) = if short {
+        (0x0011, 0x0010)
+    } else {
+        (0x0006, 0x0005)
     };
     for (c, text) in HEAD.iter().enumerate() {
         let mut body = cell(c, 5);
         body.extend(string12(text));
-        record12(&mut cells, 0x0006, &body);
+        record12(&mut cells, string, &body);
     }
     record12(
         &mut cells,
@@ -148,7 +157,7 @@ fn xlsb_file() -> Vec<u8> {
     for (c, v) in STORED.iter().enumerate() {
         let mut body = cell(c, c);
         body.extend(v.to_le_bytes());
-        record12(&mut cells, 0x0005, &body);
+        record12(&mut cells, number, &body);
     }
     record12(&mut cells, 0x0092, &[]);
 
@@ -174,9 +183,11 @@ fn record(out: &mut Vec<u8>, id: u16, body: &[u8]) {
     out.extend(body);
 }
 
-fn xls_file() -> Vec<u8> {
+/// BIFF8, or with `old` BIFF5: one byte a letter and no width flag.
+fn xls_file(old: bool) -> Vec<u8> {
+    let version: u16 = if old { 0x0500 } else { 0x0600 };
     let bof = |kind: u16| {
-        let mut body = 0x0600u16.to_le_bytes().to_vec();
+        let mut body = version.to_le_bytes().to_vec();
         body.extend(kind.to_le_bytes());
         body.extend([0; 12]);
         body
@@ -185,8 +196,13 @@ fn xls_file() -> Vec<u8> {
     record(&mut globals, 0x0809, &bof(5));
     for (id, code) in CODES {
         let mut body = id.to_le_bytes().to_vec();
-        body.extend((code.len() as u16).to_le_bytes());
-        body.push(0);
+        match old {
+            true => body.push(code.len() as u8),
+            false => {
+                body.extend((code.len() as u16).to_le_bytes());
+                body.push(0);
+            }
+        }
         body.extend(code.as_bytes());
         record(&mut globals, 0x041E, &body);
     }
@@ -196,10 +212,13 @@ fn xls_file() -> Vec<u8> {
         body.extend([0; 16]);
         record(&mut globals, 0x00E0, &body);
     }
-    // BoundSheet8, then EOF: 13 and 4 bytes.
-    let start = (globals.len() + 13 + 4) as u32;
+    // BoundSheet8, then EOF: 13 and 4 bytes, one less in BIFF5.
+    let start = (globals.len() + 13 + 4 - usize::from(old)) as u32;
     let mut bound = start.to_le_bytes().to_vec();
-    bound.extend([0, 0, 1, 0, b'S']);
+    bound.extend(match old {
+        true => vec![0, 0, 1, b'S'],
+        false => vec![0, 0, 1, 0, b'S'],
+    });
     record(&mut globals, 0x0085, &bound);
     record(&mut globals, 0x000A, &[]);
     assert_eq!(globals.len(), start as usize);
@@ -215,7 +234,9 @@ fn xls_file() -> Vec<u8> {
     for (c, text) in HEAD.iter().enumerate() {
         let mut body = cell(0, c, 5);
         body.extend((text.len() as u16).to_le_bytes());
-        body.push(0);
+        if !old {
+            body.push(0);
+        }
         body.extend(text.as_bytes());
         record(&mut stream, 0x0204, &body);
     }
@@ -238,7 +259,7 @@ fn xls_file() -> Vec<u8> {
     record(&mut stream, 0x000A, &[]);
 
     let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
-    file.create_stream("Workbook")
+    file.create_stream(if old { "Book" } else { "Workbook" })
         .unwrap()
         .write_all(&stream)
         .unwrap();
@@ -322,11 +343,13 @@ fn ods_file() -> Vec<u8> {
     ])
 }
 
-fn files() -> [(&'static str, Vec<u8>); 4] {
+fn files() -> [(&'static str, Vec<u8>); 6] {
     [
         ("xlsx", xlsx_file()),
-        ("xlsb", xlsb_file()),
-        ("xls", xls_file()),
+        ("xlsb", xlsb_file(false)),
+        ("xlsb", xlsb_file(true)),
+        ("xls", xls_file(false)),
+        ("xls", xls_file(true)),
         ("ods", ods_file()),
     ]
 }

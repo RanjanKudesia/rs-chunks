@@ -1004,7 +1004,7 @@ pub fn detect_contiguous_regions(rows: &[&[Data]], base_row: usize) -> Vec<DataR
 }
 
 pub fn serialize_row_kv(headers: &[String], cells: &[Data]) -> String {
-    let mut allow = Allowance(usize::MAX);
+    let mut allow = Allowance(usize::MAX, usize::MAX);
     row_line(headers, cells, true, headers.len(), &mut allow)
 }
 
@@ -1098,25 +1098,28 @@ pub fn data_start_with_header_fallback(
     }
 }
 
-fn build_headers(
+/// The names of `col_count` columns: the header row's cell, or `Column N` by
+/// the sheet's own numbering, `first_col` (from 0) being the first of them.
+pub(super) fn build_headers(
     rows: &[&[Data]],
     header_row_index: Option<usize>,
     col_count: usize,
+    first_col: usize,
 ) -> Vec<String> {
-    let mut headers = Vec::with_capacity(col_count);
-    for idx in 0..col_count {
-        let header = header_row_index
-            .and_then(|row_index| rows.get(row_index))
-            .and_then(|row| row.get(idx))
-            .map(cell_to_string)
-            .unwrap_or_default();
-        if header.trim().is_empty() {
-            headers.push(format!("Column {}", idx + 1));
-        } else {
-            headers.push(header);
-        }
-    }
-    headers
+    (0..col_count)
+        .map(|idx| {
+            let header = header_row_index
+                .and_then(|row_index| rows.get(row_index))
+                .and_then(|row| row.get(idx))
+                .map(cell_to_string)
+                .unwrap_or_default();
+            if header.trim().is_empty() {
+                format!("Column {}", first_col + idx + 1)
+            } else {
+                header
+            }
+        })
+        .collect()
 }
 
 fn serialize_row_values(cells: &[Data], col_count: usize) -> String {
@@ -1229,7 +1232,7 @@ pub(crate) fn build_row_chunks(
         }
         let start_row_index =
             data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
-        let headers = build_headers(rows, header_row_index, col_count);
+        let headers = build_headers(rows, header_row_index, col_count, base_col);
 
         let mut pending_rows: Vec<(usize, &[Data])> = Vec::new();
         let mut chunk_index = continued_index(&chunks, sheet);

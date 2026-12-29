@@ -41,8 +41,8 @@ fn u32_at(d: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.try_into().ok()?))
 }
 
-fn decode(bytes: &[u8], codepage: u16) -> String {
-    let encoding: &'static Encoding = match codepage {
+pub(crate) fn encoding_of(codepage: u16) -> &'static Encoding {
+    match codepage {
         1200 => UTF_16LE,
         65001 => UTF_8,
         874 => WINDOWS_874,
@@ -50,8 +50,11 @@ fn decode(bytes: &[u8], codepage: u16) -> String {
         1258 => WINDOWS_1258,
         10000 => MACINTOSH,
         other => crate::formats::rtf::encoding::codepage_to_encoding(other.into()),
-    };
-    let (text, _) = encoding.decode_without_bom_handling(bytes);
+    }
+}
+
+fn decode(bytes: &[u8], codepage: u16) -> String {
+    let (text, _) = encoding_of(codepage).decode_without_bom_handling(bytes);
     text.split('\0').next().unwrap_or("").trim().to_string()
 }
 

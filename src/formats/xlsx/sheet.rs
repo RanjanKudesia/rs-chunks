@@ -2,35 +2,14 @@ use calamine::Data;
 use serde_json::json;
 
 use super::common::{
-    cell_to_string, detect_header_row, row_is_empty_public, row_line, split_lines_below,
-    stamp_last, widest, Title, XlsxChunkRecord, CT_SHEET,
+    build_headers, detect_header_row, row_is_empty_public, row_line, split_lines_below, stamp_last,
+    widest, Title, XlsxChunkRecord, CT_SHEET,
 };
 
 fn row_slice_with_fill(row: &[Data], col_count: usize) -> Vec<Data> {
     (0..col_count)
         .map(|idx| row.get(idx).cloned().unwrap_or(Data::Empty))
         .collect()
-}
-
-fn build_headers(
-    rows: &[&[Data]],
-    header_row_index: Option<usize>,
-    col_count: usize,
-) -> Vec<String> {
-    let mut headers = Vec::with_capacity(col_count);
-    for idx in 0..col_count {
-        let header = header_row_index
-            .and_then(|row_index| rows.get(row_index))
-            .and_then(|row| row.get(idx))
-            .map(cell_to_string)
-            .unwrap_or_default();
-        if header.trim().is_empty() {
-            headers.push(format!("Column {}", idx + 1));
-        } else {
-            headers.push(header);
-        }
-    }
-    headers
 }
 
 pub fn build_sheet_chunks(
@@ -85,7 +64,7 @@ pub fn build_sheet_chunks(
         let base_row = base_row + title.skip;
         let rows = &rows[title.skip..];
         let header_row_index = detect_header_row(rows);
-        let headers = build_headers(rows, header_row_index, col_count);
+        let headers = build_headers(rows, header_row_index, col_count, base_col);
         let data_start_row = header_row_index.map_or(0, |idx| idx + 1);
 
         let mut data_lines: Vec<String> = Vec::new();

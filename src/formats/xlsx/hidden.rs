@@ -296,13 +296,13 @@ fn value<'a>(attributes: &'a [(Vec<u8>, String)], key: &str) -> Option<&'a str> 
         .map(|(_, v)| v.as_str())
 }
 
-/// `<row r hidden>` and `<col min max hidden>`. Only tags that say `hidden`
-/// are parsed, so a sheet of cells costs one scan.
-// ponytail: a hidden `<row>` without its optional `r` is not marked; count the
-// rows if a writer that omits it turns up.
+/// `<row hidden>` and `<col min max hidden>`.
 fn ooxml(part: impl Read, hidden: &mut Hidden) {
+    // The row after the last one read.
+    let mut next = 0;
     windows(part, |xml| {
-        ooxml_tags(xml, hidden);
+        ooxml_rows(xml, &mut next, hidden);
+        ooxml_cols(xml, hidden);
         ooxml_merges(xml, hidden);
     });
 }
@@ -321,20 +321,87 @@ fn ooxml_merges(xml: &[u8], hidden: &mut Hidden) {
         }
         let rest = &xml[at + NAME.len()..];
         let rest = &rest[..tag_end(rest)];
-        let Some(value) = find(rest, b"ref=").next().map(|i| &rest[i + 4..]) else {
-            continue;
-        };
-        let Some((quote, value)) = value.split_first() else {
-            continue;
-        };
-        let value = value.split(|b| b == quote).next().unwrap_or_default();
-        if let Some(rect) = std::str::from_utf8(value).ok().and_then(parse_range_ref) {
+        if let Some(rect) = attribute(rest, b"ref=").and_then(parse_range_ref) {
             merged::push(&mut hidden.merged, rect);
         }
     }
 }
 
-fn ooxml_tags(xml: &[u8], hidden: &mut Hidden) {
+/// The text of the attribute `name` (`r=`) in the head of a tag, unparsed.
+fn attribute<'a>(head: &'a [u8], name: &'a [u8]) -> Option<&'a str> {
+    let at = find(head, name).find(|&i| i == 0 || head[i - 1].is_ascii_whitespace())?;
+    let (quote, value) = head[at + name.len()..].split_first()?;
+    std::str::from_utf8(value.split(|b| b == quote).next()?).ok()
+}
+
+/// Whether the `row` at `at` is the name of an opening tag, prefixed or not.
+fn is_row(xml: &[u8], at: usize) -> bool {
+    let mut before = &xml[..at];
+    if let Some(prefix) = before.strip_suffix(b":") {
+        let name = prefix
+            .iter()
+            .rev()
+            .take_while(|b| b.is_ascii_alphanumeric());
+        before = &prefix[..prefix.len() - name.count()];
+    }
+    before.ends_with(b"<") && xml.get(at + 3).is_some_and(|b| b" \t\r\n/>".contains(b))
+}
+
+/// The number (from 1) a row tag gives itself.
+fn row_number(head: &[u8]) -> Option<usize> {
+    attribute(head, b"r=")?.parse().ok().filter(|&r| r > 0)
+}
+
+/// Every `<row>` is looked at: its `r` is optional, and without it a row is
+/// the one after the last, as calamine counts them.
+fn ooxml_rows(xml: &[u8], next: &mut usize, hidden: &mut Hidden) {
+    // Nothing to mark: only the last row's number is wanted, if it gives one.
+    if find(xml, b"hidden").next().is_none() {
+        let last = (0..xml.len().saturating_sub(3))
+            .rev()
+            .find(|&i| xml[i] == b'r' && xml[i..].starts_with(b"row") && is_row(xml, i));
+        let after = last.map(|at| &xml[at + 3..]);
+        if let Some(number) = after.and_then(|after| row_number(&after[..tag_end(after)])) {
+            *next = number;
+            return;
+        }
+    }
+    for at in find(xml, b"row") {
+        if !is_row(xml, at) {
+            continue;
+        }
+        let after = &xml[at + 3..];
+        let end = tag_end(after);
+        let head = &after[..end];
+        let row = match row_number(head) {
+            Some(r) => r - 1,
+            // Its cells may still say where they are.
+            None => first_cell_row(after.get(end + 1..).unwrap_or_default()).unwrap_or(*next),
+        };
+        *next = row.saturating_add(1);
+        if row < MAX_SHEET_ROWS
+            && find(head, b"hidden").next().is_some()
+            && matches!(attribute(head, b"hidden="), Some("1" | "true"))
+        {
+            push(&mut hidden.rows, row, row);
+        }
+    }
+}
+
+/// The row (from 0) that the `r` of the cell opening `xml` names.
+fn first_cell_row(xml: &[u8]) -> Option<usize> {
+    let cell = &xml[xml.iter().position(|&b| b == b'<')?..];
+    let cell = &cell[..tag_end(cell)];
+    if !cell.starts_with(b"<c ") && !find(cell, b":c ").next().is_some() {
+        return None;
+    }
+    let reference = attribute(cell, b"r=")?;
+    let digits = reference.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    digits.parse::<usize>().ok()?.checked_sub(1)
+}
+
+/// `<col min max hidden>`. Only tags that say `hidden` are parsed.
+fn ooxml_cols(xml: &[u8], hidden: &mut Hidden) {
     let mut seen = 0;
     for at in find(xml, b"hidden") {
         // Some writers say on every row that it is not hidden.
@@ -359,7 +426,7 @@ fn ooxml_tags(xml: &[u8], hidden: &mut Hidden) {
         let Some((name, attributes)) = tag(xml, start) else {
             continue;
         };
-        if !matches!(value(&attributes, "hidden"), Some("1" | "true")) {
+        if name != b"col" || !matches!(value(&attributes, "hidden"), Some("1" | "true")) {
             continue;
         }
         let number = |key| {
@@ -367,21 +434,11 @@ fn ooxml_tags(xml: &[u8], hidden: &mut Hidden) {
                 .and_then(|v| v.parse::<usize>().ok())
                 .filter(|&n| n > 0)
         };
-        match name.as_slice() {
-            b"row" => {
-                if let Some(r) = number("r").filter(|&r| r <= MAX_SHEET_ROWS) {
-                    push(&mut hidden.rows, r - 1, r - 1);
-                }
+        if let (Some(a), Some(b)) = (number("min"), number("max")) {
+            let b = b.min(MAX_SHEET_COLS);
+            if a <= b {
+                push(&mut hidden.columns, a - 1, b - 1);
             }
-            b"col" => {
-                if let (Some(a), Some(b)) = (number("min"), number("max")) {
-                    let b = b.min(MAX_SHEET_COLS);
-                    if a <= b {
-                        push(&mut hidden.columns, a - 1, b - 1);
-                    }
-                }
-            }
-            _ => {}
         }
     }
 }
@@ -413,6 +470,8 @@ struct OdsAt {
     /// The first sheet row of the row being read, and its next cell's column.
     cell_row: usize,
     cell_column: usize,
+    /// How many sheet rows it stands for.
+    row_repeat: usize,
     /// Where the last cell started, the annotation being read, and those read,
     /// by sheet: `None` when nobody asks for them.
     note_column: usize,
@@ -503,6 +562,7 @@ impl OdsAt {
             }
             if is_row {
                 (self.cell_row, self.cell_column) = (*index, 0);
+                self.row_repeat = count;
             }
             *index = index.saturating_add(count);
         }
@@ -532,11 +592,15 @@ impl OdsAt {
         if spans && self.cell_row < MAX_SHEET_ROWS && column < MAX_SHEET_COLS {
             let rows = number("table:number-rows-spanned", MAX_SHEET_ROWS);
             let columns = number("table:number-columns-spanned", MAX_SHEET_COLS);
-            let last = (self.cell_row + rows - 1, column + columns - 1);
-            merged::push(
-                &mut out[sheet].merged,
-                (self.cell_row, column, last.0, last.1),
-            );
+            // A merge within the row is one in each repeat of the row.
+            let repeats = if rows == 1 { self.row_repeat } else { 1 };
+            for row in (self.cell_row..MAX_SHEET_ROWS).take(repeats) {
+                if merged::full(&out[sheet].merged) {
+                    break;
+                }
+                let last = (row + rows - 1, column + columns - 1);
+                merged::push(&mut out[sheet].merged, (row, column, last.0, last.1));
+            }
         }
         let repeated = number("table:number-columns-repeated", MAX_SHEET_COLS);
         self.cell_column = column.saturating_add(repeated);
@@ -729,10 +793,26 @@ fn xls(data: &[u8], out: &mut [Hidden], mut limits: Option<&mut Limits>) {
         .take_while(|&(id, _)| id != EOF)
         .filter(|&(id, _)| id == 0x0085)
         .filter_map(|(_, body)| le32(body, 0));
+    // Before BIFF8 the notes' bytes are in the workbook's code page
+    // (`CODEPAGE`; 0x8000 is the Mac's, 0x8001 Windows Latin).
+    let old = biff(&stream, 0)
+        .next()
+        .is_some_and(|(id, body)| id == BOF && le16(body, 0) != Some(0x0600));
+    let code_page = old.then(|| {
+        let page = biff(&stream, 0)
+            .take_while(|&(id, _)| id != EOF)
+            .find(|&(id, _)| id == 0x0042)
+            .and_then(|(_, body)| le16(body, 0));
+        crate::formats::ole_props::encoding_of(match page {
+            Some(0x8000) => 10000,
+            Some(0x8001) | None => 1252,
+            Some(page) => page as u16,
+        })
+    });
     for (at, hidden) in offsets.zip(out) {
         // A chart drawn on the sheet is a substream of its own inside it.
         let mut depth = 0usize;
-        let mut notes = comments::Biff::default();
+        let mut notes = comments::Biff::new(code_page);
         for (id, body) in biff(&stream, at) {
             if depth == 1 && limits.is_some() {
                 notes.record(id, body);
@@ -823,6 +903,14 @@ mod tests {
         let mut hidden = Hidden::default();
         xlsb(&bin[..], &mut hidden);
         assert_eq!(hidden.merged, [(1, 0, 2, 3)]);
+    }
+
+    #[test]
+    fn hidden_rows_without_a_number_are_counted() {
+        let xml = br#"<sheetData><row r="2"/><row hidden="1"><c r="A3"/></row><row/><x:row hidden="true"><x:c><x:v>row</x:v></x:c></x:row><row hidden="1"><c r="B9"/></row><row hidden="1"/></sheetData><rowBreaks/>"#;
+        let mut hidden = Hidden::default();
+        ooxml(&xml[..], &mut hidden);
+        assert_eq!(hidden.row_names(), ["3", "5", "9:10"]);
     }
 
     #[test]

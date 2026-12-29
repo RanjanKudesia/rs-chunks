@@ -548,11 +548,15 @@ const MAX_FREE_NAME: usize = 256;
 /// filled-out cells, column names no row fills, long names. It starts at 16 MB
 /// and grows with the rows written, so output stays in proportion to the input.
 /// When it is used up, chunks say less.
-pub(crate) struct Allowance(pub usize);
+///
+/// The second number is what names over 4 KB may take of it in all, however
+/// many rows there are: no table has such column names, and one of 32,000
+/// letters on every row would double all that is held.
+pub(crate) struct Allowance(pub usize, pub usize);
 
 impl Default for Allowance {
     fn default() -> Self {
-        Allowance(16 << 20)
+        Allowance(16 << 20, 16 << 20)
     }
 }
 
@@ -572,7 +576,16 @@ impl Allowance {
 
     /// `name` as it is repeated: whole while the allowance lasts, else cut.
     pub fn label<'a>(&mut self, name: &'a str) -> Cow<'a, str> {
-        if name.len() <= MAX_FREE_NAME || self.take(name.len() - MAX_FREE_NAME) {
+        if name.len() <= MAX_FREE_NAME {
+            return name.into();
+        }
+        let long = if name.len() > MAX_HEADER_BYTES {
+            name.len()
+        } else {
+            0
+        };
+        if long <= self.1 && self.take(name.len() - MAX_FREE_NAME) {
+            self.1 -= long;
             return name.into();
         }
         let mut end = MAX_FREE_NAME;
@@ -610,10 +623,12 @@ const MAX_PART_NAMES: usize = 256;
 /// Every part of a cut chunk gets its own copy of the metadata, so cell text
 /// too long for that is shortened: a 65,000 letter "header" would else be held
 /// once for every 6,000 characters of every row. For the same reason they keep
-/// only the first [`MAX_PART_NAMES`] column names.
+/// only the first [`MAX_PART_NAMES`] column names. A chunk that lost any of
+/// this says `"metadata_truncated": true`.
 fn cut_cell_text(metadata: &mut serde_json::Value) {
     use serde_json::Value;
-    let cut = |v: &mut Value, max: usize| {
+    let mut truncated = false;
+    let mut cut = |v: &mut Value, max: usize| {
         if let Value::String(s) = v {
             if s.len() > max {
                 let mut end = max;
@@ -622,6 +637,7 @@ fn cut_cell_text(metadata: &mut serde_json::Value) {
                 }
                 // A new string, so that the room of the old one is given back.
                 *s = s[..end].to_string();
+                truncated = true;
             }
         }
     };
@@ -629,6 +645,7 @@ fn cut_cell_text(metadata: &mut serde_json::Value) {
         cut(value, MAX_HEADER_BYTES);
     }
     if let Some(names) = metadata.get_mut("header_row").and_then(Value::as_array_mut) {
+        let dropped = names.len() > MAX_PART_NAMES;
         names.truncate(MAX_PART_NAMES);
         names.shrink_to_fit();
         let size = |v: &Value| v.as_str().map_or(0, str::len);
@@ -636,6 +653,10 @@ fn cut_cell_text(metadata: &mut serde_json::Value) {
             let share = (MAX_HEADER_BYTES / names.len()).max(32);
             names.iter_mut().for_each(|name| cut(name, share));
         }
+        truncated |= dropped;
+    }
+    if truncated {
+        metadata["metadata_truncated"] = true.into();
     }
 }
 

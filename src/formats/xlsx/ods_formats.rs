@@ -133,6 +133,50 @@ struct Cell {
     paragraphs: usize,
 }
 
+impl Cell {
+    /// One pass over the attributes: a sheet has many cells.
+    fn of(e: &BytesStart) -> Cell {
+        let (mut kind, mut repeat, mut style, mut time) = ("", 1, None, None);
+        for a in e.attributes().with_checks(false).flatten() {
+            match a.key.0 {
+                b"office:value-type" => {
+                    kind = match &*a.value {
+                        b"percentage" => "percentage",
+                        b"currency" => "currency",
+                        b"float" => "float",
+                        b"time" => "time",
+                        _ => "",
+                    }
+                }
+                b"table:number-columns-repeated" => {
+                    repeat = crate::entities::decode_attr(&a)
+                        .parse()
+                        .unwrap_or(1)
+                        .clamp(1, MAX_SHEET_COLS)
+                }
+                b"table:style-name" => style = Some(a),
+                b"office:time-value" => time = Some(a),
+                _ => {}
+            }
+        }
+        // Only a typed cell can show otherwise than its value.
+        let decode = |a: Option<_>| a.filter(|_| !kind.is_empty());
+        Cell {
+            repeat,
+            kind,
+            style: decode(style).map(|a| crate::entities::decode_attr(&a)),
+            time: decode(time).map(|a| crate::entities::decode_attr(&a)),
+            text: String::new(),
+            paragraphs: 0,
+        }
+    }
+
+    /// A time shows by its value alone.
+    fn reads_text(&self) -> bool {
+        !matches!(self.kind, "" | "time")
+    }
+}
+
 #[derive(Default)]
 struct Content {
     styles: Styles,
@@ -161,7 +205,7 @@ impl Content {
         if let Some(cell) = &mut self.cell {
             if aside(name) {
                 self.skip += 1;
-            } else if self.skip == 0 && cell.text.len() <= MAX_SHOWN {
+            } else if self.skip == 0 && cell.reads_text() && cell.text.len() <= MAX_SHOWN {
                 match name {
                     b"text:p" => {
                         if cell.paragraphs > 0 {
@@ -205,27 +249,14 @@ impl Content {
                 self.col = 0;
             }
             b"table:table-cell" | b"table:covered-table-cell" if self.tables == 1 => {
-                let kind = match attr(e, b"office:value-type").as_deref() {
-                    Some("percentage") => "percentage",
-                    Some("currency") => "currency",
-                    Some("float") => "float",
-                    Some("time") => "time",
-                    _ => "",
-                };
-                self.cell = Some(Cell {
-                    repeat: number(e, b"table:number-columns-repeated", MAX_SHEET_COLS),
-                    kind,
-                    style: attr(e, b"table:style-name"),
-                    time: attr(e, b"office:time-value"),
-                    text: String::new(),
-                    paragraphs: 0,
-                });
+                self.cell = Some(Cell::of(e));
             }
             _ => self.styles.start(e),
         }
     }
 
     fn text(&mut self, text: &str) {
+        // `paragraphs` counts only where the text is read.
         if let Some(cell) = self.cell.as_mut().filter(|c| c.paragraphs > 0) {
             if self.skip == 0 && cell.text.len() <= MAX_SHOWN {
                 cell.text.push_str(text);

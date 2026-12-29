@@ -284,3 +284,133 @@ fn a_long_column_name_is_repeated_only_so_far() {
     }
     std::fs::remove_file(path).unwrap();
 }
+
+/// Shared strings are counted in bytes, as they are held: 32,000 Chinese
+/// characters are 96,000 of them.
+#[test]
+fn an_xls_shared_string_counts_its_bytes() {
+    let record = |typ: u16, data: &[u8]| {
+        let mut r = typ.to_le_bytes().to_vec();
+        r.extend((data.len() as u16).to_le_bytes());
+        r.extend(data);
+        r
+    };
+    let bof = |kind: u8| record(0x0809, &[0, 6, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // One string, in the SST record and the CONTINUE records after it.
+    let letters = "中".encode_utf16().next().unwrap().to_le_bytes();
+    let mut first = [1u32.to_le_bytes(), 1u32.to_le_bytes()].concat();
+    first.extend(32_000u16.to_le_bytes());
+    first.push(1);
+    first.extend(letters.repeat(4_000));
+    let mut shared = record(0x00FC, &first);
+    for _ in 0..7 {
+        shared.extend(record(0x003C, &[vec![1], letters.repeat(4_000)].concat()));
+    }
+    let mut sheet = bof(0x10);
+    for row in 0..3_000u16 {
+        let body = [row.to_le_bytes(), [0, 0], [0, 0], [0, 0], [0, 0]].concat();
+        sheet.extend(record(0x00FD, &body));
+    }
+    sheet.extend(record(0x0A, &[]));
+    let entry = |at: usize| {
+        let mut d = (at as u32).to_le_bytes().to_vec();
+        d.extend([0, 0, 1, 0, b'S']);
+        record(0x85, &d)
+    };
+    let globals = bof(5).len() + entry(0).len() + shared.len() + 4;
+    let stream = [bof(5), entry(globals), shared, record(0x0A, &[]), sheet].concat();
+    let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    file.create_stream("/Workbook")
+        .unwrap()
+        .write_all(&stream)
+        .unwrap();
+    let data = file.into_inner().into_inner();
+    assert!(refused(&data, "xls").contains("the cells' text comes to 288 MB"));
+}
+
+#[test]
+fn a_csv_has_the_same_text_limit_as_a_workbook() {
+    // 300 cells of a million characters.
+    let data = format!("{}\n", "x".repeat(1_000_000)).repeat(300);
+    let err = refused(data.as_bytes(), "csv");
+    assert!(
+        err.contains("Refused: the cells' text comes to 300 MB"),
+        "{err}"
+    );
+}
+
+/// A "column name" of 32,000 letters over rows as long: the rows earn room for
+/// it each time, so what long names may take has a limit of its own.
+#[test]
+fn a_very_long_column_name_is_not_written_on_every_row() {
+    let text = "x".repeat(32_000);
+    let rows = (1..=1_000)
+        .map(|r| format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#))
+        .collect::<String>();
+    let read = chunks(&xlsx(&[rows], &text), "xlsx").unwrap();
+    let written: usize = read.iter().map(|c| c.content.len()).sum();
+    // The cells are 32 MB; the name takes 16 more at most, then is cut.
+    assert!((32_000_000..50_000_000).contains(&written), "{written}");
+}
+
+/// The parts of a cut chunk keep 4 KB of column names, and say when that is
+/// not all of them; no other chunk carries the key.
+#[test]
+fn a_part_with_shortened_column_names_says_so() {
+    let row = |name: &str| format!("{name}\n{}\n", "v".repeat(20_000));
+    let cut = chunks(row(&"n".repeat(5_000)).as_bytes(), "csv").unwrap();
+    assert!(cut.len() > 1);
+    assert!(cut.iter().all(|c| c.metadata["metadata_truncated"] == true));
+    let whole = chunks(row("name").as_bytes(), "csv").unwrap();
+    assert!(whole.len() > 1);
+    let uncut = chunks(format!("{}\nv\n", "n".repeat(5_000)).as_bytes(), "csv").unwrap();
+    assert!(whole
+        .iter()
+        .chain(&uncut)
+        .all(|c| c.metadata.get("metadata_truncated").is_none()));
+}
+
+/// One long formula shared by 65,536 cells would be written out for each.
+#[test]
+fn a_long_shared_formula_in_many_cells_is_refused() {
+    let record = |typ: u16, data: &[u8]| {
+        let mut r = typ.to_le_bytes().to_vec();
+        r.extend((data.len() as u16).to_le_bytes());
+        r.extend(data);
+        r
+    };
+    let bof = |kind: u8| record(0x0809, &[0, 6, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // The cell above, plus itself 1,300 times.
+    let mut tokens = vec![0x2C, 0, 0, 0, 0xC0];
+    for _ in 0..1300 {
+        tokens.extend([0x2C, 0, 0, 0, 0xC0, 0x03]);
+    }
+    let mut sheet = bof(0x10);
+    for row in 0..=u16::MAX {
+        let mut cell = [row.to_le_bytes(), [0, 0], [0, 0]].concat();
+        cell.extend(7.0f64.to_le_bytes());
+        cell.extend([8, 0, 0, 0, 0, 0, 5, 0, 1, 0, 0, 0, 0]);
+        sheet.extend(record(0x0006, &cell));
+        if row == 0 {
+            let mut shared = vec![0, 0, 0xFF, 0xFF, 0, 0, 0, 255];
+            shared.extend((tokens.len() as u16).to_le_bytes());
+            shared.extend(&tokens);
+            sheet.extend(record(0x04BC, &shared));
+        }
+    }
+    sheet.extend(record(0x0A, &[]));
+    let entry = |at: usize| {
+        let mut d = (at as u32).to_le_bytes().to_vec();
+        d.extend([0, 0, 1, 0, b'S']);
+        record(0x85, &d)
+    };
+    let globals = bof(5).len() + entry(0).len() + 4;
+    let stream = [bof(5), entry(globals), record(0x0A, &[]), sheet].concat();
+    let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    file.create_stream("/Workbook")
+        .unwrap()
+        .write_all(&stream)
+        .unwrap();
+    let data = file.into_inner().into_inner();
+    assert!(refused(&data, "xls").contains("shared formulas"));
+}

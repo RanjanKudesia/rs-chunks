@@ -4,6 +4,7 @@ use super::chunker::{first_row_is_header, synthetic_headers};
 
 use super::chunker::{is_empty_row, normalize_headers};
 use crate::error::{ChunkError, Result};
+use crate::formats::md::inline::literal_cell;
 
 pub fn csv_to_markdown(file_path: &str, delimiter: Option<u8>, encoding: &str) -> Result<String> {
     let path = std::path::Path::new(file_path);
@@ -80,7 +81,8 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
 
     // A line break inside a cell would end the table row.
     let escape = |s: &str| {
-        s.replace('|', "\\|")
+        literal_cell(s)
+            .replace('|', "\\|")
             .replace("\r\n", " ")
             .replace(['\n', '\r'], " ")
     };
@@ -111,6 +113,6 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
     if title.is_empty() {
         lines.join("\n")
     } else {
-        format!("{title}\n\n{}", lines.join("\n"))
+        format!("{}\n\n{}", literal_cell(&title), lines.join("\n"))
     }
 }
