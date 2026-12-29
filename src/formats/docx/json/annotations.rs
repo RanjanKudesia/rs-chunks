@@ -10,8 +10,10 @@ use zip::ZipArchive;
 use crate::document::{Comment, Note};
 
 use super::super::docx_aux::{
-    extract_notes_map, extract_text_from_xml, first_tag_attr, read_zip_entry,
+    extract_notes_map, extract_text_from_xml, first_tag_attr, hidden_notes, holds_hidden,
+    read_zip_entry,
 };
+use super::super::images_rels::related_part;
 
 const MAX_PART: u64 = 10 * 1024 * 1024;
 
@@ -27,12 +29,16 @@ pub(super) fn read_notes<R: Read + Seek>(archive: &mut ZipArchive<R>, which: &st
         "footnotes" => ("word/footnotes.xml", "footnote"),
         _ => ("word/endnotes.xml", "endnote"),
     };
-    let Some(xml) = part(archive, path) else {
+    let path = related_part(archive, which, path);
+    let Some(xml) = part(archive, &path) else {
         return Vec::new();
     };
+    let styles = super::super::styles::read(archive);
+    let hidden = hidden_notes(&xml, tag, &styles);
     let mut notes: Vec<Note> = extract_notes_map(&xml, tag)
         .into_iter()
         .map(|(id, text)| Note {
+            hidden: hidden.contains(&id),
             id,
             text,
             block: None,
@@ -88,10 +94,13 @@ fn thread_records(xml: &str) -> HashMap<String, (Option<String>, bool)> {
 pub(in crate::formats::docx) fn read_comments<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
 ) -> Vec<Comment> {
-    let Some(xml) = part(archive, "word/comments.xml") else {
+    let path = related_part(archive, "comments", "word/comments.xml");
+    let Some(xml) = part(archive, &path) else {
         return Vec::new();
     };
-    let threads = part(archive, "word/commentsExtended.xml")
+    let extended = related_part(archive, "commentsExtended", "word/commentsExtended.xml");
+    let styles = super::super::styles::read(archive);
+    let threads = part(archive, &extended)
         .map(|x| thread_records(&x))
         .unwrap_or_default();
 
@@ -119,6 +128,7 @@ pub(in crate::formats::docx) fn read_comments<R: Read + Seek>(
                 initials: first_tag_attr(block, "w:initials").filter(|s| !s.is_empty()),
                 date: first_tag_attr(block, "w:date").filter(|s| !s.is_empty()),
                 text,
+                hidden: holds_hidden(block, &styles),
                 ..Comment::default()
             },
         ));

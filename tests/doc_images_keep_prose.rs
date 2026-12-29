@@ -85,3 +85,22 @@ fn a_document_that_is_mostly_footnotes_keeps_them() {
         "the footnotes story is missing from the images surface: {with_images:?}"
     );
 }
+
+/// Each note's mark is where it is referred to and in front of its text, from
+/// the file and from the JSON; chunk text carries none.
+#[test]
+fn footnotes_and_endnotes_are_marked() {
+    let data = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test_files/doc/poi_footnote.doc"
+    ))
+    .expect("fixture");
+    let md = chunks_rs::get_markdown_from_bytes(&data, "a.doc").unwrap();
+    assert!(md.starts_with("Test text[^1][^e1]\n"), "{md}");
+    assert!(md.contains("\n\n[^1]: TestFootnote\n\n"), "{md}");
+    assert!(md.ends_with("\n\n[^e1]: TestEndnote"), "{md}");
+    let json = chunks_rs::get_json_from_bytes(&data, "a.doc").unwrap();
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), md);
+    let chunks = chunks_rs::chunk_document(&json, "default", 3, 1, 10, 15).unwrap();
+    assert!(chunks.iter().all(|c| !c.content.contains("[^")));
+}

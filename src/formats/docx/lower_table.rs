@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::document::{Block, Cell, Row};
 use crate::shared::{repeated, MAX_REPEATED_BYTES};
 
+use super::notes::unmarked;
 use super::table_render::{render_table_inline, render_table_markdown, TableState, MAX_COLUMNS};
 
 /// Pictures in a table, in reading order (the order of each cell's blocks):
@@ -47,6 +48,11 @@ pub(super) fn chart_text(alt: Option<&str>, title: Option<&str>, rows: &[Row]) -
     }
 }
 
+/// [`grid`]'s cells alone, for the other formats' Markdown.
+pub(crate) fn merged_rows(rows: &[Row]) -> Vec<Vec<String>> {
+    grid(rows, &mut { MAX_REPEATED_BYTES }).rows
+}
+
 /// The walker's markdown grid: a spanned cell repeated into every column it
 /// covers, a vertically merged cell repeated down its rows, nested tables
 /// flattened inline into their cell.
@@ -61,7 +67,7 @@ pub(super) fn grid(rows: &[Row], budget: &mut usize) -> TableState {
         let mut col = before;
         loop {
             if let Some((text, left)) = down.get_mut(&col).filter(|(_, n)| *n > 0) {
-                out.push(repeated(text, budget).unwrap_or_default());
+                out.push(repeated(&unmarked(text), budget).unwrap_or_default());
                 *left -= 1;
                 col += 1;
                 continue;
@@ -75,7 +81,7 @@ pub(super) fn grid(rows: &[Row], budget: &mut usize) -> TableState {
                 }
                 out.push(match i {
                     0 => text.to_string(),
-                    _ => repeated(&text, budget).unwrap_or_default(),
+                    _ => repeated(&unmarked(&text), budget).unwrap_or_default(),
                 });
                 col += 1;
             }

@@ -5,7 +5,7 @@
 //! (the fast walker + side reads of the package); `chunk_document` builds the same
 //! `Source` from a JSON document. The modes never know which.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 
 use zip::ZipArchive;
@@ -13,7 +13,7 @@ use zip::ZipArchive;
 use super::block_model::{DocxBlock, PageBreakSignal};
 use crate::document::HeaderFooter;
 
-use super::docx_aux::{extract_notes_map, read_zip_entry};
+use super::docx_aux::{extract_notes_map, hidden_notes, read_zip_entry};
 use super::structural_model::MAX_DOCX_AUX_XML_BYTES as MAX_AUX_XML_BYTES;
 
 pub(super) struct Source {
@@ -37,6 +37,11 @@ pub(super) struct Aux {
     /// first in the zip, which could be a header Word never shows.)
     pub header_text: Option<String>,
     pub footer_text: Option<String>,
+    /// The header or footer above holds hidden text.
+    pub running_hidden: bool,
+    /// The ids of the footnotes, and of the endnotes, that do.
+    pub hidden_footnotes: HashSet<String>,
+    pub hidden_endnotes: HashSet<String>,
     /// Markdown: hyperlink relationship id -> URL.
     pub hyperlinks: HashMap<String, String>,
     /// Markdown's `> header` line: every header of every section, in document
@@ -83,15 +88,24 @@ impl Source {
         }
         let mut aux = Aux::default();
         if matches!(needs, Needs::Structural | Needs::Markdown) {
-            let notes = |archive: &mut ZipArchive<Cursor<&[u8]>>, part: &str, tag: &str| {
+            let notes = |archive: &mut ZipArchive<Cursor<&[u8]>>,
+                         part: &str,
+                         styles: &super::styles::Styles,
+                         tag: &str| {
                 read_zip_entry(archive, part, MAX_AUX_XML_BYTES).map(|x| {
                     x.as_deref()
-                        .map(|x| extract_notes_map(x, tag))
+                        .map(|x| (extract_notes_map(x, tag), hidden_notes(x, tag, styles)))
                         .unwrap_or_default()
                 })
             };
-            aux.footnotes = notes(&mut archive, "word/footnotes.xml", "footnote")?;
-            aux.endnotes = notes(&mut archive, "word/endnotes.xml", "endnote")?;
+            let styles = super::styles::read(&mut archive);
+            let mut read = |kind: &str, fallback: &str, tag: &str| {
+                let part = super::images_rels::related_part(&mut archive, kind, fallback);
+                notes(&mut archive, &part, &styles, tag)
+            };
+            (aux.footnotes, aux.hidden_footnotes) =
+                read("footnotes", "word/footnotes.xml", "footnote")?;
+            (aux.endnotes, aux.hidden_endnotes) = read("endnotes", "word/endnotes.xml", "endnote")?;
         }
         match needs {
             Needs::Blocks | Needs::BlocksNumbered => {}
@@ -99,6 +113,7 @@ impl Source {
                 let (headers, footers) = read_sections(&mut archive, &section_refs);
                 aux.header_text = running(&headers);
                 aux.footer_text = running(&footers);
+                aux.running_hidden = running_hidden(&headers) || running_hidden(&footers);
             }
             Needs::Markdown => {
                 let (_, rels) = super::images_rels::rels_path(&main_part(&mut archive));
@@ -149,6 +164,14 @@ pub(crate) fn comment_lines(
         .iter()
         .map(|c| (c.author.clone(), c.text.clone()))
         .collect()
+}
+
+/// Whether the header or footer [`running`] picks holds hidden text.
+pub(super) fn running_hidden(parts: &[HeaderFooter]) -> bool {
+    parts
+        .iter()
+        .find(|h| h.kind == "default" && h.section.unwrap_or(1) == 1)
+        .is_some_and(|h| h.hidden)
 }
 
 /// Markdown's header (or footer) line: every one, in document order, deduped.

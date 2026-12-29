@@ -7,13 +7,13 @@
 
 use std::collections::HashMap;
 
-use crate::document::{Annotations, Block, Common, Document, Row, Span};
+use crate::document::{Block, Common, Document, Note, Row, Span};
 
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
 use super::lower_table::{chart_text, grid, table_images};
-use super::notes::NoteRef;
+use super::notes::{mark_cells, ordered, NoteRef, Noted};
 use super::runs::Runs;
-use super::source::{comment_lines, header_line, running, Aux, Source};
+use super::source::{comment_lines, header_line, running, running_hidden, Aux, Source};
 use super::table_render::render_table_markdown;
 
 /// Lower a document. Only the DOCX family is lowered: other formats will each
@@ -30,7 +30,10 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         links: HashMap::new(),
         ids: HashMap::new(),
         top: 0,
-        notes: &doc.annotations,
+        offsets: [
+            offsets_of(&doc.annotations.footnotes),
+            offsets_of(&doc.annotations.endnotes),
+        ],
         repeat_budget: crate::shared::MAX_REPEATED_BYTES,
     };
     for b in &doc.blocks {
@@ -38,13 +41,15 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         l.block(b);
     }
     let a = &doc.annotations;
-    let notes =
-        |n: &[crate::document::Note]| n.iter().map(|n| (n.id.clone(), n.text.clone())).collect();
+    let notes = |n: &[Note]| n.iter().map(|n| (n.id.clone(), n.text.clone())).collect();
     let aux = Aux {
         footnotes: notes(&a.footnotes),
         endnotes: notes(&a.endnotes),
         header_text: running(&a.headers),
         footer_text: running(&a.footers),
+        running_hidden: running_hidden(&a.headers) || running_hidden(&a.footers),
+        hidden_footnotes: hidden_ids(&a.footnotes),
+        hidden_endnotes: hidden_ids(&a.endnotes),
         hyperlinks: l.links,
         md_header: header_line(&a.headers),
         md_footer: header_line(&a.footers),
@@ -69,7 +74,21 @@ struct Lower<'a> {
     ids: HashMap<usize, usize>,
     /// Id of the top-level block being lowered: what chunks name.
     top: usize,
-    notes: &'a Annotations,
+    /// The offset of each footnote (`[0]`) and endnote (`[1]`) by its id and
+    /// block, so a reference finds it without a search.
+    offsets: [Offsets<'a>; 2],
+}
+
+type Offsets<'a> = HashMap<(&'a str, usize), Option<usize>>;
+
+fn offsets_of(notes: &[Note]) -> Offsets<'_> {
+    let mut out = Offsets::new();
+    for n in notes {
+        if let Some(block) = n.block {
+            out.entry((n.id.as_str(), block)).or_insert(n.offset);
+        }
+    }
+    out
 }
 
 /// A paragraph's chunk text, one string per soft-line segment.
@@ -163,27 +182,68 @@ impl Lower<'_> {
     /// The references of the block `c` stands for, at the byte offsets in
     /// `text` the document gives (at the end where it gives none).
     fn note_refs(&self, c: &Common, text: &str) -> Vec<NoteRef> {
-        [
-            (&c.footnotes, &self.notes.footnotes, false),
-            (&c.endnotes, &self.notes.endnotes, true),
-        ]
-        .into_iter()
-        .flat_map(|(ids, notes, end)| {
-            ids.iter().map(move |id| {
-                let at = notes
-                    .iter()
-                    .find(|n| n.id == *id && n.block == Some(c.id))
-                    .and_then(|n| n.offset)
-                    .and_then(|o| text.char_indices().nth(o))
-                    .map_or(text.len(), |(at, _)| at);
+        if c.footnotes.is_empty() && c.endnotes.is_empty() {
+            return Vec::new();
+        }
+        // Where each character starts.
+        let chars: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        [(&c.footnotes, false), (&c.endnotes, true)]
+            .into_iter()
+            .flat_map(|(ids, end)| ids.iter().map(move |id| (end, id)))
+            .map(|(end, id)| {
+                let at = self
+                    .note_offset(end, id, c.id)
+                    .and_then(|o| chars.get(o).copied())
+                    .unwrap_or(text.len());
                 NoteRef {
                     at,
                     end,
                     id: id.clone(),
                 }
             })
-        })
-        .collect()
+            .collect()
+    }
+
+    fn note_offset(&self, end: bool, id: &str, block: usize) -> Option<usize> {
+        self.offsets[usize::from(end)]
+            .get(&(id, block))
+            .copied()
+            .flatten()
+    }
+
+    /// A table's footnote and endnote references, at the offsets the JSON
+    /// gives (in the last cell where it gives none).
+    fn table_notes(&mut self, t: &mut DocxBlock, c: &Common, rows: &[Row]) {
+        if c.footnotes.is_empty() && c.endnotes.is_empty() {
+            return;
+        }
+        // The end of the last cell.
+        let total = text_chars(rows).saturating_sub(1);
+        let refs: Vec<(bool, String, usize)> = [(&c.footnotes, false), (&c.endnotes, true)]
+            .into_iter()
+            .flat_map(|(ids, end)| ids.iter().map(move |id| (end, id)))
+            .map(|(end, id)| {
+                let at = self.note_offset(end, id, c.id);
+                (end, id.clone(), at.unwrap_or(total).min(total))
+            })
+            .collect();
+        let mut at: Vec<(usize, usize)> = (0..).zip(&refs).map(|(i, r)| (r.2, i)).collect();
+        at.sort_unstable();
+        let mut marked = rows.to_vec();
+        mark_cells(&mut marked, &mut at.iter().peekable(), &mut 0);
+        let table = render_table_markdown(&grid(&marked, &mut { self.repeat_budget }));
+        let (marked, order) = ordered(&table);
+        t.footnote_refs = c.footnotes.clone();
+        t.endnote_refs = c.endnotes.clone();
+        t.notes = Some(Box::new(Noted {
+            marked: Some(marked),
+            refs: order
+                .iter()
+                .filter_map(|&i| refs.get(i))
+                .map(|r| (r.0, r.1.clone()))
+                .collect(),
+            at: Vec::new(),
+        }));
     }
 
     fn paragraph(
@@ -292,6 +352,7 @@ impl Lower<'_> {
                 let mut t = DocxBlock::empty(DocxBlockKind::Table, common.location.page);
                 t.json_id = self.top;
                 t.text = render_table_markdown(&grid(rows, &mut self.repeat_budget));
+                self.table_notes(&mut t, common, rows);
                 t.pictures = table_images(rows, &mut t.images);
                 t.has_drawing = !t.images.is_empty();
                 t.hidden = table_hidden(rows);
@@ -357,6 +418,32 @@ impl Lower<'_> {
             Block::SectionBreak { common } => self.holder(common).section_break = true,
         }
     }
+}
+
+/// Characters of the cells' texts, nested tables included.
+fn text_chars(rows: &[Row]) -> usize {
+    rows.iter()
+        .flat_map(|r| &r.cells)
+        .map(|c| {
+            let nested: usize = c
+                .blocks
+                .iter()
+                .map(|b| match b {
+                    Block::Table { rows, .. } => text_chars(rows),
+                    _ => 0,
+                })
+                .sum();
+            c.text.chars().count() + 1 + nested
+        })
+        .sum()
+}
+
+fn hidden_ids(notes: &[crate::document::Note]) -> std::collections::HashSet<String> {
+    notes
+        .iter()
+        .filter(|n| n.hidden)
+        .map(|n| n.id.clone())
+        .collect()
 }
 
 fn table_hidden(rows: &[Row]) -> bool {

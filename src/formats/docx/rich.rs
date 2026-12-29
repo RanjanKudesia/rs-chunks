@@ -84,6 +84,8 @@ pub(super) struct RichCell {
     /// lines of `text` that come before it.
     pub blocks: Vec<(u32, CellBlock)>,
     pub hidden: bool,
+    /// Notes referred to in `text`: `(end, id, chars before)`.
+    pub notes: Vec<(bool, String, usize)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -106,6 +108,20 @@ pub(super) struct RichControl {
     pub alias: Option<String>,
     /// `<w:showingPlcHdr/>`: the content is a prompt, not user data.
     pub placeholder: bool,
+}
+
+impl RichControl {
+    /// A copy for one more paragraph in the control, while `budget` lasts.
+    pub fn copy(&self, budget: &mut usize) -> Option<RichControl> {
+        let text = [&self.kind, &self.tag, &self.alias];
+        let len: usize = text
+            .iter()
+            .filter_map(|t| t.as_ref())
+            .map(String::len)
+            .sum();
+        *budget = budget.checked_sub(len + 16)?;
+        Some(self.clone())
+    }
 }
 
 #[derive(Debug, Clone, Default)]

@@ -317,7 +317,8 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
 pub(super) fn read_numbering<R: std::io::Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
 ) -> super::numbering::Numbering {
-    super::docx_aux::read_zip_entry(archive, "word/numbering.xml", MAX_NUMBERING_BYTES)
+    let part = super::images_rels::related_part(archive, "numbering", "word/numbering.xml");
+    super::docx_aux::read_zip_entry(archive, &part, MAX_NUMBERING_BYTES)
         .ok()
         .flatten()
         .map(|x| super::numbering::Numbering::parse(&x))

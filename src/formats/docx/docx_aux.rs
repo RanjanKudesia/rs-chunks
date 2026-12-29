@@ -159,8 +159,95 @@ pub(super) fn find_next_wt_tag_start(xml: &str, from: usize) -> Option<usize> {
     None
 }
 
+/// Whether some text of this fragment (a header, a note, a comment) is hidden,
+/// by its own formatting or a style's.
+pub(super) fn holds_hidden(xml: &str, styles: &super::styles::Styles) -> bool {
+    use quick_xml::events::Event;
+    if !(styles.hides_any() || xml.contains("vanish")) {
+        return false;
+    }
+    let mut reader = quick_xml::Reader::from_str(xml);
+    reader.config_mut().check_end_names = false;
+    reader.config_mut().allow_unmatched_ends = true;
+    let (mut own, mut run, mut paragraph) = (None, None, None);
+    let mut tables: Vec<Option<String>> = Vec::new();
+    let (mut in_run, mut in_text) = (false, false);
+    while let Ok(event) = reader.read_event() {
+        match &event {
+            Event::Start(e) | Event::Empty(e) => {
+                let val = || {
+                    e.try_get_attribute("w:val")
+                        .ok()
+                        .flatten()
+                        .map(|a| crate::entities::decode_attr(&a))
+                };
+                match e.local_name().as_ref() {
+                    b"p" => paragraph = None,
+                    b"pStyle" => paragraph = val(),
+                    b"tbl" => tables.push(None),
+                    b"tblStyle" => {
+                        if let Some(t) = tables.last_mut() {
+                            *t = val();
+                        }
+                    }
+                    b"r" => (own, run, in_run) = (None, None, true),
+                    b"rStyle" => run = val(),
+                    b"vanish" if in_run => own = Some(super::styles::on_off(val().as_deref())),
+                    b"t" => in_text = matches!(event, Event::Start(_)),
+                    _ => {}
+                }
+            }
+            Event::End(e) => match e.local_name().as_ref() {
+                b"tbl" => {
+                    tables.pop();
+                }
+                b"r" => in_run = false,
+                b"t" => in_text = false,
+                _ => {}
+            },
+            Event::Text(t) if in_text && !t.iter().all(u8::is_ascii_whitespace) => {
+                let table = tables.last().and_then(Option::as_deref);
+                let hidden = own
+                    .or_else(|| styles.vanish(run.as_deref()?))
+                    .or_else(|| styles.vanish(paragraph.as_deref()?))
+                    .or_else(|| styles.vanish(table?))
+                    .unwrap_or_else(|| styles.default_vanish());
+                if hidden {
+                    return true;
+                }
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(super) fn extract_notes_map(xml: &str, tag: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
+    note_blocks(xml, tag)
+        .filter_map(|(id, block)| {
+            let text = extract_text_from_xml(block).ok()?;
+            let clean = text.trim().to_string();
+            (!clean.is_empty()).then_some((id, clean))
+        })
+        .collect()
+}
+
+/// The ids of the notes holding hidden text.
+pub(super) fn hidden_notes(
+    xml: &str,
+    tag: &str,
+    styles: &super::styles::Styles,
+) -> std::collections::HashSet<String> {
+    note_blocks(xml, tag)
+        .filter(|(_, block)| holds_hidden(block, styles))
+        .map(|(id, _)| id)
+        .collect()
+}
+
+/// Each authored note: its id and its element.
+fn note_blocks<'a>(xml: &'a str, tag: &str) -> impl Iterator<Item = (String, &'a str)> {
+    let mut out = Vec::new();
     let open_marker = format!("<w:{tag}");
     let close_marker = format!("</w:{tag}>");
     let mut cursor = 0usize;
@@ -199,18 +286,13 @@ pub(super) fn extract_notes_map(xml: &str, tag: &str) -> HashMap<String, String>
         }
 
         if let Some(id) = first_tag_attr(block, "w:id") {
-            if let Ok(text) = extract_text_from_xml(block) {
-                let clean = text.trim().to_string();
-                if !clean.is_empty() {
-                    out.insert(id, clean);
-                }
-            }
+            out.push((id, block));
         }
 
         cursor = end;
     }
 
-    out
+    out.into_iter()
 }
 
 /// Read an attribute value out of the first `<…>` tag in `block`. Returns

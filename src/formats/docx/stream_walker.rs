@@ -13,7 +13,6 @@ use crate::shared::{repeated, MAX_REPEATED_BYTES};
 
 use super::block_model::{Chart, DocxBlock, DocxBlockKind};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
-use super::notes::NoteRef;
 use super::para_state::ParaState;
 use super::rich::{
     coalesce, CellBlock, Pager, Rich, RichCell, RichControl, RichRow, RichSpan, RichTable, VMerge,
@@ -70,6 +69,10 @@ fn chart_block(
 /// Cap on the tracked changes reported, as each annotation part is capped.
 const MAX_REVISION_BYTES: usize = 10 * 1024 * 1024;
 
+/// Comments open at one place. One opened past this covers only the paragraph
+/// it starts in.
+const MAX_OPEN_COMMENTS: usize = 1000;
+
 /// What hides the current run: its own `w:vanish`, else its style's, else
 /// the paragraph style's.
 #[derive(Default)]
@@ -85,11 +88,12 @@ struct Hide {
 }
 
 impl Hide {
-    fn run(&self, par_style: Option<&str>, styles: &Styles) -> bool {
+    fn run(&self, par_style: Option<&str>, table: Option<&str>, styles: &Styles) -> bool {
         self.own
             .or_else(|| styles.vanish(self.run_style.as_deref()?))
             .or_else(|| styles.vanish(par_style?))
-            .unwrap_or(false)
+            .or_else(|| styles.vanish(table?))
+            .unwrap_or_else(|| styles.default_vanish())
     }
 }
 
@@ -133,6 +137,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     let mut para_stack: Vec<ParaState> = Vec::new();
     // Rich-capture state for the JSON document (never read by chunking).
     let mut open_comments: Vec<String> = Vec::new();
+    // What open comments and controls may copy onto the paragraphs in them.
+    let mut copies = crate::shared::MAX_REPEATED_BYTES;
     let mut sdt_stack: Vec<RichControl> = Vec::new();
     let mut sdt_pr_depth: usize = 0;
     // Open fields, innermost last: (instruction text, displaying result yet).
@@ -285,6 +291,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     hide.mark = (ps.runs.text().len(), cell);
                 }
                 b"rStyle" => hide.run_style = attr_val(e),
+                b"tblStyle" => {
+                    if let Some(top) = table_stack.last_mut() {
+                        top.style = attr_val(e);
+                    }
+                }
                 b"vanish" if ps.in_rpr || !in_paragraph => {
                     hide.own = Some(on_off(attr_val(e).as_deref()));
                 }
@@ -302,7 +313,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else {
                     hide.cell_style.as_deref()
                 };
-                hide.run_hidden = hide.run(style, styles);
+                let table = table_stack.last().and_then(|t| t.style.as_deref());
+                hide.run_hidden = hide.run(style, table, styles);
                 if hide.run_hidden {
                     ps.hidden |= in_text;
                     hide.table |= in_cell;
@@ -444,6 +456,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         top.cell_raw.clear();
                         top.vmerge = VMerge::None;
                         top.cell_blocks.clear();
+                        top.cell_refs.clear();
                         top.pictures_mark = (table_images.len(), table_pictures);
                     }
                 } else if qname_eq(name, b"gridSpan") {
@@ -494,8 +507,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.comments.clear();
                         ps.control = None;
                         if RICH {
-                            ps.comments = open_comments.clone();
-                            ps.control = sdt_stack.last().cloned();
+                            ps.comments = open_comments
+                                .iter()
+                                .map_while(|c| crate::shared::repeated(c, &mut copies))
+                                .collect();
+                            ps.control = sdt_stack.last().and_then(|c| c.copy(&mut copies));
                         }
                         ps.runs.clear();
                         ps.is_list = false;
@@ -618,23 +634,16 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.images.push((rid, ps.pending_alt.take()));
                         }
                     }
-                } else if qname_eq(name, b"footnoteReference") && in_paragraph {
+                } else if qname_eq(name, b"footnoteReference")
+                    || qname_eq(name, b"endnoteReference")
+                {
                     if let Some(id) = harvest_note_id(&e) {
-                        ps.note_refs.push(NoteRef {
-                            at: ps.runs.text().len(),
-                            end: false,
-                            id: id.clone(),
-                        });
-                        ps.footnote_refs.push(id);
-                    }
-                } else if qname_eq(name, b"endnoteReference") && in_paragraph {
-                    if let Some(id) = harvest_note_id(&e) {
-                        ps.note_refs.push(NoteRef {
-                            at: ps.runs.text().len(),
-                            end: true,
-                            id: id.clone(),
-                        });
-                        ps.endnote_refs.push(id);
+                        let end = qname_eq(name, b"endnoteReference");
+                        match table_stack.last_mut() {
+                            Some(top) => top.note_reference(end, id),
+                            None if in_paragraph => ps.note_reference(end, id),
+                            None => {}
+                        }
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
                     for attr in e.attributes().flatten() {
@@ -990,23 +999,16 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.images.push((rid, ps.pending_alt.take()));
                         }
                     }
-                } else if qname_eq(name, b"footnoteReference") && in_paragraph {
+                } else if qname_eq(name, b"footnoteReference")
+                    || qname_eq(name, b"endnoteReference")
+                {
                     if let Some(id) = harvest_note_id(&e) {
-                        ps.note_refs.push(NoteRef {
-                            at: ps.runs.text().len(),
-                            end: false,
-                            id: id.clone(),
-                        });
-                        ps.footnote_refs.push(id);
-                    }
-                } else if qname_eq(name, b"endnoteReference") && in_paragraph {
-                    if let Some(id) = harvest_note_id(&e) {
-                        ps.note_refs.push(NoteRef {
-                            at: ps.runs.text().len(),
-                            end: true,
-                            id: id.clone(),
-                        });
-                        ps.endnote_refs.push(id);
+                        let end = qname_eq(name, b"endnoteReference");
+                        match table_stack.last_mut() {
+                            Some(top) => top.note_reference(end, id),
+                            None if in_paragraph => ps.note_reference(end, id),
+                            None => {}
+                        }
                     }
                 } else if qname_eq(name, b"pStyle") && in_paragraph {
                     for attr in e.attributes().flatten() {
@@ -1087,10 +1089,12 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if RICH && qname_eq(name, b"commentRangeStart") {
                     if let Some(id) = attr_named(&e, b"id") {
-                        if in_paragraph && !ps.comments.contains(&id) {
+                        if in_paragraph {
                             ps.comments.push(id.clone());
                         }
-                        open_comments.push(id);
+                        if open_comments.len() < MAX_OPEN_COMMENTS {
+                            open_comments.push(id);
+                        }
                     }
                 } else if RICH && qname_eq(name, b"commentRangeEnd") {
                     if let Some(id) = attr_named(&e, b"id") {
@@ -1099,9 +1103,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else if RICH && in_paragraph && qname_eq(name, b"commentReference") {
                     // A comment on a point rather than a range has only this.
                     if let Some(id) = attr_named(&e, b"id") {
-                        if !ps.comments.contains(&id) {
-                            ps.comments.push(id);
-                        }
+                        ps.comments.push(id);
                     }
                 } else if RICH && qname_eq(name, b"fldChar") {
                     match attr_named(&e, b"fldCharType").as_deref() {
@@ -1293,7 +1295,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     // A run-level control sits INSIDE a paragraph that has
                     // already started; attach it to that paragraph.
                     if sdt_pr_depth == 0 && in_paragraph && ps.control.is_none() {
-                        ps.control = sdt_stack.last().cloned();
+                        ps.control = sdt_stack.last().and_then(|c| c.copy(&mut copies));
                     }
                 } else if RICH && qname_eq(name, b"sdt") {
                     sdt_stack.pop();
@@ -1306,6 +1308,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     let at = table_stack.last().map_or(0, |top| top.col as usize);
                     if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
                         let span = top.cell_span.max(1) as u32;
+                        let notes = top.rich_notes();
                         let (text, blocks) = top.take_rich_cell();
                         let cell = RichCell {
                             text,
@@ -1314,6 +1317,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             col: top.col,
                             blocks,
                             hidden: top.cell_hidden,
+                            notes,
                         };
                         top.rich_row.push(cell);
                     }
@@ -1328,6 +1332,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             }
                             top.current_row.push(String::new());
                         }
+                        let marked = top.marked_cell();
                         let raw_cell = super::runs::plain(&std::mem::take(&mut top.current_cell));
 
                         // A merged cell repeats the text it is merged with. One
@@ -1345,6 +1350,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             table_pictures = top.pictures_mark.1;
                         }
                         let cell = above.unwrap_or_else(|| raw_cell.as_str().into());
+                        // A covered cell's note references go unused too.
+                        if let Some((text, refs)) = marked.filter(|_| !continues) {
+                            let row = top.rows.len();
+                            top.marked.push((row, top.current_row.len(), text, refs));
+                        }
 
                         let span = top.cell_span.max(1);
                         for i in 0..span {
@@ -1396,6 +1406,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             parent.push_cell_block(CellBlock::Table(rich_table.clone()));
                             // Nested table: inline-flatten into the cell
                             // currently being built in the parent.
+                            parent.nested_references(&state);
                             let inline = render_table_inline(&state);
                             if !inline.is_empty() {
                                 if !parent.current_cell.is_empty()
@@ -1410,6 +1421,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             }
                         } else {
                             let rendered = render_table_markdown(&state);
+                            let notes = super::notes::table_notes(&state, &rich_table);
+                            let ids = |endnotes: bool| -> Vec<String> {
+                                let refs = notes.iter().flat_map(|n| &n.refs);
+                                refs.filter(|r| r.0 == endnotes)
+                                    .map(|r| r.1.clone())
+                                    .collect()
+                            };
+                            let (footnote_refs, endnote_refs) = (ids(false), ids(true));
                             // A table whose cells hold only pictures renders as
                             // empty text — but it still has content. Emitting
                             // nothing here discarded the images with it. (#71)
@@ -1428,9 +1447,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     image_alt: None,
                                     image_rid: None,
                                     images: std::mem::take(&mut table_images),
-                                    footnote_refs: Vec::new(),
-                                    endnote_refs: Vec::new(),
-                                    notes: None,
+                                    footnote_refs,
+                                    endnote_refs,
+                                    notes: notes.map(Box::new),
                                     num_id: None,
                                     hyperlinks: Vec::new(),
                                     alt_chunk_rid: None,
@@ -1445,7 +1464,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     rich: RICH.then(|| {
                                         Box::new(Rich {
                                             table: Some(rich_table),
-                                            control: sdt_stack.last().cloned(),
+                                            control: sdt_stack
+                                                .last()
+                                                .and_then(|c| c.copy(&mut copies)),
                                             revisions: std::mem::take(&mut table_revisions),
                                             ..Rich::default()
                                         })

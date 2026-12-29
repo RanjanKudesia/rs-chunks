@@ -6,6 +6,7 @@ use super::common::fenced;
 use super::inline::{escape_block_start, literal};
 use super::origins::{Assembled, Origin};
 use crate::document::Block;
+use crate::formats::docx::lower_table::merged_rows;
 
 pub(crate) fn body(blocks: &[Block]) -> String {
     body_with_origins(blocks).0
@@ -74,17 +75,30 @@ pub(crate) fn render(b: &Block) -> String {
             out.trim_end().to_string()
         }
         Block::Table { rows, .. } => {
+            // A merged cell is written in every place it covers.
+            let merged = rows
+                .iter()
+                .flat_map(|r| &r.cells)
+                .any(|c| c.colspan > 1 || c.rowspan > 1);
+            let grid = merged.then(|| merged_rows(rows));
             let line = |cells: Vec<String>| format!("| {} |", cells.join(" | "));
             let mut out: Vec<String> = Vec::new();
-            for (i, r) in rows.iter().enumerate() {
+            let texts: Vec<Vec<&str>> = match &grid {
+                Some(g) => g
+                    .iter()
+                    .map(|r| r.iter().map(String::as_str).collect())
+                    .collect(),
+                None => rows
+                    .iter()
+                    .map(|r| r.cells.iter().map(|c| c.text.as_str()).collect())
+                    .collect(),
+            };
+            for (i, r) in texts.iter().enumerate() {
                 out.push(line(
-                    r.cells
-                        .iter()
-                        .map(|c| literal(&c.text).replace('|', "\\|"))
-                        .collect(),
+                    r.iter().map(|c| literal(c).replace('|', "\\|")).collect(),
                 ));
                 if i == 0 {
-                    out.push(line(r.cells.iter().map(|_| "---".to_string()).collect()));
+                    out.push(line(r.iter().map(|_| "---".to_string()).collect()));
                 }
             }
             out.join("\n")

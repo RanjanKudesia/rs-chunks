@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 
 use crate::formats::md::inline::{escape_block_start, mark, settle};
+use crate::formats::md::origins::ink;
 
 /// Character formatting carried by a run.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -45,6 +46,8 @@ pub struct Out {
     link_label_start: Option<usize>,
     /// Where the document's own text starts on the current line.
     line_text: Option<usize>,
+    /// Where in `text` each new page starts.
+    breaks: Vec<usize>,
 }
 
 impl Out {
@@ -174,9 +177,43 @@ impl Out {
         self.text.is_empty() || self.text.ends_with('\n')
     }
 
-    pub fn finish(mut self) -> String {
+    /// A new page starts here, at a line's start. `again` is false for a
+    /// break that says no more than one already here.
+    pub fn page_break(&mut self, again: bool) {
         self.end_text();
-        normalize(&settle(&self.text))
+        let at = self.text.len();
+        if again || self.breaks.last() != Some(&at) {
+            self.breaks.push(at);
+        }
+    }
+
+    /// Take back a break just made: the section after it starts no page.
+    pub fn undo_page_break(&mut self, at: usize) {
+        if self.breaks.last() == Some(&at) {
+            self.breaks.pop();
+        }
+    }
+
+    /// Bytes written so far.
+    pub fn written(&self) -> usize {
+        self.text.len()
+    }
+
+    /// The text, and how many non-whitespace characters come before each new
+    /// page.
+    pub fn finish(mut self) -> (String, Vec<usize>) {
+        self.end_text();
+        let (mut from, mut inked) = (0, 0);
+        let breaks = self
+            .breaks
+            .iter()
+            .map(|&at| {
+                inked += ink(&settle(&self.text[from..at]));
+                from = at;
+                inked
+            })
+            .collect();
+        (normalize(&settle(&self.text)), breaks)
     }
 
     /// The line, or the document's part of it, is complete: close what is

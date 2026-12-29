@@ -8,6 +8,7 @@ pub mod fib;
 pub mod images;
 pub(crate) mod json;
 pub mod loader;
+mod notes;
 pub mod paragraph_props;
 pub mod piece_table;
 pub mod structural;

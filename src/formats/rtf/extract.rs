@@ -12,6 +12,8 @@
 
 use encoding_rs::Encoding;
 
+use crate::formats::md::origins::ink;
+
 use super::encoding::{codepage_to_encoding, detect_ansicpg};
 use super::fonts::{self, Fonts};
 use super::lists::marker_for;
@@ -24,6 +26,9 @@ pub struct RtfDoc {
     pub title: Option<String>,
     pub author: Option<String>,
     pub text: String,
+    /// Non-whitespace characters of `text` before each new page.
+    breaks: Vec<usize>,
+    body_end: usize,
 }
 
 #[derive(Clone)]
@@ -80,6 +85,8 @@ struct Ctx {
     row_cells: usize,
     /// Rows emitted in the current table; 0 means the next row is the header.
     table_rows: usize,
+    /// Where the latest `\sect` put its page break.
+    section_break: Option<usize>,
 }
 
 /// An open `\footnote` group, and the body state set aside while its text is
@@ -99,7 +106,7 @@ fn end_note(ctx: &mut Ctx) {
     let Some(n) = ctx.note.take() else {
         return;
     };
-    let text = std::mem::replace(&mut ctx.out, n.body).finish();
+    let (text, _) = std::mem::replace(&mut ctx.out, n.body).finish();
     ctx.listtext = n.listtext;
     ctx.heading_level = n.heading_level;
     (ctx.row_open, ctx.row_cells, ctx.table_rows) = n.row;
@@ -133,6 +140,8 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
         title: extract_title(bytes, default_enc),
         author: extract_author(bytes, default_enc),
         text: String::new(),
+        breaks: Vec::new(),
+        body_end: 0,
     };
 
     let mut stack: Vec<GroupState> = vec![GroupState {
@@ -164,6 +173,7 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
         row_open: false,
         row_cells: 0,
         table_rows: 0,
+        section_break: None,
     };
 
     // Raw-byte buffer for consecutive `\'xx` (decoded together for double-byte).
@@ -262,7 +272,8 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
     let top = stack.last().unwrap().clone();
     flush_raw(&mut raw, &top, &mut ctx);
     end_note(&mut ctx);
-    doc.text = ctx.out.finish();
+    (doc.text, doc.breaks) = ctx.out.finish();
+    doc.body_end = ink(&doc.text);
     if !ctx.notes.is_empty() {
         doc.text.push_str("\n\n");
         doc.text.push_str(&ctx.notes.join("\n"));
@@ -633,8 +644,24 @@ fn handle_control_word(
                     ctx.table_rows = 0;
                 }
                 ctx.out.break_line();
+                if word == b"page" {
+                    ctx.out.page_break(true);
+                } else if word == b"sect" {
+                    // A section starts a new page unless its `\sbk…` says not.
+                    ctx.out.page_break(true);
+                    ctx.section_break = Some(ctx.out.written());
+                }
                 requeue_heading(ctx);
             }
+        }
+        b"sbknone" | b"sbkcol" => {
+            if let Some(at) = ctx.section_break.take() {
+                ctx.out.undo_page_break(at);
+            }
+        }
+        b"pagebb" if !top.skip && num != Some(0) && ctx.out.written() > 0 => {
+            flush_raw(raw, &top, ctx);
+            ctx.out.page_break(false);
         }
         b"tab" => {
             flush_raw(raw, &top, ctx);
@@ -762,6 +789,16 @@ fn push_unicode(v: i32, top: &GroupState, ctx: &mut Ctx) {
     } else {
         let fmt = ctx.fmt(top);
         ctx.out.push_char(ch, fmt);
+    }
+}
+
+impl RtfDoc {
+    /// Where the file's page breaks fall in [`to_markdown`], and where the
+    /// body ends (notes follow it): counted in non-whitespace characters.
+    pub(crate) fn page_breaks(&self) -> (Vec<usize>, usize) {
+        let lead = ink(&to_markdown(self)).saturating_sub(ink(&self.text));
+        let breaks = self.breaks.iter().map(|b| b + lead).collect();
+        (breaks, self.body_end + lead)
     }
 }
 

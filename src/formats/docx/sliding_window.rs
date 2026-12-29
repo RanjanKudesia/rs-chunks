@@ -136,7 +136,8 @@ pub(super) fn chunk_with_images(
     overlap: usize,
 ) -> Result<crate::chunk::ChunksWithImages, String> {
     let (mut archive, image_rids_map) = super::common::open_docx_archive_with_rids(bytes)?;
-    let src = Source::from_bytes(bytes, Needs::Blocks)?;
+    let mut src = Source::from_bytes(bytes, Needs::Blocks)?;
+    let pages = super::page_keys::number(&mut src.blocks, src.estimate.take());
     let hidden = super::common::hidden_ids(&src.blocks);
     let items = super::common::indexed_items_with_images(src.blocks);
     let mut text_paragraphs: Vec<IndexedParagraph> = Vec::new();
@@ -174,5 +175,6 @@ pub(super) fn chunk_with_images(
         ));
     }
     super::common::mark_hidden(&mut chunks, &hidden);
+    pages.put(&mut chunks);
     Ok((chunks, image_out))
 }

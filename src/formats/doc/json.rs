@@ -10,9 +10,14 @@
 //! - `metadata.custom.source`: the name the file was given, which every
 //!   chunk reports as `source` (the path for `get_json(path)`).
 
+use std::collections::HashMap;
+
 use crate::document::{
-    Block, Cell, Common, Document, ListItem, Location, Pagination, Row, Slide, Span, SCHEMA,
+    Annotations, Block, Cell, Common, Document, ListItem, Location, Note, Pagination, Row, Slide,
+    Span, SCHEMA,
 };
+
+use super::notes as note_marks;
 
 use super::tables::DocTable;
 use super::text_extractor::{DocParagraph, ParagraphType, NOTES_LABEL};
@@ -38,6 +43,8 @@ pub(crate) fn document(
     let mut outline: Vec<(u32, usize)> = Vec::new();
     let mut in_list = false;
     let mut notes = std::collections::HashMap::new();
+    let mut annotations = Annotations::default();
+    let mut listed = Listed::default();
     for p in paragraphs {
         if p.notes {
             let text = p.content.trim_start_matches(NOTES_LABEL).to_string();
@@ -133,7 +140,11 @@ pub(crate) fn document(
                 spans: hidden_span(p),
             }),
         }
+        if !p.marks.is_empty() {
+            annotate(&mut out, p, &mut annotations, &mut listed);
+        }
     }
+    number_notes(&mut annotations);
     let mut doc = Document {
         schema: SCHEMA.into(),
         format: format.into(),
@@ -150,7 +161,7 @@ pub(crate) fn document(
                 estimated: true,
             }),
         blocks: out,
-        annotations: Default::default(),
+        annotations,
     };
     doc.metadata
         .custom
@@ -175,6 +186,85 @@ fn hidden_span(p: &DocParagraph) -> Vec<Span> {
         ..Span::default()
     };
     p.hidden.then(span).into_iter().collect()
+}
+
+/// Where each note id is in [`Annotations`]' footnotes and endnotes.
+type Listed = [HashMap<String, usize>; 2];
+
+/// Put the marks of `p`, the paragraph last pushed, on its block (or list
+/// item) and record each note it refers to.
+fn annotate(
+    out: &mut [Block],
+    p: &DocParagraph,
+    annotations: &mut Annotations,
+    listed: &mut Listed,
+) {
+    let common = match out.last_mut() {
+        Some(Block::List { items, .. }) if p.paragraph_type == ParagraphType::ListItem => {
+            match items.last_mut() {
+                Some(item) => &mut item.common,
+                None => return,
+            }
+        }
+        Some(block) => block.common_mut(),
+        None => return,
+    };
+    let definition = note_marks::definition(&p.marks).is_some();
+    for (i, (at, label)) in p.marks.iter().enumerate() {
+        let Some(id) = label.strip_prefix("[^") else {
+            continue;
+        };
+        let id = id.split(']').next().unwrap_or(id);
+        let [foot, end] = &mut *listed;
+        let (ids, list, listed, id) = match id.strip_prefix('e') {
+            Some(id) => (&mut common.endnotes, &mut annotations.endnotes, end, id),
+            None => (&mut common.footnotes, &mut annotations.footnotes, foot, id),
+        };
+        ids.push(id.to_string());
+        let n = *listed.entry(id.to_string()).or_insert_with(|| {
+            list.push(Note {
+                hidden: false,
+                id: id.to_string(),
+                text: String::new(),
+                block: None,
+                offset: None,
+            });
+            list.len() - 1
+        });
+        if definition && i == 0 {
+            list[n].text = p.content.clone();
+        } else {
+            list[n].block = Some(common.id);
+            list[n].offset = Some(*at);
+        }
+    }
+}
+
+/// Notes are listed by their number, whichever was met first.
+fn number_notes(a: &mut Annotations) {
+    for list in [&mut a.footnotes, &mut a.endnotes] {
+        list.sort_by_key(|n| n.id.parse::<usize>().unwrap_or(usize::MAX));
+    }
+}
+
+/// The marks of the block `c`: a reference where the note says, a definition
+/// label where the note is referred to from elsewhere (or nowhere).
+fn marks_of(c: &Common, notes: &[HashMap<&str, &Note>; 2]) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for (ids, notes, e) in [(&c.footnotes, &notes[0], ""), (&c.endnotes, &notes[1], "e")] {
+        for id in ids {
+            let Some(note) = notes.get(id.as_str()) else {
+                continue;
+            };
+            out.push(match note.block == Some(c.id) {
+                true => (note.offset.unwrap_or(usize::MAX), format!("[^{e}{id}]")),
+                false => (0, format!("[^{e}{id}]: ")),
+            });
+        }
+    }
+    // A definition label comes first.
+    out.sort_by_key(|(at, label)| (*at, !label.ends_with(": ")));
+    out
 }
 
 fn cell(t: &str) -> Cell {
@@ -271,6 +361,11 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
             }
         }
     };
+    let index = [&doc.annotations.footnotes, &doc.annotations.endnotes].map(|list| {
+        list.iter()
+            .map(|n| (n.id.as_str(), n))
+            .collect::<HashMap<_, _>>()
+    });
     for b in &doc.blocks {
         let c = b.common();
         if let Some(n) = c.location.slide.filter(|_| ppt) {
@@ -315,6 +410,7 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
                     p.block = Some(c.id);
                     p.list_level = Some(it.level.min(u8::MAX as u32) as u8);
                     p.hidden = it.spans.iter().any(|s| s.hidden);
+                    p.marks = marks_of(&it.common, &index);
                     out.push(p);
                 }
             }
@@ -341,6 +437,12 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
             }
             _ => {}
         }
+        if !matches!(b, Block::List { .. }) {
+            let marks = marks_of(c, &index);
+            if let Some(p) = out.last_mut().filter(|p| p.block == Some(c.id)) {
+                p.marks = marks;
+            }
+        }
     }
     take_notes(&mut out, u32::MAX);
     let live_total =
@@ -353,4 +455,30 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
         .unwrap_or("")
         .to_string();
     (out, live_total, source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Time in proportion to the notes, not to their square. The limit is for
+    /// release builds.
+    #[test]
+    fn many_notes_are_listed_in_time() {
+        let mut out = vec![Block::Paragraph {
+            common: Common::default(),
+            text: "x".into(),
+            spans: Vec::new(),
+        }];
+        let mut p = DocParagraph::plain("x".into(), ParagraphType::Normal, None);
+        let (mut annotations, mut listed) = (Annotations::default(), Listed::default());
+        let t = std::time::Instant::now();
+        for n in 0..100_000 {
+            p.marks = vec![(1, format!("[^{n}]"))];
+            annotate(&mut out, &p, &mut annotations, &mut listed);
+        }
+        println!("doc notes: {:?}", t.elapsed());
+        assert!(cfg!(debug_assertions) || t.elapsed().as_secs() < 5);
+        assert_eq!(annotations.footnotes.len(), 100_000);
+    }
 }

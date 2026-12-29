@@ -9,7 +9,7 @@ pub(super) use annotations::read_comments;
 mod assemble;
 mod table;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};
 
 use crate::document::{Annotations, Document, Revision, SCHEMA};
@@ -85,29 +85,44 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
                 .map(move |r| Revision { block, ..r.clone() })
         })
         .collect();
+    // Each note's place in its list, by id, so a reference finds its note
+    // without a search.
+    let (foot, end) = (
+        by_id(footnotes.iter().map(|n| &n.id)),
+        by_id(endnotes.iter().map(|n| &n.id)),
+    );
+    let comment_ids = by_id(comments.iter().map(|c| &c.id));
+    let mut covered = HashSet::new();
     for (idx, b) in blocks.iter().enumerate() {
         let Some(&id) = anchors.get(&idx) else {
             continue;
         };
-        for (notes, refs, end) in [
-            (&mut footnotes, &b.footnote_refs, false),
-            (&mut endnotes, &b.endnote_refs, true),
+        // Where each note is referred to in this block's text.
+        let mut offsets: HashMap<(bool, &str), usize> = HashMap::new();
+        for (end, note, at) in b.notes.iter().flat_map(|r| &r.at) {
+            offsets.entry((*end, note.as_str())).or_insert(*at);
+        }
+        for (notes, listed, refs, end) in [
+            (&mut footnotes, &foot, &b.footnote_refs, false),
+            (&mut endnotes, &end, &b.endnote_refs, true),
         ] {
-            for n in notes
-                .iter_mut()
-                .filter(|n| n.block.is_none() && refs.contains(&n.id))
-            {
-                n.block = Some(id);
-                n.offset = b.notes.as_ref().and_then(|r| {
-                    let at = r.at.iter().find(|a| a.0 == end && a.1 == n.id);
-                    at.map(|a| a.2)
-                });
+            for &i in refs.iter().filter_map(|r| listed.get(r)).flatten() {
+                let n = &mut notes[i];
+                if n.block.is_none() {
+                    n.block = Some(id);
+                    n.offset = offsets.get(&(end, n.id.as_str())).copied();
+                }
             }
         }
         if let Some(r) = b.rich.as_deref() {
-            for c in comments.iter_mut().filter(|c| r.comments.contains(&c.id)) {
-                if !c.blocks.contains(&id) {
-                    c.blocks.push(id);
+            for &i in r
+                .comments
+                .iter()
+                .filter_map(|c| comment_ids.get(c))
+                .flatten()
+            {
+                if covered.insert((i, id)) {
+                    comments[i].blocks.push(id);
                 }
             }
         }
@@ -130,6 +145,15 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
             ..Annotations::default()
         },
     })
+}
+
+/// The places of each id in its list.
+fn by_id<'a>(ids: impl Iterator<Item = &'a String>) -> HashMap<String, Vec<usize>> {
+    let mut out: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, id) in ids.enumerate() {
+        out.entry(id.clone()).or_default().push(i);
+    }
+    out
 }
 
 #[cfg(test)]

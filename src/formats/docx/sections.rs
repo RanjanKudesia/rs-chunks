@@ -23,7 +23,7 @@ use crate::shared::{repeated, MAX_REPEATED_BYTES};
 
 use crate::document::HeaderFooter;
 
-use super::docx_aux::{extract_text_from_xml, read_zip_entry};
+use super::docx_aux::{extract_text_from_xml, holds_hidden, read_zip_entry};
 use super::images_rels::parse_rels_targets;
 
 const MAX_PART: u64 = 10 * 1024 * 1024;
@@ -162,7 +162,8 @@ pub(crate) fn resolve<R: Read + Seek>(
 
     // Any number of sections may name one part: it is read once, and the
     // copies of its text come out of the same allowance as a table cell's.
-    let mut texts: HashMap<String, Option<String>> = HashMap::new();
+    let styles = super::styles::read(archive);
+    let mut texts: HashMap<String, Option<(String, bool)>> = HashMap::new();
     let mut budget = MAX_REPEATED_BYTES;
     let mut resolve =
         |refs: &[(String, String)], idx: usize, title_pg: bool| -> Vec<HeaderFooter> {
@@ -174,15 +175,20 @@ pub(crate) fn resolve<R: Read + Seek>(
                     } else {
                         format!("{dir}/{target}")
                     };
-                    let text = match texts.get(&path) {
-                        Some(known) => repeated(known.as_deref()?, &mut budget)?,
+                    let (text, hidden) = match texts.get(&path) {
+                        Some(known) => {
+                            let (text, hidden) = known.as_ref()?;
+                            (repeated(text, &mut budget)?, *hidden)
+                        }
                         None => {
                             let text = read_zip_entry(archive, &path, MAX_PART)
                                 .ok()
                                 .flatten()
-                                .and_then(|xml| extract_text_from_xml(&xml).ok())
-                                .map(|t| t.trim().to_string())
-                                .filter(|t| !t.is_empty());
+                                .and_then(|xml| {
+                                    let text = extract_text_from_xml(&xml).ok()?;
+                                    Some((text.trim().to_string(), holds_hidden(&xml, &styles)))
+                                })
+                                .filter(|(t, _)| !t.is_empty());
                             texts.insert(path, text.clone());
                             text?
                         }
@@ -193,6 +199,7 @@ pub(crate) fn resolve<R: Read + Seek>(
                         section: Some(idx as u32 + 1),
                         text,
                         unused,
+                        hidden,
                     })
                 })
                 .collect()
