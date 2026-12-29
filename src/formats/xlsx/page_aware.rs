@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::common::{
     build_headers, detect_header_row, parse_range_ref, row_is_empty_public, row_line,
-    split_lines_below, stamp_last, widest, Title, XlsxChunkRecord, CT_PAGE_AWARE,
+    split_lines_below, stamp_last, widest, Title, XlsxChunkRecord, CT_PAGE_AWARE, MAX_SHEET_ROWS,
 };
 
 fn clean_range_ref(raw: &str) -> Option<String> {
@@ -52,6 +52,55 @@ fn row_slice_with_fill(row: &[Data], start_col: usize, end_col: usize) -> Vec<Da
     (start_col..=end_col)
         .map(|idx| row.get(idx).cloned().unwrap_or(Data::Empty))
         .collect()
+}
+
+/// A print area's rectangle; `A:C` is whole columns and `1:3` whole rows.
+fn print_rect(area: &str) -> Option<(usize, usize, usize, usize)> {
+    parse_range_ref(area).or_else(|| {
+        let (a, b) = area.split_once(':')?;
+        let all = |is: fn(&u8) -> bool| {
+            [a, b]
+                .iter()
+                .all(|s| !s.is_empty() && s.bytes().all(|c| is(&c)))
+        };
+        if all(u8::is_ascii_alphabetic) {
+            parse_range_ref(&format!("{a}1:{b}{MAX_SHEET_ROWS}"))
+        } else if all(u8::is_ascii_digit) {
+            parse_range_ref(&format!("A{a}:XFD{b}"))
+        } else {
+            None
+        }
+    })
+}
+
+/// Empty columns a print area may add beside the data before it is cut to it.
+const SPARE_COLS: usize = 256;
+
+/// The part of the print area `(r0, c0, r1, c1)` to read, `None` when it holds
+/// no data. Rows are those of the sheet's used range; so are the columns when
+/// rows were cut, or the area is far wider than the data.
+fn data_in(
+    (r0, c0, r1, c1): (usize, usize, usize, usize),
+    (base_row, base_col): (usize, usize),
+    rows: &[&[Data]],
+) -> Option<(usize, usize, usize, usize)> {
+    let last_row = base_row + rows.len() - 1;
+    let last_col = base_col + rows[0].len().checked_sub(1)?;
+    let (top, bottom) = (r0.max(base_row), r1.min(last_row));
+    let cut = (top, bottom) != (r0, r1) || c1 > last_col + SPARE_COLS || c0 + SPARE_COLS < base_col;
+    let (left, right) = if cut {
+        (c0.max(base_col), c1.min(last_col))
+    } else {
+        (c0, c1)
+    };
+    let columns = left.max(base_col) - base_col..(right.min(last_col) + 1).saturating_sub(base_col);
+    if top > bottom || left > right || columns.is_empty() {
+        return None;
+    }
+    rows[top - base_row..=bottom - base_row]
+        .iter()
+        .any(|row| !row_is_empty_public(&row[columns.clone()]))
+        .then_some((top, left, bottom, right))
 }
 
 /// Print areas per sheet index. Each entry is one rectangle as
@@ -138,7 +187,7 @@ pub(super) fn parse_print_areas_for_workbook(data: &[u8]) -> Result<PrintAreasBy
                             let Some(clean) = clean_range_ref(raw_part) else {
                                 continue;
                             };
-                            let Some((sr, sc, er, ec)) = parse_range_ref(&clean) else {
+                            let Some((sr, sc, er, ec)) = print_rect(&clean) else {
                                 continue;
                             };
                             out.entry(sheet_idx).or_default().push((sr, sc, er, ec));
@@ -198,23 +247,19 @@ pub fn build_page_aware_chunks(
             continue;
         }
 
-        let maybe_areas = sheet.print_areas.as_ref();
-        if let Some(areas) = maybe_areas {
+        // Areas with no data in them count for nothing: a sheet left without
+        // one is read whole, as if it had none.
+        let areas: Vec<_> = sheet
+            .print_areas
+            .iter()
+            .flatten()
+            .filter_map(|&area| Some((area, data_in(area, (base_row, base_col), &rows)?)))
+            .collect();
+        if !areas.is_empty() {
             let mut region_index = 0usize;
-            for (start_row, start_col, end_row, end_col) in areas {
-                if start_col > end_col || start_row > end_row {
-                    continue;
-                }
-
-                let local_row_start = start_row.saturating_sub(base_row);
-                let local_row_end = end_row.saturating_sub(base_row);
-
-                if local_row_start >= rows.len()
-                    || local_row_end >= rows.len()
-                    || local_row_start > local_row_end
-                {
-                    continue;
-                }
+            for (declared, (start_row, start_col, end_row, end_col)) in &areas {
+                let local_row_start = start_row - base_row;
+                let local_row_end = end_row - base_row;
 
                 let col_count = end_col - start_col + 1;
                 let region_rows_owned: Vec<Vec<Data>> = (local_row_start..=local_row_end)
@@ -251,8 +296,8 @@ pub fn build_page_aware_chunks(
                     line_rows.push(first_row + rid);
                 }
 
-                let print_area_ref =
-                    range_ref_from_indices(*start_row, *start_col, *end_row, *end_col);
+                let &(r0, c0, r1, c1) = declared;
+                let print_area_ref = range_ref_from_indices(r0, c0, r1, c1);
                 let split_parts = split_lines_below(data_lines, max_chunk_chars, title.reserved());
                 let is_split = split_parts.len() > 1;
 
