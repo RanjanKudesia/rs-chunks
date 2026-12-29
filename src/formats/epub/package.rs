@@ -187,7 +187,7 @@ fn read_entry(zip: &mut Zip, name: &str) -> Option<Vec<u8>> {
 
 /// Resolve an href relative to a base directory (the OPF dir), collapsing
 /// `.`/`..` and percent-decoding, into a canonical zip path.
-fn resolve_href(base_dir: &str, href: &str) -> String {
+pub(super) fn resolve_href(base_dir: &str, href: &str) -> String {
     // Drop any fragment.
     let href = href.split('#').next().unwrap_or(href);
     let href = percent_decode(href);

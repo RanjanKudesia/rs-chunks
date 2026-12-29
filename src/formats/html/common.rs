@@ -69,6 +69,8 @@ pub struct HtmlImage {
     pub alt: Option<String>,
     /// The file name of its `src`; none for a `data:` URI.
     pub name: Option<String>,
+    /// The path the name was taken from; EPUB finds the packaged image by it.
+    pub src: Option<String>,
     /// In a table block: the (row, cell) of the content that holds it.
     pub cell: Option<(usize, usize)>,
 }
@@ -157,22 +159,25 @@ fn image_of(tag: &str) -> HtmlImage {
     let lower = tag.to_ascii_lowercase();
     let lower = &lower[..lower.len() - 1];
     let value = |name| super::json::attr(tag, 0, lower, name).map(|v| decode_html_entities(&v));
+    let src = value("src").and_then(|src| {
+        let src = src.trim();
+        if src
+            .get(..5)
+            .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+        {
+            return None;
+        }
+        Some(src.split(['?', '#']).next()?.to_string())
+    });
     HtmlImage {
         alt: value("alt")
             .map(|v| collapse_whitespace(&v))
             .filter(|v| !v.is_empty()),
-        name: value("src").and_then(|src| {
-            let src = src.trim();
-            if src
-                .get(..5)
-                .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
-            {
-                return None;
-            }
-            let path = src.split(['?', '#']).next()?;
+        name: src.as_deref().and_then(|path| {
             let name = path.rsplit(['/', '\\']).next()?;
             (!name.is_empty()).then(|| name.to_string())
         }),
+        src,
         cell: None,
     }
 }

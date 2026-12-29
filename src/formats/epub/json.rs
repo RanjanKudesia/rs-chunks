@@ -11,12 +11,24 @@ use crate::document::{Chapter, Document, Metadata, SCHEMA};
 use crate::formats::html::json::Builder;
 
 use super::extract::chapters_of;
-use super::package::EpubPackage;
+use super::package::{resolve_href, EpubPackage};
 
 pub(crate) fn document(pkg: &EpubPackage) -> Document {
     let mut b = Builder::default();
     let mut chapters = Vec::new();
-    for (i, c) in chapters_of(pkg).into_iter().enumerate() {
+    // A picture is named here as its image chunk names it.
+    let names: std::collections::HashMap<&str, String> = super::named_images(pkg)
+        .into_iter()
+        .map(|(name, path, _)| (path, name))
+        .collect();
+    for (i, mut c) in chapters_of(pkg).into_iter().enumerate() {
+        let dir = c.href.rsplit_once('/').map_or("", |(dir, _)| dir);
+        for image in c.blocks.iter_mut().flat_map(|b| &mut b.images) {
+            let Some(src) = &image.src else { continue };
+            if let Some(name) = names.get(resolve_href(dir, src).as_str()) {
+                image.name = Some(name.clone());
+            }
+        }
         let number = i as u32 + 1;
         b.push(&c.blocks, Some(number));
         chapters.push(Chapter {

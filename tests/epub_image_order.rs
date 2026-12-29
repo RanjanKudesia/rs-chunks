@@ -189,3 +189,39 @@ fn metadata_and_toc_keep_their_entities_and_images_their_own_bytes() {
     assert_eq!(chunks[1].content, "f-2.png");
     assert_eq!(chunks[1].metadata["href"], "b/f.png");
 }
+
+/// Two pictures of one file name are told apart in the chunks, and the JSON
+/// names each as its chunk does.
+#[test]
+fn json_names_pictures_as_the_image_chunks_do() {
+    let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let d = SimpleFileOptions::default();
+    let opf = r#"<package><metadata/><manifest>
+<item id="c" href="text/c.xhtml" media-type="application/xhtml+xml"/>
+<item id="a" href="a/p.png" media-type="image/png"/>
+<item id="b" href="b/p.png" media-type="image/png"/>
+</manifest><spine><itemref idref="c"/></spine></package>"#;
+    for (name, body) in [
+        ("mimetype", "application/epub+zip"),
+        (
+            "META-INF/container.xml",
+            r#"<container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>"#,
+        ),
+        ("content.opf", opf),
+        (
+            "text/c.xhtml",
+            r#"<p>x</p><img src="../a/p.png"/><img src="../b/p.png"/>"#,
+        ),
+        ("a/p.png", "one"),
+        ("b/p.png", "two"),
+    ] {
+        zw.start_file(name, d).unwrap();
+        zw.write_all(body.as_bytes()).unwrap();
+    }
+    let bytes = zw.finish().unwrap().into_inner();
+    let p = std::env::temp_dir().join("epub_names.epub");
+    std::fs::write(&p, bytes).unwrap();
+    let json = chunks_rs::get_json(p.to_str().unwrap()).unwrap();
+    assert!(json.contains(r#""name":"p.png""#), "{json}");
+    assert!(json.contains(r#""name":"p-2.png""#), "{json}");
+}
