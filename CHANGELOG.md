@@ -12,7 +12,7 @@ bindings over it and share its version. Anything here that changes chunk
 Started 2026-08-16 — this crate had no changelog while its two bindings did.
 Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
 
-## [Unreleased]
+## [0.8.0] - 2026-12-29
 
 Chunk text and chunk boundaries change in many formats, so re-index your
 documents.
