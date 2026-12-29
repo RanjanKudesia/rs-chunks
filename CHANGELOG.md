@@ -24,8 +24,10 @@ Page keys and chunk text change in some formats, so re-index your documents.
 - OpenDocument text and RTF chunks carry `page_start` and `page_end` when the
   file marks its page breaks. They have no `page_number`.
 - `fit_tokens` in py-chunks and js-chunks keeps chunks of different
-  `page_number` apart, so it no longer merges Word chunks across pages. For
-  OpenDocument text and RTF, add `page_start` to its boundary keys.
+  `page_number` apart, so it no longer merges Word chunks across pages.
+  OpenDocument text and RTF chunks still merge across pages, and the merged
+  chunk's `page_end` names the last one; add `page_start` to its boundary
+  keys to keep them apart.
 
 ### Changed
 
@@ -64,6 +66,12 @@ Page keys and chunk text change in some formats, so re-index your documents.
   the page.
 - CSV and TSV files are refused past the same text limit as workbooks. Legacy
   `.xls` files whose shared formulas come to more than 256 MB are refused.
+
+### Fixed in py-chunks and js-chunks
+
+- `fit_tokens` / `fitTokens`: with merge metadata `"first"`, the `page_end`
+  of a merged chunk names the last page it reaches, not the first chunk's.
+  PDF chunks had this wrong range in 0.8.0.
 
 ## [0.8.0] - 2026-12-29
 
