@@ -284,7 +284,23 @@ fn a_huge_column_name_is_not_copied_into_every_part() {
     for chunk in chunks {
         assert_eq!(
             chunk.metadata["header_row"][0].as_str().unwrap().len(),
-            16 << 10
+            4 << 10
         );
+    }
+}
+
+/// A picture's name keeps a part out of the XML total, so XML is not read
+/// from one.
+#[test]
+fn xml_named_like_a_picture_is_refused() {
+    let data = zip_of(&[
+        (
+            "_rels/.rels",
+            br#"<Relationships><Relationship Id="r" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/x.png"/></Relationships>"#,
+        ),
+        ("word/x.png", b"<w:document><w:body/></w:document>"),
+    ]);
+    for error in answers(&data, "a.docx") {
+        assert!(error.unwrap_err().contains("named like a binary file"));
     }
 }

@@ -13,6 +13,7 @@ pub fn open_pptx(bytes: &[u8]) -> Result<PptxArchive, String> {
 }
 
 pub fn read_zip_entry(archive: &mut PptxArchive, name: &str) -> Result<Vec<u8>, String> {
+    crate::formats::zip_limits::check_xml_name(name)?;
     let mut entry = archive
         .by_name(name)
         .map_err(|_| format!("Entry '{name}' not found in PPTX archive"))?;

@@ -264,6 +264,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
         .rsplit_once('/')
         .map(|(d, _)| d.to_string())
         .unwrap_or_default();
+    zip_limits::check_xml_name(&opf_path)?;
     let opf = read_entry(&mut zip, &opf_path)
         .ok_or_else(|| format!("EPUB OPF not found at {opf_path}"))?;
 
@@ -397,6 +398,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
         let full = resolve_href(&opf_dir, href);
         let is_navigation =
             props.split_whitespace().any(|p| p == "nav") || looks_like_navigation(idref, href);
+        zip_limits::check_xml_name(&full)?;
         match read_entry(&mut zip, &full) {
             Some(bytes) => {
                 held += bytes.len() as u64;
@@ -427,6 +429,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
         })
         .map(|(href, _, _)| resolve_href(&opf_dir, href));
     if let Some(href) = toc_href {
+        zip_limits::check_xml_name(&href)?;
         if let Some(bytes) = read_entry(&mut zip, &href) {
             pkg.toc = parse_toc(&bytes);
         }
