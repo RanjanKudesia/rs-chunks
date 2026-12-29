@@ -338,3 +338,17 @@ fn a_csv_has_the_same_text_limit_as_a_workbook() {
         "{err}"
     );
 }
+
+/// A "column name" of 32,000 letters over rows as long: the rows earn room for
+/// it each time, so what long names may take has a limit of its own.
+#[test]
+fn a_very_long_column_name_is_not_written_on_every_row() {
+    let text = "x".repeat(32_000);
+    let rows = (1..=1_000)
+        .map(|r| format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#))
+        .collect::<String>();
+    let read = chunks(&xlsx(&[rows], &text), "xlsx").unwrap();
+    let written: usize = read.iter().map(|c| c.content.len()).sum();
+    // The cells are 32 MB; the name takes 16 more at most, then is cut.
+    assert!((32_000_000..50_000_000).contains(&written), "{written}");
+}

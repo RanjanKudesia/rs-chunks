@@ -548,11 +548,15 @@ const MAX_FREE_NAME: usize = 256;
 /// filled-out cells, column names no row fills, long names. It starts at 16 MB
 /// and grows with the rows written, so output stays in proportion to the input.
 /// When it is used up, chunks say less.
-pub(crate) struct Allowance(pub usize);
+///
+/// The second number is what names over 4 KB may take of it in all, however
+/// many rows there are: no table has such column names, and one of 32,000
+/// letters on every row would double all that is held.
+pub(crate) struct Allowance(pub usize, pub usize);
 
 impl Default for Allowance {
     fn default() -> Self {
-        Allowance(16 << 20)
+        Allowance(16 << 20, 16 << 20)
     }
 }
 
@@ -572,7 +576,16 @@ impl Allowance {
 
     /// `name` as it is repeated: whole while the allowance lasts, else cut.
     pub fn label<'a>(&mut self, name: &'a str) -> Cow<'a, str> {
-        if name.len() <= MAX_FREE_NAME || self.take(name.len() - MAX_FREE_NAME) {
+        if name.len() <= MAX_FREE_NAME {
+            return name.into();
+        }
+        let long = if name.len() > MAX_HEADER_BYTES {
+            name.len()
+        } else {
+            0
+        };
+        if long <= self.1 && self.take(name.len() - MAX_FREE_NAME) {
+            self.1 -= long;
             return name.into();
         }
         let mut end = MAX_FREE_NAME;

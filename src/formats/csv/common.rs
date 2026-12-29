@@ -202,7 +202,7 @@ fn row_label(headers: &[String], idx: usize) -> Cow<'_, str> {
 }
 
 pub fn serialize_row_kv(headers: &[String], row: &[String]) -> String {
-    kv_row(headers, row, &mut Allowance(usize::MAX))
+    kv_row(headers, row, &mut Allowance(usize::MAX, usize::MAX))
 }
 
 /// `row` as `label: value` entries, then empty ones for the columns it lacks

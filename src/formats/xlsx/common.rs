@@ -1004,7 +1004,7 @@ pub fn detect_contiguous_regions(rows: &[&[Data]], base_row: usize) -> Vec<DataR
 }
 
 pub fn serialize_row_kv(headers: &[String], cells: &[Data]) -> String {
-    let mut allow = Allowance(usize::MAX);
+    let mut allow = Allowance(usize::MAX, usize::MAX);
     row_line(headers, cells, true, headers.len(), &mut allow)
 }
 
