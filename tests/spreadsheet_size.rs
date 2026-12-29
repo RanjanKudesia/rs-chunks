@@ -352,3 +352,20 @@ fn a_very_long_column_name_is_not_written_on_every_row() {
     // The cells are 32 MB; the name takes 16 more at most, then is cut.
     assert!((32_000_000..50_000_000).contains(&written), "{written}");
 }
+
+/// The parts of a cut chunk keep 4 KB of column names, and say when that is
+/// not all of them; no other chunk carries the key.
+#[test]
+fn a_part_with_shortened_column_names_says_so() {
+    let row = |name: &str| format!("{name}\n{}\n", "v".repeat(20_000));
+    let cut = chunks(row(&"n".repeat(5_000)).as_bytes(), "csv").unwrap();
+    assert!(cut.len() > 1);
+    assert!(cut.iter().all(|c| c.metadata["metadata_truncated"] == true));
+    let whole = chunks(row("name").as_bytes(), "csv").unwrap();
+    assert!(whole.len() > 1);
+    let uncut = chunks(format!("{}\nv\n", "n".repeat(5_000)).as_bytes(), "csv").unwrap();
+    assert!(whole
+        .iter()
+        .chain(&uncut)
+        .all(|c| c.metadata.get("metadata_truncated").is_none()));
+}
