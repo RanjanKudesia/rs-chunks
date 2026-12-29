@@ -483,3 +483,18 @@ fn a_long_paragraph_keeps_no_blank_line_in_sentence_chunks() {
     // Nor does the markdown, which keeps the paragraph whole.
     assert_eq!(chunks_rs::get_markdown(path).unwrap(), body.trim());
 }
+
+#[test]
+fn an_svg_that_is_never_closed_does_not_take_the_page_with_it() {
+    let page = "<p>Before</p><svg><path d='M0'><p>After</p>";
+    assert_eq!(text_of("loose_open_svg.html", page), "Before\nAfter");
+    let page = format!("<p>Text</p>{}", "<svg><noscript>".repeat(100_000));
+    let started = std::time::Instant::now();
+    assert_eq!(text_of("loose_open_svgs.html", &page), "Text");
+    let page = format!(
+        "<p>Text</p><svg>{}</svg>",
+        "<defs><title>a</title></defs>".repeat(100_000)
+    );
+    assert_eq!(text_of("loose_many_defs.html", &page), "Text");
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}

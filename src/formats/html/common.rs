@@ -1557,6 +1557,8 @@ fn unshown(html: &str, noscript: bool) -> Cow<'_, str> {
     let mut out = String::new();
     // `html[..from]` is dealt with.
     let (mut from, mut i) = (0, 0);
+    // One without its end was met: looking again for each is quadratic.
+    let mut unclosed = false;
     while let Some(k) = html[i..].find('<') {
         let at = i + k;
         if let Some(after) = skip_non_element_markup(html, at) {
@@ -1577,9 +1579,18 @@ fn unshown(html: &str, noscript: bool) -> Cow<'_, str> {
         } else if is_rawtext_element(&tag.name) {
             i = find_rawtext_end(html, tag.end, &tag.name).unwrap_or(html.len());
         } else if is_noscript || tag.name == "svg" {
-            i = find_matching_tag_end(html, tag.end, &tag.name).unwrap_or(html.len());
             out.push_str(&html[from..at]);
-            from = i;
+            from = tag.end;
+            // Never closed, only the tag goes, not the rest of the page.
+            let end = (!unclosed)
+                .then(|| find_matching_tag_end(html, tag.end, &tag.name))
+                .flatten();
+            let Some(end) = end else {
+                unclosed = true;
+                continue;
+            };
+            i = end;
+            from = end;
             let text = if is_noscript {
                 String::new()
             } else {
@@ -1603,27 +1614,50 @@ fn unshown(html: &str, noscript: bool) -> Cow<'_, str> {
 /// The `<text>` elements inside an `<svg>`, a space around each; not those in
 /// `<defs>`, which are not drawn, nor a title or description within one.
 fn svg_text(svg: &str) -> String {
-    let without = |html: &str, names: &[&str]| {
-        let mut out = html.to_string();
-        for name in names {
-            for block in extract_tag_blocks(&out.clone(), name) {
-                out = out.replacen(block, "", 1);
-            }
-        }
-        out
-    };
-    let drawn = without(svg, &["defs"]);
     let mut out = String::new();
-    for text in extract_tag_blocks(&drawn, "text") {
-        let inner = extract_inner_html(text, "text").unwrap_or_default();
-        let inner = without(&inner, &["title", "desc"]);
-        if !inner.trim().is_empty() {
-            out.push(' ');
-            out.push_str(&inner);
+    // How many `<text>`, and how many elements that hide theirs, are open.
+    let (mut text, mut hiding) = (0usize, 0usize);
+    let (mut from, mut i) = (0, 0);
+    while let Some(k) = svg[i..].find('<') {
+        let at = i + k;
+        let Some(tag) = parse_tag_at(svg, at) else {
+            i = at + 1;
+            continue;
+        };
+        i = tag.end;
+        let count = match &*tag.name {
+            "text" => &mut text,
+            "defs" | "title" | "desc" => &mut hiding,
+            _ => continue,
+        };
+        if tag.is_self_closing {
+            continue;
         }
+        let before = *count;
+        *count = if tag.is_closing {
+            before.saturating_sub(1)
+        } else {
+            before + 1
+        };
+        // What was open up to this tag.
+        let (texts, hidings) = if tag.name == "text" {
+            (before, hiding)
+        } else {
+            (text, before)
+        };
+        if texts > 0 && hidings == 0 {
+            out.push_str(&svg[from..at]);
+            out.push(' ');
+        } else if tag.name == "text" && hidings == 0 {
+            out.push(' ');
+        }
+        from = i;
     }
-    if !out.is_empty() {
-        out.push(' ');
+    if text > 0 && hiding == 0 {
+        out.push_str(&svg[from..]);
+    }
+    if out.trim().is_empty() {
+        out.clear();
     }
     out
 }
