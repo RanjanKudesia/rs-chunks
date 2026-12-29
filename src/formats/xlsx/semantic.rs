@@ -4,8 +4,8 @@ use calamine::Data;
 use serde_json::json;
 
 use super::common::{
-    cell_to_string, detect_header_row, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, stamp_last, Title, XlsxChunkRecord, CT_SEMANTIC,
+    cell_to_string, detect_header_row, row_is_empty_public, row_line, stamp_last, widest, Title,
+    XlsxChunkRecord, CT_SEMANTIC,
 };
 use crate::shared::MAX_SEMANTIC_CHARS;
 
@@ -74,15 +74,12 @@ fn serialize_rows(
     headers: &[String],
     include_headers: bool,
     col_count: usize,
+    allow: &mut crate::shared::Allowance,
 ) -> Vec<(usize, String)> {
     group
         .iter()
         .map(|(abs_row, row_cells)| {
-            let text = if include_headers {
-                serialize_row_kv(headers, row_cells)
-            } else {
-                serialize_row_values_public(row_cells, col_count)
-            };
+            let text = row_line(headers, row_cells, include_headers, col_count, allow);
             (*abs_row, text)
         })
         .collect()
@@ -148,6 +145,7 @@ pub fn build_semantic_chunks(
     }
 
     let mut chunks = Vec::new();
+    let mut allow = crate::shared::Allowance::default();
     let mut chunk_index = 0usize;
 
     let mut readable_sheets = 0usize;
@@ -222,8 +220,13 @@ pub fn build_semantic_chunks(
             for (abs_row, cells) in data_rows {
                 let category = cell_to_string(cells.get(cat_col).unwrap_or(&Data::Empty));
                 if !current_group.is_empty() && category != current_category {
-                    let rows_out =
-                        serialize_rows(&current_group, &headers, include_headers, col_count);
+                    let rows_out = serialize_rows(
+                        &current_group,
+                        &headers,
+                        include_headers,
+                        col_count,
+                        &mut allow,
+                    );
                     raw_groups.push((rows_out, current_category.clone()));
                     current_group.clear();
                 }
@@ -234,7 +237,13 @@ pub fn build_semantic_chunks(
             }
 
             if !current_group.is_empty() {
-                let rows_out = serialize_rows(&current_group, &headers, include_headers, col_count);
+                let rows_out = serialize_rows(
+                    &current_group,
+                    &headers,
+                    include_headers,
+                    col_count,
+                    &mut allow,
+                );
                 raw_groups.push((rows_out, current_category));
             }
 
@@ -267,7 +276,7 @@ pub fn build_semantic_chunks(
                         content,
                         content_type: CT_SEMANTIC.to_string(),
                         metadata: json!({
-                            "sheet_name": sheet_name,
+                            "sheet_name": allow.label(&sheet_name),
                             "sheet_index": sheet_index,
                             "blocks": [sheet.table_id],
                             "category_column": cat_col,
@@ -278,7 +287,7 @@ pub fn build_semantic_chunks(
                             "start_row": start_row,
                             "end_row": end_row,
                             "actual_row_count": run.len(),
-                            "header_row": crate::shared::header_row(&headers),
+                            "header_row": allow.header_row(&headers, widest(rows, base_row_index, &shown, 0)),
                             "col_count": col_count,
                             "group_index": grp_idx,
                             "chunk_index": chunk_index,
@@ -293,8 +302,13 @@ pub fn build_semantic_chunks(
             let mut group_index = 0usize;
             while idx < data_rows.len() {
                 let end = (idx + rows_per_chunk).min(data_rows.len());
-                let mut rows_out =
-                    serialize_rows(&data_rows[idx..end], &headers, include_headers, col_count);
+                let mut rows_out = serialize_rows(
+                    &data_rows[idx..end],
+                    &headers,
+                    include_headers,
+                    col_count,
+                    &mut allow,
+                );
 
                 // The same bound applies here: `rows_per_chunk` caps the row
                 // count, not the character count, so a wide sheet could still
@@ -311,7 +325,7 @@ pub fn build_semantic_chunks(
                         content,
                         content_type: CT_SEMANTIC.to_string(),
                         metadata: json!({
-                            "sheet_name": sheet_name,
+                            "sheet_name": allow.label(&sheet_name),
                             "sheet_index": sheet_index,
                             "blocks": [sheet.table_id],
                             "category_column": Option::<usize>::None,
@@ -322,7 +336,7 @@ pub fn build_semantic_chunks(
                             "start_row": start_row,
                             "end_row": end_row,
                             "actual_row_count": run.len(),
-                            "header_row": crate::shared::header_row(&headers),
+                            "header_row": allow.header_row(&headers, widest(rows, base_row_index, &shown, 0)),
                             "col_count": col_count,
                             "group_index": group_index,
                             "chunk_index": chunk_index,

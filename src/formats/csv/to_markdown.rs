@@ -66,10 +66,11 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
 
     // Cells are added while the padding budget lasts, at three bytes each; a
     // row left short is still a row of the table.
-    let mut pad = super::common::PAD_BYTES;
+    let mut allow = crate::shared::Allowance::default();
     for row in &mut data_rows {
-        let more = max_width.saturating_sub(row.len()).min(pad / 3);
-        pad -= more * 3;
+        allow.earn(row.iter().map(String::len).sum(), row.len());
+        let more = max_width.saturating_sub(row.len()).min(allow.0 / 3);
+        allow.take(more * 3);
         row.resize(row.len() + more, String::new());
     }
 

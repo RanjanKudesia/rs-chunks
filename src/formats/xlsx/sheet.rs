@@ -2,8 +2,8 @@ use calamine::Data;
 use serde_json::json;
 
 use super::common::{
-    cell_to_string, detect_header_row, row_is_empty_public, serialize_row_kv,
-    serialize_row_values_public, split_lines_below, stamp_last, Title, XlsxChunkRecord, CT_SHEET,
+    cell_to_string, detect_header_row, row_is_empty_public, row_line, split_lines_below,
+    stamp_last, widest, Title, XlsxChunkRecord, CT_SHEET,
 };
 
 fn row_slice_with_fill(row: &[Data], col_count: usize) -> Vec<Data> {
@@ -45,6 +45,7 @@ pub fn build_sheet_chunks(
     }
 
     let mut chunks = Vec::new();
+    let mut allow = crate::shared::Allowance::default();
     let mut chunk_index = 0usize;
 
     let mut readable_sheets = 0usize;
@@ -98,11 +99,7 @@ pub fn build_sheet_chunks(
             if skip_empty_rows && row_is_empty_public(&values) {
                 continue;
             }
-            let line = if include_headers {
-                serialize_row_kv(&headers, &values)
-            } else {
-                serialize_row_values_public(&values, col_count)
-            };
+            let line = row_line(&headers, &values, include_headers, col_count, &mut allow);
             data_lines.push(line);
             line_rows.push(base_row + row_index);
         }
@@ -113,7 +110,7 @@ pub fn build_sheet_chunks(
             if let Some(hrow) = header_row_index.and_then(|idx| rows.get(idx)) {
                 let values = row_slice_with_fill(hrow, col_count);
                 if !row_is_empty_public(&values) {
-                    data_lines.push(serialize_row_values_public(&values, col_count));
+                    data_lines.push(row_line(&headers, &values, false, col_count, &mut allow));
                     line_rows.extend(header_row_index.map(|i| base_row + i));
                 }
             }
@@ -137,14 +134,14 @@ pub fn build_sheet_chunks(
                 content,
                 content_type: CT_SHEET.to_string(),
                 metadata: json!({
-                    "sheet_name": sheet_name,
+                    "sheet_name": allow.label(&sheet_name),
                     "sheet_index": sheet_index,
                     "blocks": [sheet.table_id],
                     "row_count": row_count,
                     "col_count": col_count,
-                    "header_row": crate::shared::header_row(&headers),
+                    "header_row": allow.header_row(&headers, widest(rows, base_row, &shown, 0)),
                     "has_named_tables": !table_names.is_empty(),
-                    "named_tables": &table_names,
+                    "named_tables": table_names.iter().map(|n| allow.label(n)).collect::<Vec<_>>(),
                     "chunk_index": chunk_index,
                     "is_split": is_split,
                     "split_part": if is_split { Some(split_part) } else { None::<usize> },

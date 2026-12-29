@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::formats::xlsx::common::TITLE_SEARCH_ROWS;
 
-use super::common::{rows_text, CsvChunkRecord, CT_ROW_GROUP, PAD_BYTES};
+use super::common::{rows_text, CsvChunkRecord, CT_ROW_GROUP};
 
 pub(crate) fn normalize_headers(mut headers: Vec<String>, width: usize) -> Vec<String> {
     if headers.len() < width {
@@ -232,7 +232,7 @@ pub(crate) fn build_row_chunks(
     let mut chunks = Vec::new();
     let mut row_start = 1usize;
     let mut headers = headers;
-    let mut pad = PAD_BYTES;
+    let mut allow = crate::shared::Allowance::default();
 
     for (chunk_index, group) in data_rows.chunks(rows_per_chunk).enumerate() {
         let row_count = group.len();
@@ -243,7 +243,7 @@ pub(crate) fn build_row_chunks(
         if widest > headers.len() {
             headers = normalize_headers(headers, widest);
         }
-        let mut content = rows_text(&headers, group, include_headers, &mut pad);
+        let mut content = rows_text(&headers, group, include_headers, &mut allow);
         prefix_title(&mut title, &mut content);
         chunks.push(CsvChunkRecord {
             content,
@@ -253,7 +253,7 @@ pub(crate) fn build_row_chunks(
                 "row_end": row_end,
                 "row_count": row_count,
                 "col_count": headers.len(),
-                "header_row": crate::shared::header_row(&headers),
+                "header_row": allow.header_row(&headers, group.iter().map(Vec::len).max().unwrap_or(0)),
                 "has_header": has_header,
                 "delimiter_detected": delimiter_str(delimiter),
                 "encoding": encoding.to_ascii_lowercase(),

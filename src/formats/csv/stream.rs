@@ -17,7 +17,7 @@ use serde_json::json;
 
 use super::common::{
     cell_records, decode_to_utf8, rows_text, sniff_delimiter, CsvEncoding, CT_ROW_GROUP,
-    CT_ROW_WINDOW, PAD_BYTES,
+    CT_ROW_WINDOW,
 };
 use crate::chunk::Chunk;
 use crate::error::{ChunkError, Result};
@@ -273,10 +273,10 @@ fn build_row_group_chunk(
     encoding: &str,
     chunk_index: usize,
     row_start: usize,
-    pad: &mut usize,
+    allow: &mut crate::shared::Allowance,
 ) -> RawCsvChunk {
     let row_end = row_start + rows.len() - 1;
-    let content = rows_text(headers, rows, include_headers, pad);
+    let content = rows_text(headers, rows, include_headers, allow);
 
     RawCsvChunk {
         content,
@@ -286,7 +286,7 @@ fn build_row_group_chunk(
             "row_end": row_end,
             "row_count": rows.len(),
             "col_count": headers.len(),
-            "header_row": crate::shared::header_row(headers),
+            "header_row": allow.header_row(headers, rows.iter().map(Vec::len).max().unwrap_or(0)),
             "has_header": has_header,
             "delimiter_detected": char::from(delimiter).to_string(),
             "encoding": encoding.to_ascii_lowercase(),
@@ -324,7 +324,7 @@ fn build_row_streaming(
     let mut buffer: Vec<Vec<String>> = Vec::new();
     let mut row_start = 1usize;
     let mut chunk_index = 0usize;
-    let mut pad = PAD_BYTES;
+    let mut allow = crate::shared::Allowance::default();
 
     // Process the lookahead rows before the rest of the reader, so deciding
     // header-vs-data costs nothing in output order.
@@ -348,7 +348,7 @@ fn build_row_streaming(
                 encoding,
                 chunk_index,
                 row_start,
-                &mut pad,
+                &mut allow,
             );
             sender
                 .send(Ok(titled(chunk, &mut title)))
@@ -369,7 +369,7 @@ fn build_row_streaming(
             encoding,
             chunk_index,
             row_start,
-            &mut pad,
+            &mut allow,
         );
         sender
             .send(Ok(titled(chunk, &mut title)))
@@ -415,7 +415,7 @@ fn build_sliding_window_streaming(
     let mut chunk_index = 0usize;
     let mut window_index = 0usize;
     let step = window_size - overlap;
-    let mut pad = PAD_BYTES;
+    let mut allow = crate::shared::Allowance::default();
 
     // Process the lookahead rows before the rest of the reader, so deciding
     // header-vs-data costs nothing in output order.
@@ -432,7 +432,7 @@ fn build_sliding_window_streaming(
         if buffer.len() == window_size {
             let rows: Vec<Vec<String>> = buffer.iter().cloned().collect();
             let row_end = row_start + rows.len() - 1;
-            let content = rows_text(&headers, &rows, include_headers, &mut pad);
+            let content = rows_text(&headers, &rows, include_headers, &mut allow);
             let mut content = content;
             prefix_title(&mut title, &mut content);
 
@@ -447,7 +447,7 @@ fn build_sliding_window_streaming(
                                 "row_start": row_start,
                                 "row_end": row_end,
                                 "actual_row_count": rows.len(),
-                                "header_row": crate::shared::header_row(&headers),
+                                "header_row": allow.header_row(&headers, rows.iter().map(Vec::len).max().unwrap_or(0)),
                     "has_header": has_header,
                                 "col_count": headers.len(),
                                 "delimiter_detected": char::from(used_delimiter).to_string(),
@@ -471,7 +471,7 @@ fn build_sliding_window_streaming(
     if !buffer.is_empty() {
         let rows: Vec<Vec<String>> = buffer.iter().cloned().collect();
         let row_end = row_start + rows.len() - 1;
-        let content = rows_text(&headers, &rows, include_headers, &mut pad);
+        let content = rows_text(&headers, &rows, include_headers, &mut allow);
         let mut content = content;
         prefix_title(&mut title, &mut content);
 
@@ -486,7 +486,7 @@ fn build_sliding_window_streaming(
                         "row_start": row_start,
                         "row_end": row_end,
                         "actual_row_count": rows.len(),
-                        "header_row": crate::shared::header_row(&headers),
+                        "header_row": allow.header_row(&headers, rows.iter().map(Vec::len).max().unwrap_or(0)),
                 "has_header": has_header,
                         "col_count": headers.len(),
                         "delimiter_detected": char::from(used_delimiter).to_string(),

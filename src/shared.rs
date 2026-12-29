@@ -3,6 +3,7 @@ use crate::sentences;
 ///
 /// Single source of truth for stop-words, keyword helpers, sentence splitting,
 /// and semantic-signal constants so batch and streaming paths are always in sync.
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -539,19 +540,77 @@ fn over_cap(text: &str) -> bool {
     text.len() > MAX_PART_CHARS && text.chars().count() > MAX_PART_CHARS
 }
 
-/// The column names `header_row` carries: the first 1,024 at most (`col_count`
-/// has the real number). Every chunk of a sheet holds its own copy.
-pub(crate) fn header_row(names: &[String]) -> &[String] {
-    &names[..names.len().min(1024)]
+/// A name longer than this, in a label or in `header_row`, is charged to the
+/// [`Allowance`] for the rest, at each repeat.
+const MAX_FREE_NAME: usize = 256;
+
+/// Bytes a file's chunks may repeat that the file did not write there: empty
+/// filled-out cells, column names no row fills, long names. It starts at 16 MB
+/// and grows with the rows written, so output stays in proportion to the input.
+/// When it is used up, chunks say less.
+pub(crate) struct Allowance(pub usize);
+
+impl Default for Allowance {
+    fn default() -> Self {
+        Allowance(16 << 20)
+    }
+}
+
+impl Allowance {
+    /// A row was written: `bytes` of text in `cells` cells.
+    pub fn earn(&mut self, bytes: usize, cells: usize) {
+        let more = bytes.saturating_add(cells).saturating_mul(16);
+        self.0 = self.0.saturating_add(more);
+    }
+
+    /// Spend `n` bytes, if that many are left.
+    pub fn take(&mut self, n: usize) -> bool {
+        let left = self.0.checked_sub(n);
+        self.0 = left.unwrap_or(self.0);
+        left.is_some()
+    }
+
+    /// `name` as it is repeated: whole while the allowance lasts, else cut.
+    pub fn label<'a>(&mut self, name: &'a str) -> Cow<'a, str> {
+        if name.len() <= MAX_FREE_NAME || self.take(name.len() - MAX_FREE_NAME) {
+            return name.into();
+        }
+        let mut end = MAX_FREE_NAME;
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}\u{2026}", &name[..end]).into()
+    }
+
+    /// The column names a chunk's `header_row` carries, 1,024 at most
+    /// (`col_count` has the real number). `filled` is how many columns the
+    /// chunk's widest row fills; names beyond it are charged.
+    pub fn header_row<'a>(&mut self, names: &'a [String], filled: usize) -> Vec<Cow<'a, str>> {
+        let names = &names[..names.len().min(1024)];
+        let filled = filled.min(names.len());
+        let beyond = names[filled..]
+            .iter()
+            .map(|n| n.len().min(MAX_FREE_NAME) + 64)
+            .sum();
+        let kept = if self.take(beyond) {
+            names.len()
+        } else {
+            filled
+        };
+        names[..kept].iter().map(|n| self.label(n)).collect()
+    }
 }
 
 /// Bytes of column names, or of a category's value, that each part of a cut
 /// chunk may carry.
 const MAX_HEADER_BYTES: usize = 4 << 10;
+/// Column names in `header_row` of a part of a cut chunk.
+const MAX_PART_NAMES: usize = 64;
 
 /// Every part of a cut chunk gets its own copy of the metadata, so cell text
 /// too long for that is shortened: a 65,000 letter "header" would else be held
-/// once for every 6,000 characters of every row.
+/// once for every 6,000 characters of every row. For the same reason they keep
+/// only the first [`MAX_PART_NAMES`] column names.
 fn cut_cell_text(metadata: &mut serde_json::Value) {
     use serde_json::Value;
     let cut = |v: &mut Value, max: usize| {
@@ -570,6 +629,8 @@ fn cut_cell_text(metadata: &mut serde_json::Value) {
         cut(value, MAX_HEADER_BYTES);
     }
     if let Some(names) = metadata.get_mut("header_row").and_then(Value::as_array_mut) {
+        names.truncate(MAX_PART_NAMES);
+        names.shrink_to_fit();
         let size = |v: &Value| v.as_str().map_or(0, str::len);
         if names.iter().map(size).sum::<usize>() > MAX_HEADER_BYTES {
             let share = (MAX_HEADER_BYTES / names.len()).max(32);
