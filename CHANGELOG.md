@@ -14,6 +14,85 @@ Earlier history is in the git log and in the workspace's `TECH_DEBT.md`.
 
 ## [Unreleased]
 
+Chunk text and chunk boundaries change in many formats, so re-index your
+documents.
+
+### Changed
+
+- Invalid mode arguments are errors, with the same messages in every format.
+- `chunks_rs::document` has new public fields and a `Revision` type; code that
+  builds these structs by hand must set them. `pagination.basis` can be
+  `"estimated"`, which a 0.7.1 reader refuses.
+- PDFium is called directly; `liteparse` and `tokio` are no longer
+  dependencies. `calamine` is 0.40, `zip` 9.10 and `cfb` 0.17.
+- `csv::stream` accepts `encoding = "auto"`.
+
+### Security
+
+- Local images named by an HTML file are read only from that file's folder.
+- Files that unpack to too much, and workbooks with huge grids, are refused.
+- Repeated column, sheet and table names are bounded for each file.
+
+### Word
+
+- Charts are read, and embedded objects are named.
+- Text formatted as hidden is marked. Tracked changes are listed in the JSON,
+  moved text is no longer repeated, and footnotes are marked in the Markdown.
+- Ruby readings are kept in the JSON.
+- Files with no saved layout get one page estimate in every mode.
+- Short paragraphs, headings and tables are no longer dropped by some modes,
+  and `default` keeps reading order.
+- Equations are written in linear form, such as `x^2` and `(p-v)/dg`.
+
+### PowerPoint, legacy `.doc` and `.ppt`
+
+- Slides follow the presentation's slide list.
+- `.ppt` text boxes are no longer lost, and speaker notes are read.
+- `.doc` keeps tabs and the paragraph after a page break.
+
+### Spreadsheets and CSV
+
+- A title above a table is no longer taken as its header.
+- `table` mode keeps the rows outside declared tables.
+- Hidden sheets, rows and columns are marked.
+- In CSV and other delimited files, an opening quote with no closing quote at
+  the end of the field is plain text, so the lines after it are no longer lost.
+  Valid RFC 4180 files are read as before.
+- One line below a plain header no longer decides a CSV file's delimiter.
+- `header_row` in chunk metadata holds at most the first 1,024 column names,
+  and at most 256 in the parts of a cut chunk. `col_count` gives the real
+  number.
+- A sheet with a cell past row 1,048,576 or column 16,384 is
+  unreadable. A workbook that gives
+  nothing else raises an error instead of returning an empty result.
+
+### PDF
+
+- Text chunks say which pages they hold.
+- Scanned pages are drawn with PDFium directly.
+
+### HTML, EPUB, Markdown and text
+
+- HTML keeps text that was lost around comments, tables and `<pre>`, and nested
+  lists keep their levels.
+- Header, navigation, footer and sidebar text is labelled.
+- Images are blocks in the structured JSON.
+- Sentences end at Chinese, Japanese, Hindi and Arabic marks, and a sentence
+  chunk keeps paragraph breaks.
+- Fenced code stays fenced when it is split.
+- Text files with a few bad bytes are still read as UTF-8, and UTF-32 and
+  EBCDIC files are read.
+
+### E-mail, OpenDocument, RTF and notebooks
+
+- An embedded Outlook message is written with a `**Subject:**` label, its
+  recipients and its own attachments, not as headings.
+- OpenDocument comments, headers and footers are annotations; `default` and
+  `structural` chunks carry `header_text` / `footer_text`. Every picture is
+  returned.
+- Deleted tracked text is left out of `.odt`, `.odp` and `.rtf`.
+- Notebooks keep JPEG, GIF and WebP outputs.
+
 ## [0.7.1] - 2026-12-22
 
 ### Fixed
