@@ -2,16 +2,21 @@
 //! only how they are marked.
 //!
 //! calamine reports a sheet's visibility. Hidden rows and columns are read
-//! here from the same parts, by looking at those elements only.
+//! here from the same parts, by looking at those elements only; so are the
+//! merged ranges and, when asked for, the comments, to spare a second pass
+//! over each sheet.
 
 use std::io::{BufReader, Read};
 
 use quick_xml::events::Event;
 use serde_json::{json, Value};
 
-use super::common::{resolve_sheet_part, MAX_SHEET_COLS, MAX_SHEET_ROWS};
+use super::comments::{self, Limits};
+use super::common::{parse_range_ref, resolve_sheet_part, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::grid::CFB_MAGIC;
+use super::merged::{self, Rect};
 use super::page_aware::col_index_to_letter;
+use crate::document::Comment;
 
 /// Separate runs kept per sheet and axis; a hostile file gets no more.
 const MAX_RANGES: usize = 10_000;
@@ -25,6 +30,10 @@ pub(crate) struct Hidden {
     pub sheet: Option<String>,
     pub rows: Ranges,
     pub columns: Ranges,
+    /// The merged ranges, sorted.
+    pub merged: Vec<Rect>,
+    /// The sheet's comments, when they were asked for.
+    pub comments: Vec<Comment>,
 }
 
 impl Hidden {
@@ -108,6 +117,8 @@ impl Hidden {
             sheet,
             rows: runs(rows, row),
             columns: runs(columns, column),
+            merged: Vec::new(),
+            comments: Vec::new(),
         }
     }
 }
@@ -157,7 +168,12 @@ fn push(ranges: &mut Ranges, first: usize, last: usize) {
 
 /// What is hidden in each of the workbook's `sheets`, in their order. A part
 /// that cannot be read hides nothing: the mark never fails a workbook.
-pub(super) fn read(data: &[u8], ext: &str, sheets: &[calamine::Sheet]) -> Vec<Hidden> {
+pub(super) fn read(
+    data: &[u8],
+    ext: &str,
+    sheets: &[calamine::Sheet],
+    limits: Option<&mut Limits>,
+) -> Vec<Hidden> {
     let names: Vec<String> = sheets.iter().map(|s| s.name.clone()).collect();
     let mut out: Vec<Hidden> = sheets
         .iter()
@@ -166,18 +182,26 @@ pub(super) fn read(data: &[u8], ext: &str, sheets: &[calamine::Sheet]) -> Vec<Hi
             ..Hidden::default()
         })
         .collect();
-    parts(data, ext, &names, &mut out);
+    parts(data, ext, &names, &mut out, limits);
     for hidden in &mut out {
         tidy(&mut hidden.rows);
         tidy(&mut hidden.columns);
+        hidden.merged.sort_unstable();
+        hidden.merged.dedup();
     }
     out
 }
 
-fn parts(data: &[u8], ext: &str, names: &[String], out: &mut [Hidden]) {
+fn parts(
+    data: &[u8],
+    ext: &str,
+    names: &[String],
+    out: &mut [Hidden],
+    mut limits: Option<&mut Limits>,
+) {
     // A compound file under an OOXML name is a BIFF workbook.
     if data.starts_with(CFB_MAGIC) {
-        return xls(data, out);
+        return xls(data, out, limits);
     }
     let Ok(mut archive) =
         crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "")
@@ -186,16 +210,24 @@ fn parts(data: &[u8], ext: &str, names: &[String], out: &mut [Hidden]) {
     };
     if ext == "ods" {
         if let Ok(content) = archive.by_name("content.xml") {
-            ods(content, names, out);
+            ods(content, names, out, limits);
         }
         return;
     }
+    let persons = limits
+        .as_deref_mut()
+        .map(|limits| comments::persons(&mut archive, limits))
+        .unwrap_or_default();
     for (i, (name, hidden)) in names.iter().zip(out).enumerate() {
         let path = match resolve_sheet_part(&mut archive, name) {
             Some(p) => format!("xl/{p}"),
             None if ext == "xlsb" => format!("xl/worksheets/sheet{}.bin", i + 1),
             None => format!("xl/worksheets/sheet{}.xml", i + 1),
         };
+        if let Some(limits) = limits.as_deref_mut() {
+            let found = comments::ooxml(&mut archive, &path, &persons, limits);
+            hidden.comments = comments::finish(found, limits);
+        }
         let Ok(part) = archive.by_name(&path) else {
             continue;
         };
@@ -269,7 +301,37 @@ fn value<'a>(attributes: &'a [(Vec<u8>, String)], key: &str) -> Option<&'a str> 
 // ponytail: a hidden `<row>` without its optional `r` is not marked; count the
 // rows if a writer that omits it turns up.
 fn ooxml(part: impl Read, hidden: &mut Hidden) {
-    windows(part, |xml| ooxml_tags(xml, hidden));
+    windows(part, |xml| {
+        ooxml_tags(xml, hidden);
+        ooxml_merges(xml, hidden);
+    });
+}
+
+/// `<mergeCell ref="A1:B2"/>`. A sheet may list tens of thousands, so the
+/// reference is taken straight from the tag.
+fn ooxml_merges(xml: &[u8], hidden: &mut Hidden) {
+    const NAME: &[u8] = b"mergeCell ";
+    for at in find(xml, NAME) {
+        if merged::full(&hidden.merged) {
+            return;
+        }
+        // `<` or a prefix before the name, so not the text of a cell.
+        if !matches!(xml[..at].last(), Some(b'<' | b':')) {
+            continue;
+        }
+        let rest = &xml[at + NAME.len()..];
+        let rest = &rest[..tag_end(rest)];
+        let Some(value) = find(rest, b"ref=").next().map(|i| &rest[i + 4..]) else {
+            continue;
+        };
+        let Some((quote, value)) = value.split_first() else {
+            continue;
+        };
+        let value = value.split(|b| b == quote).next().unwrap_or_default();
+        if let Some(rect) = std::str::from_utf8(value).ok().and_then(parse_range_ref) {
+            merged::push(&mut hidden.merged, rect);
+        }
+    }
 }
 
 fn ooxml_tags(xml: &[u8], hidden: &mut Hidden) {
@@ -326,9 +388,19 @@ fn ooxml_tags(xml: &[u8], hidden: &mut Hidden) {
 
 /// `table:visibility` of `table:table-row` and `table:table-column`
 /// (`collapse`, or `filter` for a filtered-out row).
-fn ods(part: impl Read, names: &[String], out: &mut [Hidden]) {
-    let mut at = OdsAt::default();
+fn ods(part: impl Read, names: &[String], out: &mut [Hidden], limits: Option<&mut Limits>) {
+    let mut at = OdsAt {
+        notes: limits
+            .is_some()
+            .then(|| names.iter().map(|_| Vec::new()).collect()),
+        ..OdsAt::default()
+    };
     windows(part, |xml| at.tags(xml, names, out));
+    if let (Some(limits), Some(notes)) = (limits, at.notes) {
+        for (hidden, found) in out.iter_mut().zip(notes) {
+            hidden.comments = comments::finish(found, limits);
+        }
+    }
 }
 
 /// Where the reading of `content.xml` has got to.
@@ -338,12 +410,24 @@ struct OdsAt {
     depth: usize,
     row: usize,
     column: usize,
+    /// The first sheet row of the row being read, and its next cell's column.
+    cell_row: usize,
+    cell_column: usize,
+    /// Where the last cell started, the annotation being read, and those read,
+    /// by sheet: `None` when nobody asks for them.
+    note_column: usize,
+    note: Option<comments::Odf>,
+    notes: Option<Vec<Vec<comments::Raw>>>,
+    note_count: usize,
 }
 
 impl OdsAt {
     fn tags(&mut self, xml: &[u8], names: &[String], out: &mut [Hidden]) {
         for at in find(xml, b"<") {
             let rest = &xml[at + 1..];
+            if self.notes.is_some() && self.annotation(&xml[at..]) {
+                continue;
+            }
             if rest.starts_with(b"/table:table>") {
                 self.depth = self.depth.saturating_sub(1);
                 continue;
@@ -352,6 +436,10 @@ impl OdsAt {
                 rest.strip_prefix(name)
                     .is_some_and(|r| r.first().is_some_and(|b| b" \t\r\n/>".contains(b)))
             };
+            if is(b"table:table-cell") || is(b"table:covered-table-cell") {
+                self.cell(&xml[at..], out);
+                continue;
+            }
             let (table, is_row) = (is(b"table:table"), is(b"table:table-row"));
             if !(table || is_row || is(b"table:table-column")) {
                 continue;
@@ -365,6 +453,7 @@ impl OdsAt {
                     let name = value(&attributes, "table:name");
                     self.sheet = names.iter().position(|n| Some(n.as_str()) == name);
                     (self.row, self.column) = (0, 0);
+                    (self.cell_row, self.cell_column) = (0, 0);
                 }
                 continue;
             }
@@ -398,9 +487,109 @@ impl OdsAt {
                 };
                 push(ranges, *index, last);
             }
+            if is_row {
+                (self.cell_row, self.cell_column) = (*index, 0);
+            }
             *index = index.saturating_add(count);
         }
     }
+
+    /// One cell of the row: how many columns it takes, and the merge it
+    /// starts. Parsed only if it says either, so most cost a short look.
+    fn cell(&mut self, xml: &[u8], out: &mut [Hidden]) {
+        let (1, Some(sheet)) = (self.depth, self.sheet) else {
+            return;
+        };
+        let head = &xml[..tag_end(xml)];
+        let says = |what: &[u8]| find(head, what).next().is_some();
+        let spans = says(b"-spanned");
+        let attributes = match spans || says(b"-repeated") {
+            true => tag(xml, 0).map(|t| t.1).unwrap_or_default(),
+            false => Vec::new(),
+        };
+        let number = |key, limit| {
+            value(&attributes, key)
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(1)
+                .clamp(1, limit)
+        };
+        let column = self.cell_column;
+        self.note_column = column;
+        if spans && self.cell_row < MAX_SHEET_ROWS && column < MAX_SHEET_COLS {
+            let rows = number("table:number-rows-spanned", MAX_SHEET_ROWS);
+            let columns = number("table:number-columns-spanned", MAX_SHEET_COLS);
+            let last = (self.cell_row + rows - 1, column + columns - 1);
+            merged::push(
+                &mut out[sheet].merged,
+                (self.cell_row, column, last.0, last.1),
+            );
+        }
+        let repeated = number("table:number-columns-repeated", MAX_SHEET_COLS);
+        self.cell_column = column.saturating_add(repeated);
+    }
+}
+
+impl OdsAt {
+    /// Whether the tag at the start of `xml` belongs to an annotation, which
+    /// is read into the sheet's notes.
+    fn annotation(&mut self, xml: &[u8]) -> bool {
+        let rest = &xml[1..];
+        if rest.starts_with(b"/office:annotation>") {
+            if let (Some(note), Some(sheet), Some(notes)) =
+                (self.note.take(), self.sheet, &mut self.notes)
+            {
+                if self.note_count < 10_000 {
+                    self.note_count += 1;
+                    notes[sheet].push(note.finish());
+                }
+            }
+            return true;
+        }
+        let end = tag_end(xml);
+        let name_end = rest
+            .iter()
+            .position(|b| b" \t\r\n>".contains(b))
+            .unwrap_or(rest.len());
+        let mut name = &rest[..name_end];
+        // `<text:s/>` and its like.
+        if name.len() > 1 {
+            name = name.strip_suffix(b"/").unwrap_or(name);
+        }
+        let starts = name == b"office:annotation";
+        if !starts && self.note.is_none() {
+            return false;
+        }
+        let attributes = match starts || name == b"text:s" {
+            true => tag(xml, 0).map(|t| t.1).unwrap_or_default(),
+            false => Vec::new(),
+        };
+        if starts {
+            // Annotations of drawings and nested tables have no cell.
+            if self.depth == 1 {
+                let at = (self.cell_row, self.note_column);
+                self.note = Some(comments::Odf::new(at, &attributes));
+            }
+        } else if let Some(note) = &mut self.note {
+            let after = xml.get(end + 1..).unwrap_or_default();
+            let after = after.split(|&b| b == b'<').next().unwrap_or_default();
+            note.tag(name, &attributes, after);
+        }
+        true
+    }
+}
+
+/// The length of the tag at the start of `xml`: a quoted `>` does not end it.
+fn tag_end(xml: &[u8]) -> usize {
+    let mut quote = 0;
+    let end = xml.iter().position(|&b| {
+        if quote == 0 && (b == b'"' || b == b'\'') {
+            quote = b;
+        } else if b == quote {
+            quote = 0;
+        }
+        quote == 0 && b == b'>'
+    });
+    end.unwrap_or(xml.len())
 }
 
 pub(super) fn le16(b: &[u8], at: usize) -> Option<usize> {
@@ -411,41 +600,57 @@ pub(super) fn le32(b: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize)
 }
 
-/// A BIFF12 record's type or size: 7 bits a byte, high bit set on all but the
-/// last; at most 2 and 4 bytes.
-pub(super) fn biff12_number(part: &mut impl Read, max: usize) -> Option<usize> {
-    let mut n = 0;
-    for i in 0..max {
-        let mut byte = [0];
-        part.read_exact(&mut byte).ok()?;
-        n |= ((byte[0] & 0x7f) as usize) << (7 * i);
-        if byte[0] & 0x80 == 0 {
-            break;
+/// The next BIFF12 record: its type, and in `body` no more than the first
+/// `keep` bytes of what it holds.
+pub(super) fn biff12_record(
+    part: &mut impl Read,
+    body: &mut Vec<u8>,
+    keep: usize,
+) -> Option<usize> {
+    // A record's type and size are 7 bits a byte, high bit set on all but the
+    // last: at most 2 and 4 bytes.
+    fn number(part: &mut impl Read, max: usize) -> Option<usize> {
+        let mut n = 0;
+        for i in 0..max {
+            let mut byte = [0];
+            part.read_exact(&mut byte).ok()?;
+            n |= ((byte[0] & 0x7f) as usize) << (7 * i);
+            if byte[0] & 0x80 == 0 {
+                break;
+            }
         }
+        Some(n)
     }
-    Some(n)
+    let (kind, len) = (number(part, 2)?, number(part, 4)?);
+    body.clear();
+    let head = len.min(keep) as u64;
+    part.by_ref().take(head).read_to_end(body).ok()?;
+    std::io::copy(
+        &mut part.by_ref().take(len as u64 - head),
+        &mut std::io::sink(),
+    )
+    .ok()?;
+    Some(kind)
 }
 
 /// BIFF12: `BrtRowHdr` (0, `fDyZero`) and `BrtColInfo` (60, `fHidden`).
 fn xlsb(mut part: impl Read, hidden: &mut Hidden) {
     let mut record = Vec::new();
-    while let (Some(kind), Some(len)) = (biff12_number(&mut part, 2), biff12_number(&mut part, 4)) {
-        // Both records say all that is read here in their first 20 bytes.
-        record.clear();
-        let head = len.min(20) as u64;
-        if part.by_ref().take(head).read_to_end(&mut record).is_err()
-            || std::io::copy(
-                &mut part.by_ref().take(len as u64 - head),
-                &mut std::io::sink(),
-            )
-            .is_err()
-        {
-            break;
-        }
+    // The records read here say all of it in their first 20 bytes.
+    while let Some(kind) = biff12_record(&mut part, &mut record, 20) {
         match kind {
             0 if record.get(11).is_some_and(|f| f & 0x10 != 0) => {
                 if let Some(r) = le32(&record, 0).filter(|&r| r < MAX_SHEET_ROWS) {
                     push(&mut hidden.rows, r, r);
+                }
+            }
+            // BrtMergeCell: the rows, then the columns.
+            176 => {
+                let at = |i| le32(&record, i);
+                if let (Some(r0), Some(r1), Some(c0), Some(c1)) = (at(0), at(4), at(8), at(12)) {
+                    if r0 <= r1 && c0 <= c1 && r1 < MAX_SHEET_ROWS && c1 < MAX_SHEET_COLS {
+                        merged::push(&mut hidden.merged, (r0, c0, r1, c1));
+                    }
                 }
             }
             60 if record.get(16).is_some_and(|f| f & 1 != 0) => {
@@ -476,7 +681,7 @@ pub(super) fn biff(stream: &[u8], mut at: usize) -> impl Iterator<Item = (usize,
 
 /// BIFF8: `ROW` (`fDyZero`) and `COLINFO` (`fHidden`) of each sheet, found by
 /// the offsets in `BoundSheet8`, which lists them in the order calamine does.
-fn xls(data: &[u8], out: &mut [Hidden]) {
+fn xls(data: &[u8], out: &mut [Hidden], mut limits: Option<&mut Limits>) {
     let Ok(mut file) = cfb::CompoundFile::open(std::io::Cursor::new(data)) else {
         return;
     };
@@ -495,7 +700,11 @@ fn xls(data: &[u8], out: &mut [Hidden]) {
     for (at, hidden) in offsets.zip(out) {
         // A chart drawn on the sheet is a substream of its own inside it.
         let mut depth = 0usize;
+        let mut notes = comments::Biff::default();
         for (id, body) in biff(&stream, at) {
+            if depth == 1 && limits.is_some() {
+                notes.record(id, body);
+            }
             match id {
                 BOF => depth += 1,
                 EOF => {
@@ -509,6 +718,22 @@ fn xls(data: &[u8], out: &mut [Hidden]) {
                         push(&mut hidden.rows, r, r);
                     }
                 }
+                // MergeCells: a count, then first and last row and column.
+                0x00E5 if depth == 1 => {
+                    let count = le16(body, 0).unwrap_or(0);
+                    for r in body
+                        .get(2..)
+                        .unwrap_or_default()
+                        .chunks_exact(8)
+                        .take(count)
+                    {
+                        let at = |i| le16(r, i).unwrap_or(0);
+                        let (r0, r1, c0, c1) = (at(0), at(2), at(4), at(6));
+                        if r0 <= r1 && c0 <= c1 && c1 < MAX_SHEET_COLS {
+                            merged::push(&mut hidden.merged, (r0, c0, r1, c1));
+                        }
+                    }
+                }
                 0x007D if depth == 1 && body.get(8).is_some_and(|f| f & 1 != 0) => {
                     if let (Some(a), Some(b)) = (le16(body, 0), le16(body, 2)) {
                         let b = b.min(MAX_SHEET_COLS - 1);
@@ -519,6 +744,9 @@ fn xls(data: &[u8], out: &mut [Hidden]) {
                 }
                 _ => {}
             }
+        }
+        if let Some(limits) = limits.as_deref_mut() {
+            hidden.comments = comments::finish(notes.finish(), limits);
         }
     }
 }
@@ -536,6 +764,16 @@ mod tests {
         xlsb(&bin[..], &mut hidden);
         assert_eq!(hidden.rows, [(2, 2)]);
         assert_eq!(hidden.column_names(), ["B:C"]);
+    }
+
+    #[test]
+    fn binary_records_mark_merges() {
+        // BrtMergeCell: rows 1..=2, columns 0..=3.
+        let mut bin = vec![0xB0, 0x01, 16];
+        bin.extend([1u32, 2, 0, 3].iter().flat_map(|n| n.to_le_bytes()));
+        let mut hidden = Hidden::default();
+        xlsb(&bin[..], &mut hidden);
+        assert_eq!(hidden.merged, [(1, 0, 2, 3)]);
     }
 
     #[test]

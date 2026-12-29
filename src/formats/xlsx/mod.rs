@@ -4,12 +4,14 @@
 
 mod book;
 mod cell_formats;
+mod comments;
 pub mod common;
 mod grid;
 mod hidden;
 pub mod images;
 mod json;
 mod lower;
+mod merged;
 mod numfmt;
 mod ods_formats;
 mod page_aware;
@@ -202,6 +204,7 @@ fn needs(mode: &str) -> book::Needs {
         table_names: mode == "sheet",
         print_areas: mode == "page_aware",
         numbers: false,
+        comments: false,
     }
 }
 

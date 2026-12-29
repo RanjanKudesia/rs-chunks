@@ -38,6 +38,7 @@ mod source;
 mod to_markdown;
 pub(crate) use source::{comment_lines, header_line};
 pub(crate) use structural_model::cut_running;
+pub(crate) use to_markdown::comment_quote;
 pub(crate) use to_markdown::with_surrounds;
 mod xml_text;
 

@@ -49,20 +49,45 @@ fn sheet_markdown(sheet_name: &str, rows: &[&[Data]]) -> String {
     out
 }
 
-pub(super) fn to_markdown(data: &[u8], ext: &str) -> Result<String, String> {
-    markdown_from_book(&super::book::Book::from_bytes(
-        data,
-        ext,
-        Default::default(),
-    )?)
+/// A sheet's table and, below it, its comments, one quoted line each. A sheet
+/// with comments and no cells still has them.
+fn sheet_section(sheet: &super::book::BookSheet, rows: &[&[Data]]) -> String {
+    let mut out = sheet_markdown(&sheet.name, rows);
+    let lines = sheet.hidden.comments.iter().filter_map(|c| {
+        let by = c
+            .author
+            .as_ref()
+            .map_or(String::new(), |a| format!(" by {a}"));
+        let cell = c.cell.as_ref().map_or(String::new(), |a| format!(" ({a})"));
+        crate::formats::docx::comment_quote(&format!("Comment{by}{cell}"), &c.text)
+    });
+    for line in lines {
+        if out.is_empty() {
+            out = format!("## {}", sheet.name);
+        }
+        out.push_str("\n\n");
+        out.push_str(&line);
+    }
+    out
 }
+
+pub(super) fn to_markdown(data: &[u8], ext: &str) -> Result<String, String> {
+    markdown_from_book(&super::book::Book::from_bytes(data, ext, NEEDS)?)
+}
+
+const NEEDS: super::book::Needs = super::book::Needs {
+    tables: false,
+    table_names: false,
+    print_areas: false,
+    numbers: false,
+    comments: true,
+};
 
 pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, String> {
     let mut parts: Vec<String> = Vec::new();
 
     let mut first_sheet_error: Option<String> = None;
     for sheet in &book.sheets {
-        let sheet_name = &sheet.name;
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
         let range = match sheet.range() {
@@ -73,7 +98,7 @@ pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, Str
             }
         };
         let raw_rows: Vec<&[Data]> = range.rows().collect();
-        let rendered = sheet_markdown(sheet_name, &raw_rows);
+        let rendered = sheet_section(sheet, &raw_rows);
         if !rendered.is_empty() {
             parts.push(rendered);
         }
@@ -94,7 +119,7 @@ pub(super) fn to_markdown_with_images(
     ext: &str,
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
     use super::common::row_is_empty_public;
-    let book = super::book::Book::from_bytes(data, ext, Default::default())?;
+    let book = super::book::Book::from_bytes(data, ext, NEEDS)?;
     let sheet_names = book.sheet_names();
 
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
@@ -125,7 +150,7 @@ pub(super) fn to_markdown_with_images(
         let sheet_images = sheet_image_map.get(&sheet_idx);
         let raw_rows: Vec<&[Data]> = range.rows().collect();
         let no_data = raw_rows.is_empty() || raw_rows.iter().all(|r| row_is_empty_public(r));
-        if no_data {
+        if no_data && sheet.hidden.comments.is_empty() {
             if let Some(hashes) = sheet_images {
                 let mut section = format!("## {sheet_name}");
                 for hash_name in hashes {
@@ -135,7 +160,7 @@ pub(super) fn to_markdown_with_images(
             }
             continue;
         }
-        let rendered = sheet_markdown(sheet_name, &raw_rows);
+        let rendered = sheet_section(sheet, &raw_rows);
         if rendered.is_empty() {
             continue;
         }

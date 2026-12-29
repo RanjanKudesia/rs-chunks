@@ -70,6 +70,8 @@ pub struct GridBudget {
     styles: Option<Rc<StyleFormats>>,
     /// Where the plain numbers behind formatted ones go, when wanted.
     pub(super) raw: Option<Raw>,
+    /// Text of the copies made of merged cells.
+    repeated: usize,
 }
 
 impl GridBudget {
@@ -79,6 +81,20 @@ impl GridBudget {
             formats: CellFormats::read(data, workbook),
             ..GridBudget::default()
         }
+    }
+
+    /// Whether there is room for one more copy of a merged cell's value. The
+    /// copies never fail a sheet: they only stop.
+    pub(super) fn repeat(&mut self, bytes: usize) -> bool {
+        let total = self
+            .text
+            .saturating_add(self.repeated)
+            .saturating_add(bytes);
+        let fits = total <= text_budget(self.listed);
+        if fits {
+            self.repeated += bytes;
+        }
+        fits
     }
 
     fn check(&self, more: usize) -> Result<(), String> {

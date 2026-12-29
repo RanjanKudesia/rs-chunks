@@ -16,7 +16,7 @@
 
 use calamine::{CellErrorType, Data, Range};
 
-use crate::document::{Block, Document};
+use crate::document::{Block, Comment, Document};
 
 use super::book::{Book, BookSheet};
 use super::common::{
@@ -54,7 +54,13 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
             index,
             name: s.name.clone(),
             table_id: 0,
-            hidden: Hidden::from_names(s.hidden.clone(), &s.hidden_rows, &s.hidden_columns),
+            hidden: Hidden {
+                merged: super::merged::from_names(&s.merged_cells),
+                // The first sheet of a name takes its comments.
+                comments: comments_of(doc, index),
+                ..Hidden::from_names(s.hidden.clone(), &s.hidden_rows, &s.hidden_columns)
+            },
+            repeated: Vec::new(),
             numbers: Default::default(),
             range: s.error.clone().map_or_else(|| Ok(Range::empty()), Err),
             tables: Ok(s
@@ -101,6 +107,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
             }),
         })
         .collect();
+    let mut budget_of_copies = super::grid::GridBudget::default();
     let mut grids: Vec<Vec<Grid>> = sheets.iter().map(|_| Vec::new()).collect();
     let listed: usize = doc
         .blocks
@@ -175,6 +182,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
                     table_names: Ok(Vec::new()),
                     print_areas: None,
                     hidden: Hidden::default(),
+                    repeated: Vec::new(),
                 });
                 grids.push(Vec::new());
                 sheets.len() - 1
@@ -190,8 +198,34 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
         .into_iter()
         .zip(grids)
         .flat_map(|(sheet, grids)| tables_of(sheet, grids, &mut fact_cells))
+        .map(|mut sheet| {
+            sheet.repeat_merged(&mut budget_of_copies);
+            sheet
+        })
         .collect();
     Ok(Book { ext, sheets })
+}
+
+/// The comments of the `index`th sheet record: those that name its sheet, or
+/// no sheet but a block on it.
+fn comments_of(doc: &Document, index: usize) -> Vec<Comment> {
+    let sheets = &doc.annotations.sheets;
+    let name = &sheets[index].name;
+    if sheets[..index].iter().any(|s| &s.name == name) {
+        return Vec::new();
+    }
+    let on_sheet = |id: &usize| {
+        let block = doc.blocks.iter().find(|b| b.common().id == *id);
+        block.is_some_and(|b| b.common().location.sheet.as_ref() == Some(name))
+    };
+    let comments = doc.annotations.comments.iter();
+    comments
+        .filter(|c| match &c.sheet {
+            Some(sheet) => sheet == name,
+            None => c.blocks.first().is_some_and(on_sheet),
+        })
+        .cloned()
+        .collect()
 }
 
 /// One `table` block, placed.
@@ -213,6 +247,7 @@ fn tables_of(sheet: BookSheet, grids: Vec<Grid>, cells: &mut CellBudget) -> Vec<
         return vec![sheet];
     }
     let declared: Vec<Option<Rect>> = grids.iter().map(|g| g.declared).collect();
+    let ids: Vec<usize> = grids.iter().map(|g| g.id).collect();
     let only = grids.len() == 1;
     grids
         .into_iter()
@@ -241,6 +276,11 @@ fn tables_of(sheet: BookSheet, grids: Vec<Grid>, cells: &mut CellBudget) -> Vec<
                 }
             };
             let mut part = sheet.clone();
+            // A comment follows the block it names, or the sheet's first.
+            part.hidden.comments.retain(|c| match c.blocks.first() {
+                Some(id) if ids.contains(id) => *id == g.id,
+                _ => i == 0,
+            });
             part.table_id = g.id;
             part.range = Ok(g.range);
             if let Ok(tables) = &mut part.tables {

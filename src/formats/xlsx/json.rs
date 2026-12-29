@@ -15,7 +15,7 @@
 use calamine::Data;
 
 use crate::document::{
-    Block, Cell, Common, Document, Location, NamedRange, Row, Sheet, SheetTable, SCHEMA,
+    Block, Cell, Comment, Common, Document, Location, NamedRange, Row, Sheet, SheetTable, SCHEMA,
 };
 
 use super::book::{Book, Needs};
@@ -31,6 +31,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
             table_names: false,
             print_areas: true,
             numbers: true,
+            comments: true,
         },
     )?;
     let names = book.sheet_names();
@@ -48,6 +49,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
 
     let mut blocks = Vec::new();
     let mut sheets = Vec::new();
+    let mut comments = Vec::new();
     for (i, s) in book.sheets.iter().enumerate() {
         let location = |range: Option<String>| Location {
             sheet: Some(s.name.clone()),
@@ -62,15 +64,25 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                     .iter()
                     .enumerate()
                     .map(|(r, cells)| {
-                        let used = cells
-                            .iter()
-                            .rposition(|c| !matches!(c, Data::Empty))
+                        // The grid as the file has it: no copies of merged
+                        // cells, which `merged_cells` lets a reader make.
+                        let in_file = |c: usize| {
+                            let at = (r0 + r as u32, c0 + c as u32);
+                            s.repeated.binary_search(&at).is_err()
+                        };
+                        let used = (0..cells.len())
+                            .rposition(|c| !matches!(cells[c], Data::Empty) && in_file(c))
                             .map_or(0, |p| p + 1);
                         Row {
                             before: 0,
-                            cells: (c0..)
-                                .zip(&cells[..used])
-                                .map(|(c, v)| cell(v, s.numbers.get(&(r0 + r as u32, c))))
+                            cells: (0..used)
+                                .map(|c| {
+                                    if !in_file(c) {
+                                        return cell(&Data::Empty, None);
+                                    }
+                                    let at = (r0 + r as u32, c0 + c as u32);
+                                    cell(&cells[c], s.numbers.get(&at))
+                                })
                                 .collect(),
                             header: header == Some(r),
                         }
@@ -88,11 +100,27 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                 });
             }
         }
+        // A sheet's comments name its table block, as a Word comment names
+        // its paragraphs; a sheet without cells has none to name.
+        let table = blocks.last_mut().filter(|b| b.common().id == i);
+        let ids: Vec<String> = s.hidden.comments.iter().map(|c| c.id.clone()).collect();
+        let block: Vec<usize> = table
+            .map(|b| {
+                b.common_mut().comments = ids;
+                vec![i]
+            })
+            .unwrap_or_default();
+        comments.extend(s.hidden.comments.iter().map(|c| Comment {
+            sheet: Some(s.name.clone()),
+            blocks: block.clone(),
+            ..c.clone()
+        }));
         sheets.push(Sheet {
             name: s.name.clone(),
             hidden: s.hidden.sheet.clone(),
             hidden_rows: s.hidden.row_names(),
             hidden_columns: s.hidden.column_names(),
+            merged_cells: super::merged::names(&s.hidden.merged),
             error: s.range.as_ref().err().cloned(),
             tables: s
                 .tables
@@ -164,6 +192,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
         annotations: Default::default(),
     };
     doc.annotations.sheets = sheets;
+    doc.annotations.comments = comments;
     Ok(doc)
 }
 

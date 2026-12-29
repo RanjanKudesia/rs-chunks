@@ -15,7 +15,7 @@ use zip::ZipArchive;
 
 use super::common::{cell_to_string, resolve_sheet_part, Workbook, MAX_SHEET_COLS};
 use super::grid::CFB_MAGIC;
-use super::hidden::{biff, biff12_number, le16, le32, BOF, EOF};
+use super::hidden::{biff, biff12_record, le16, le32, BOF, EOF};
 use super::numfmt::{NumFmt, TimeKind};
 use super::ods_formats::OdsFormats;
 
@@ -374,18 +374,7 @@ fn xls_cells(
 /// The BIFF12 records of a part: the type and up to `head` bytes of each.
 fn records(mut part: impl Read, head: usize, mut each: impl FnMut(usize, &[u8])) {
     let mut record = Vec::new();
-    while let (Some(kind), Some(len)) = (biff12_number(&mut part, 2), biff12_number(&mut part, 4)) {
-        record.clear();
-        let take = len.min(head) as u64;
-        if part.by_ref().take(take).read_to_end(&mut record).is_err()
-            || std::io::copy(
-                &mut part.by_ref().take(len as u64 - take),
-                &mut std::io::sink(),
-            )
-            .is_err()
-        {
-            break;
-        }
+    while let Some(kind) = biff12_record(&mut part, &mut record, head) {
         each(kind, &record);
     }
 }

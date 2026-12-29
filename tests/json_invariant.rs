@@ -819,10 +819,14 @@ fn bare(s: &str) -> String {
 }
 
 /// A long spreadsheet row can be cut where only empty cells follow: the part
-/// is `Column 395:  | Column 396: `, and labels are not the block's text.
+/// is `Column 395:  | Column 396: `, and labels are not the block's text. The
+/// cut may fall inside the first label, leaving `395: `.
 fn only_labels(content: &str) -> bool {
-    content.split(" | ").all(|cell| {
-        cell.trim_start_matches(['|', ' ']).starts_with("Column ") && cell.trim_end().ends_with(':')
+    content.split(" | ").enumerate().all(|(i, cell)| {
+        let cell = cell.trim_start_matches(['|', ' ']).trim_end();
+        let number = |n: &str| n.parse::<usize>().is_ok();
+        cell.strip_suffix(':')
+            .is_some_and(|label| label.starts_with("Column ") || (i == 0 && number(label)))
     })
 }
 

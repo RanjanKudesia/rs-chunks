@@ -547,7 +547,7 @@ fn attr_value(attr: &quick_xml::events::attributes::Attribute<'_>) -> String {
     crate::entities::decode_attr(attr)
 }
 
-fn resolve_target(base_dir: &str, target: &str) -> String {
+pub(super) fn resolve_target(base_dir: &str, target: &str) -> String {
     if target.starts_with('/') {
         return target.trim_start_matches('/').to_string();
     }

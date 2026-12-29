@@ -83,7 +83,7 @@ fn parse_sheets_for_streaming(
     let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
 
     let workbook_sheet_names = workbook.sheet_names().to_vec();
-    let hidden = super::hidden::read(data, ext, workbook.sheets_metadata());
+    let hidden = super::hidden::read(data, ext, workbook.sheets_metadata(), None);
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {
@@ -109,7 +109,7 @@ fn parse_sheets_for_streaming(
 
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
-        let range = match read_worksheet_range(&mut workbook, &sheet_name, &mut budget) {
+        let mut range = match read_worksheet_range(&mut workbook, &sheet_name, &mut budget) {
             Ok(range) => range,
             Err(e) => {
                 first_sheet_error.get_or_insert(e);
@@ -117,6 +117,9 @@ fn parse_sheets_for_streaming(
                 continue;
             }
         };
+        if let Some(sheet) = hidden.get(sheet_index) {
+            super::merged::fill(&mut range, &sheet.merged, &mut budget);
+        }
         let base_row_index = range.start().map(|(r, _)| r as usize).unwrap_or(0);
 
         let rows: Vec<&[Data]> = range.rows().collect();
