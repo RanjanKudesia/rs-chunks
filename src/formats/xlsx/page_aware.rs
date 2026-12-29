@@ -73,6 +73,27 @@ fn print_rect(area: &str) -> Option<(usize, usize, usize, usize)> {
     })
 }
 
+/// How often print areas may cover the used range in all. They hardly overlap
+/// in a real workbook; a small file can repeat one thousands of times.
+const MAX_COVERS: usize = 8;
+
+/// Whether `areas` cover the used range more often than that.
+fn cover_too_much(
+    areas: &[(usize, usize, usize, usize)],
+    (base_row, base_col): (usize, usize),
+    rows: &[&[Data]],
+) -> bool {
+    let shared = |from: usize, to: usize, base: usize, len: usize| {
+        (to + 1).min(base + len).saturating_sub(from.max(base))
+    };
+    let columns = rows[0].len();
+    let covered = areas.iter().fold(0usize, |sum, &(r0, c0, r1, c1)| {
+        let cells = shared(r0, r1, base_row, rows.len()) * shared(c0, c1, base_col, columns);
+        sum.saturating_add(cells)
+    });
+    covered > MAX_COVERS * rows.len() * columns
+}
+
 /// Empty columns a print area may add beside the data before it is cut to it.
 const SPARE_COLS: usize = 256;
 
@@ -252,6 +273,7 @@ pub fn build_page_aware_chunks(
         let areas: Vec<_> = sheet
             .print_areas
             .iter()
+            .filter(|areas| !cover_too_much(areas, (base_row, base_col), &rows))
             .flatten()
             .filter_map(|&area| Some((area, data_in(area, (base_row, base_col), &rows)?)))
             .collect();

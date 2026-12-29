@@ -179,3 +179,13 @@ fn a_print_area_with_no_data_leaves_the_sheet_whole() {
         assert!(content.contains("C6"), "{area}: {content}");
     }
 }
+
+#[test]
+fn one_print_area_repeated_many_times_is_not_written_out_each_time() {
+    let many = |n: usize| vec!["S!$C$3:$E$6"; n].join(",");
+    assert_eq!(page("eight", &many(8)).0.len(), 8);
+    let (metadata, content) = page("thousands", &many(3000));
+    assert_eq!(metadata.len(), 1);
+    assert_eq!(metadata[0]["has_print_area"], false);
+    assert!(content.contains("E6"), "{content}");
+}
