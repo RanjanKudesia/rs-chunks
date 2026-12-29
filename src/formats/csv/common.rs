@@ -97,13 +97,15 @@ pub(crate) fn first_data_line(text: &str) -> Option<&str> {
 }
 
 /// The delimiter of the first line that has one, a title above the table having
-/// none. A `#` line counts only when there is nothing else. `None`: every line
-/// is blank.
+/// none. Below such a line a `;`, `|` or tab must be in the next line too: one
+/// alone may be the text of a one-column file. A `#` line counts only when there
+/// is nothing else. `None`: every line is blank.
 pub(crate) fn sniff_delimiter<S: AsRef<str>, E>(
     lines: impl Iterator<Item = Result<S, E>>,
 ) -> Result<Option<u8>, E> {
     let mut only_hash = None;
     let mut seen = 0;
+    let mut before = None;
     for line in lines {
         let line = line?;
         let line = line.as_ref();
@@ -114,11 +116,16 @@ pub(crate) fn sniff_delimiter<S: AsRef<str>, E>(
             only_hash.get_or_insert_with(|| detect_delimiter(line));
             continue;
         }
-        if let Some(delimiter) = delimiter_in(line) {
-            return Ok(Some(delimiter));
+        if before.is_some_and(|d| line.contains(d as char)) {
+            return Ok(before);
         }
+        let found = delimiter_in(line);
+        if found.is_some() && (seen == 0 || found == Some(b',')) {
+            return Ok(found);
+        }
+        before = found;
         seen += 1;
-        if seen > TITLE_SEARCH_ROWS {
+        if seen > TITLE_SEARCH_ROWS + 1 {
             break;
         }
     }
