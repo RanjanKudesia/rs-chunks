@@ -804,7 +804,9 @@ pub fn split_at_sentences(text: &str, max_chars: usize) -> Vec<String> {
         } else {
             format!("{current}{sep}{sentence}")
         };
-        if candidate.len() <= max_chars {
+        // A list number (`1.`, `iv)`) is no sentence to leave on its own.
+        let number = current.len() <= 8 && current.ends_with(['.', ')']) && !current.contains(' ');
+        if candidate.len() <= max_chars || number {
             current = candidate;
         } else {
             if !current.is_empty() {

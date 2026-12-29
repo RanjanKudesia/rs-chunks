@@ -118,8 +118,12 @@ fn lower_blocks(raw: Vec<DocxBlock>) -> Vec<DocumentBlock> {
                 let heading_level =
                     parse_heading_level(block.heading_style.as_deref(), block.outline_level);
 
+                let line = match has_text {
+                    true => crate::list_number::line(block.item_number(), &text),
+                    false => text,
+                };
                 let normalized = super::common::text_with_image_marker(
-                    text,
+                    line,
                     block.has_drawing,
                     block.image_alt.as_deref(),
                 );

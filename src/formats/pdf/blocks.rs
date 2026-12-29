@@ -273,7 +273,7 @@ fn prose(lines: &[Line], style: &Style, measure: f32) -> Block {
         return Block::Heading { level, spans };
     }
     if let Some(marker) = marker_of(&lines[0].text) {
-        strip_marker(&mut spans, marker.len());
+        strip_marker(&mut spans, &marker);
         return Block::ListItem { marker, spans };
     }
     Block::Paragraph { spans }
@@ -364,7 +364,7 @@ fn hyphen_join(previous: &str, next: &str) -> Option<bool> {
     Some(!tail.contains('-') && !head.contains('-'))
 }
 
-/// The list marker a line opens with, normalised to markdown.
+/// The list marker a line opens with: `-` for a bullet, else as printed.
 fn marker_of(text: &str) -> Option<String> {
     let trimmed = text.trim_start();
     let mut chars = trimmed.chars();
@@ -383,26 +383,28 @@ fn marker_of(text: &str) -> Option<String> {
     if body.is_empty() || body.len() > 3 {
         return None;
     }
-    if body.chars().all(|c| c.is_ascii_digit()) {
-        return Some(format!("{body}."));
-    }
-    if body.len() == 1 && body.chars().all(|c| c.is_ascii_alphabetic()) {
-        return Some("-".to_string());
-    }
-    None
+    let digits = body.chars().all(|c| c.is_ascii_digit());
+    let letter = body.len() == 1 && body.chars().all(|c| c.is_ascii_alphabetic());
+    (digits || letter).then(|| label.to_string())
 }
 
 /// Drop the source marker and the whitespace after it from the item's text.
-fn strip_marker(spans: &mut Vec<Span>, _marker_len: usize) {
-    let Some(first) = spans.first_mut() else {
-        return;
-    };
-    let trimmed = first.text.trim_start();
-    let rest = match trimmed.split_once([' ', '\t']) {
-        Some((_, rest)) => rest.trim_start().to_string(),
-        None => String::new(),
-    };
-    first.text = rest;
+/// `marker` is as long as what the line prints, however the spans cut it.
+fn strip_marker(spans: &mut Vec<Span>, marker: &str) {
+    let mut left = marker.chars().count();
+    for span in spans.iter_mut() {
+        let mut rest = span.text.trim_start();
+        while left > 0 && !rest.is_empty() {
+            let mut chars = rest.chars();
+            chars.next();
+            rest = chars.as_str();
+            left -= 1;
+        }
+        span.text = rest.trim_start().to_string();
+        if !span.text.is_empty() {
+            break;
+        }
+    }
     spans.retain(|s| !s.text.is_empty());
 }
 
@@ -583,7 +585,7 @@ mod tests {
     fn list_markers_are_recognised_and_stripped() {
         assert_eq!(marker_of("• first item"), Some("-".into()));
         assert_eq!(marker_of("1. first item"), Some("1.".into()));
-        assert_eq!(marker_of("a) first item"), Some("-".into()));
+        assert_eq!(marker_of("a) first item"), Some("a)".into()));
         // A numbered section heading is not a list item.
         assert_eq!(marker_of("3.1 Encoder and Decoder"), None);
         assert_eq!(marker_of("plain prose"), None);

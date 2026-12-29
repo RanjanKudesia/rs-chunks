@@ -153,6 +153,7 @@ pub(super) fn chunk_with_images(
                     heading_level: ev.heading_level,
                     is_list: ev.is_list,
                     is_table: ev.is_table,
+                    number_len: ev.number_len,
                     json_id: ev.json_id,
                 });
                 para_index += 1;

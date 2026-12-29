@@ -434,7 +434,7 @@ pub fn chunk_document(
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
     let chunks = pipeline::chunk(
-        &lower::loaded(doc),
+        &lower::loaded(doc, true),
         mode,
         window_size,
         overlap,
@@ -446,5 +446,5 @@ pub fn chunk_document(
 
 /// Markdown for a PDF structured document; equals `get_markdown` on the file.
 pub fn markdown_from_document(doc: &crate::document::Document) -> String {
-    lower::loaded(doc).markdown
+    lower::loaded(doc, false).markdown
 }

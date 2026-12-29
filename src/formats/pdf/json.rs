@@ -25,7 +25,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     let mut b = Builder::default();
     let mut rendered = false;
     while let Some((page, items)) = reader.next_page_items() {
-        rendered |= !markdown::page(&items).trim().is_empty();
+        rendered |= !markdown::page(&items, false).trim().is_empty();
         for item in items {
             b.item(item, page as u32);
         }

@@ -174,8 +174,34 @@ fn counter_of(marker: &str) -> u32 {
         Some(c) if c.is_ascii_lowercase() && chars.all(|d| d == c) => {
             (lower.len() as u32 - 1) * 26 + (c as u32 - 'a' as u32 + 1)
         }
-        _ => 0,
+        // Roman numerals, `第1章`: a number all the same.
+        _ => roman_value(&lower).unwrap_or_else(|| {
+            let digits = token.split(|c: char| !c.is_ascii_digit());
+            digits
+                .filter_map(|d| d.parse().ok())
+                .next_back()
+                .unwrap_or(0)
+        }),
     }
+}
+
+fn roman_value(s: &str) -> Option<u32> {
+    let (mut sum, mut above) = (0i64, 0);
+    for c in s.chars().rev() {
+        let v = match c {
+            'i' => 1,
+            'v' => 5,
+            'x' => 10,
+            'l' => 50,
+            'c' => 100,
+            'd' => 500,
+            'm' => 1000,
+            _ => return None,
+        };
+        sum += if v < above { -v } else { v };
+        above = above.max(v);
+    }
+    u32::try_from(sum).ok().filter(|&n| n > 0)
 }
 
 impl Lower<'_> {

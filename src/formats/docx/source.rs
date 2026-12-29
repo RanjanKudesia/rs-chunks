@@ -70,16 +70,16 @@ impl Source {
             Cursor::new(bytes),
             "DOCX is not a valid zip archive",
         )?;
-        let numbered = matches!(needs, Needs::BlocksNumbered | Needs::Markdown);
+        let links = matches!(needs, Needs::BlocksNumbered | Needs::Markdown);
         let super::block_api::Walk {
             mut blocks,
             pager,
             sections,
             parts,
             styles,
-        } = super::block_api::blocks_from_archive(&mut archive, false, numbered)?;
+            mut numbering,
+        } = super::block_api::blocks_from_archive(&mut archive, false, links)?;
         if needs != Needs::Markdown {
-            let mut numbering = None;
             super::provenance::assign_ids(&mut blocks, |b| match &b.number {
                 Some(n) => n.ordered,
                 None => super::numbering::is_ordered(

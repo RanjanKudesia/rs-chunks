@@ -79,7 +79,9 @@ fn build_sentence_chunks(
 }
 
 fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentence> {
-    let mut out: Vec<IndexedSentence> = crate::sentences::split(&paragraph.text, sentence_end_at)
+    // The number is no sentence: split what follows it.
+    let (number, text) = paragraph.text.split_at(paragraph.number_len);
+    let mut out: Vec<IndexedSentence> = crate::sentences::split(text, sentence_end_at)
         .into_iter()
         .map(|s| IndexedSentence {
             paragraph_index: paragraph.index,
@@ -100,6 +102,9 @@ fn split_paragraph_sentences(paragraph: &IndexedParagraph) -> Vec<IndexedSentenc
         .map(|s| std::mem::take(&mut s.text))
         .collect();
     super::runs::rebalance_emphasis(&mut texts);
+    if let Some(first) = texts.first_mut() {
+        first.insert_str(0, number);
+    }
     for (s, t) in out.iter_mut().zip(texts) {
         s.text = t;
     }
@@ -224,6 +229,7 @@ pub(super) fn chunk_with_images(
                     heading_level: ev.heading_level,
                     is_list: ev.is_list,
                     is_table: ev.is_table,
+                    number_len: ev.number_len,
                     json_id: ev.json_id,
                 });
                 para_index += 1;
