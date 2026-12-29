@@ -56,11 +56,11 @@ fn answers(data: &[u8], file: &str) -> Vec<Result<(), String>> {
     let ext = file.rsplit('.').next().unwrap();
     let streamed = match ext {
         "docx" => formats::docx::stream(at, "default", 3, 1, 5, 3)
-            .and_then(|s| s.map(|c| c.map(drop)).collect()),
+            .and_then(|mut s| s.try_for_each(|c| c.map(drop))),
         "pptx" => formats::pptx::stream(at, "default", 3, 1, 5, 3)
-            .and_then(|s| s.map(|c| c.map(drop)).collect()),
+            .and_then(|mut s| s.try_for_each(|c| c.map(drop))),
         "xlsx" => formats::xlsx::stream(at, "default", 5, 3, 1, true, Vec::new(), true, 2000)
-            .and_then(|s| s.map(|c| c.map(drop)).collect()),
+            .and_then(|mut s| s.try_for_each(|c| c.map(drop))),
         _ => Ok::<(), _>(()),
     };
     if ["docx", "pptx", "xlsx"].contains(&ext) {

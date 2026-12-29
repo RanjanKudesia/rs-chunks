@@ -145,7 +145,7 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
     for (_, sheet) in globals.filter(|&(id, _)| id == 0x0085) {
         let Some(at) = le32(sheet, 0) else { continue };
         let mut depth = 0usize;
-        for (id, body) in biff(&stream, at as usize) {
+        for (id, body) in biff(&stream, at) {
             match id {
                 BOF => depth += 1,
                 EOF if depth <= 1 => break,
@@ -165,7 +165,7 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
             match id {
                 // LabelSst: the cell, its style, then the string's index.
                 0x00FD => {
-                    let index = le32(body, 6).unwrap_or(0) as usize;
+                    let index = le32(body, 6).unwrap_or(0);
                     text += lengths.get(index).copied().unwrap_or(0);
                     listed += 1;
                 }
@@ -176,10 +176,8 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
             let limit = grid_budget(listed).saturating_mul(CELL_BYTES);
             if text > limit {
                 // Counted to the end, so that the message gives the size.
-                let cells = biff(&stream, at as usize).filter(|&(id, _)| id == 0x00FD);
-                let whole: usize = cells
-                    .filter_map(|(_, b)| lengths.get(le32(b, 6)? as usize))
-                    .sum();
+                let cells = biff(&stream, at).filter(|&(id, _)| id == 0x00FD);
+                let whole: usize = cells.filter_map(|(_, b)| lengths.get(le32(b, 6)?)).sum();
                 return Err(format!(
                     "Refused: the cells' shared text comes to {}; the limit is {}",
                     bytes(whole.max(text) as u64),
@@ -234,7 +232,7 @@ fn shared_string_lengths(stream: &[u8]) -> Vec<usize> {
             at += 2;
         }
         if flags & 4 != 0 {
-            after += le32(part, at).unwrap_or(0) as usize;
+            after += le32(part, at).unwrap_or(0);
             at += 4;
         }
         part = part.get(at..).unwrap_or_default();
