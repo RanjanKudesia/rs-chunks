@@ -320,8 +320,11 @@ pub(super) fn reconstruct_without(
     deleted: &[(u32, u32)],
     marks: &[(u32, String)],
 ) -> ReconstructedText {
-    let mut text = String::new();
-    let mut cp_to_byte = Vec::new();
+    // Room for one byte a character, which all but a mangled table stays in.
+    let chars: usize = pieces.iter().map(|p| (p.cp_end - p.cp_start) as usize).sum();
+    let chars = chars.min(word_doc.len());
+    let mut text = String::with_capacity(chars);
+    let mut cp_to_byte = Vec::with_capacity(chars);
     // The story's first paragraph starts at its first CP. Every `\r` and every
     // cell mark `\x07` ends a Word paragraph, so the next CP starts one — CPs
     // are counted over *source* characters, including the ones
