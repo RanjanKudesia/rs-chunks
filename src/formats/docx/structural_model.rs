@@ -341,8 +341,12 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                 };
 
                 if has_text || matches!(content_type, ContentType::Image) {
+                    let line = match has_text {
+                        true => crate::list_number::line(block.item_number(), &text),
+                        false => text,
+                    };
                     let normalized = super::common::text_with_image_marker(
-                        text,
+                        line,
                         block.has_drawing,
                         block.image_alt.as_deref(),
                     );

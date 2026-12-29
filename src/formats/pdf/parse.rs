@@ -205,7 +205,7 @@ impl Reader {
         let show = |items: &[(Range<usize>, Item)]| {
             items
                 .iter()
-                .map(|(r, item)| (r.clone(), markdown::part(item)))
+                .map(|(r, item)| (r.clone(), markdown::part(item, true)))
                 .collect::<Vec<_>>()
         };
         let own = (headings == Headings::PerPage)
@@ -347,7 +347,9 @@ pub(crate) fn parse(
         while let Some((_, items)) = reader.next_page_items() {
             markdown::add_page(
                 &mut doc,
-                items.iter().map(|item| (markdown::part(item), Vec::new())),
+                items
+                    .iter()
+                    .map(|item| (markdown::part(item, false), Vec::new())),
             );
         }
     }

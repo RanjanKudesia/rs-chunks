@@ -9,6 +9,8 @@ use std::collections::HashMap;
 
 use crate::document::{Block, Common, Document, Note, Row, Span};
 
+use crate::formats::md::list::MarkerValues;
+
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
 use super::lower_table::{chart_text, grid, table_images};
 use super::notes::{mark_cells, ordered, NoteRef, Noted};
@@ -27,6 +29,7 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
     }
     let mut l = Lower {
         out: Vec::new(),
+        values: MarkerValues::default(),
         links: HashMap::new(),
         ids: HashMap::new(),
         top: 0,
@@ -67,6 +70,7 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
 struct Lower<'a> {
     repeat_budget: usize,
     out: Vec<DocxBlock>,
+    values: MarkerValues,
     /// Link "relationship id" -> URL. The JSON carries the URL itself, so the
     /// URL is its own id.
     links: HashMap<String, String>,
@@ -150,32 +154,6 @@ fn same_format(a: &Span, b: &Span) -> bool {
         ..s.clone()
     };
     bare(a) == bare(b)
-}
-
-/// Word's counter value, read back from the marker it displays (`9.`, `1.2.`,
-/// `c)`). Markdown can only write decimal numbers, so it writes this.
-fn counter_of(marker: &str) -> u32 {
-    let token: String = marker
-        .trim_end_matches(|c: char| !c.is_alphanumeric())
-        .chars()
-        .rev()
-        .take_while(|c| c.is_alphanumeric())
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    if let Ok(n) = token.parse::<u32>() {
-        return n;
-    }
-    let lower = token.to_lowercase();
-    let mut chars = lower.chars();
-    match chars.next() {
-        // ponytail: letters only (a..z, aa..); roman numerals read as letters.
-        Some(c) if c.is_ascii_lowercase() && chars.all(|d| d == c) => {
-            (lower.len() as u32 - 1) * 26 + (c as u32 - 'a' as u32 + 1)
-        }
-        _ => 0,
-    }
 }
 
 impl Lower<'_> {
@@ -313,7 +291,7 @@ impl Lower<'_> {
             } => {
                 let number = numbering.as_ref().map(|m| ListNumber {
                     marker: Some(m.clone()),
-                    value: counter_of(m),
+                    value: MarkerValues::default().read(0, m).unwrap_or(0),
                     ordered: true,
                 });
                 let (style, outline) = heading_style(common, *level);
@@ -335,8 +313,13 @@ impl Lower<'_> {
             Block::List { ordered, items, .. } => {
                 for it in items {
                     let style = non_heading_style(&it.common);
+                    // Markdown writes the value: it has decimal numbers only.
+                    let value = it
+                        .marker
+                        .as_deref()
+                        .and_then(|m| self.values.read(it.level as u8, m));
                     let number = ListNumber {
-                        value: it.marker.as_deref().map_or(0, counter_of),
+                        value: value.unwrap_or(0),
                         marker: it.marker.clone(),
                         ordered: *ordered,
                     };
@@ -476,19 +459,5 @@ fn heading_style(c: &Common, level: u32) -> (Option<String>, Option<u32>) {
         Some(l) if l == level => (id, None),
         Some(_) => (None, Some(level.saturating_sub(1))),
         None => (id, Some(level.saturating_sub(1))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::counter_of;
-
-    #[test]
-    fn counters_read_back_from_markers() {
-        assert_eq!(counter_of("9."), 9);
-        assert_eq!(counter_of("1.12."), 12);
-        assert_eq!(counter_of("c)"), 3);
-        assert_eq!(counter_of("(aa)"), 27);
-        assert_eq!(counter_of("•"), 0);
     }
 }

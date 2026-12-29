@@ -30,6 +30,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
         sections: section_refs,
         parts,
         styles,
+        numbering: _,
     } = parse_docx_blocks_rich(bytes)?;
     let mut archive =
         crate::formats::zip_limits::open(Cursor::new(bytes), "DOCX is not a valid zip archive")?;

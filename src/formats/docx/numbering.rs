@@ -201,7 +201,10 @@ impl Counters {
         };
         let c = self.counts.entry(num_id).or_insert([0; 9]);
         let i = ilvl as usize;
-        c[i] = if c[i] == 0 { start_of(ilvl) } else { c[i] + 1 };
+        c[i] = match c[i] {
+            0 => start_of(ilvl),
+            n => n.saturating_add(1),
+        };
         // Advancing a level restarts every deeper one.
         for deeper in c.iter_mut().skip(i + 1) {
             *deeper = 0;

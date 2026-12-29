@@ -80,7 +80,9 @@ fn render_as(b: &Block, chunks: bool) -> String {
                 let first = lines.next().unwrap_or("");
                 let level = it.level.min(u8::MAX.into()) as u8;
                 let marker = it.marker.as_deref();
-                let number = marker.and_then(|m| values.read(level, m));
+                let number = marker
+                    .and_then(|m| values.read(level, m))
+                    .filter(super::list::writable);
                 // Without any marker (an older document) the list's own flag
                 // decides, in Markdown only.
                 let ordered = if numbered || chunks {

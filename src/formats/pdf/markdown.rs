@@ -30,9 +30,9 @@ pub(crate) enum Item {
 }
 
 /// Render one page. `items` must already be in reading order.
-pub(crate) fn page(items: &[Item]) -> String {
+pub(crate) fn page(items: &[Item], chunk: bool) -> String {
     let mut doc = Assembled::default();
-    add_page(&mut doc, items.iter().map(|i| (part(i), Vec::new())));
+    add_page(&mut doc, items.iter().map(|i| (part(i, chunk), Vec::new())));
     doc.text
 }
 
@@ -41,7 +41,8 @@ pub(crate) fn page(items: &[Item]) -> String {
 fn separator(above: &str, below: &str) -> &'static str {
     let kind = |t: &str| {
         let line = t.lines().last().unwrap_or("");
-        is_list_item_line(line).then(|| line.starts_with(|c: char| c.is_ascii_digit()))
+        // `*` is how the chunker's numbered items are written.
+        is_list_item_line(line).then(|| line.starts_with(|c: char| c.is_ascii_digit() || c == '*'))
     };
     match (kind(above), kind(below)) {
         (Some(a), Some(b)) if a == b => "\n",
@@ -49,17 +50,18 @@ fn separator(above: &str, below: &str) -> &'static str {
     }
 }
 
-/// One item as the page shows it; blank for one that shows nothing.
-pub(crate) fn part(item: &Item) -> String {
+/// One item as the page shows it; blank for one that shows nothing. With
+/// `chunk`, a numbered list item is written for the chunker, not the reader.
+pub(crate) fn part(item: &Item, chunk: bool) -> String {
     match item {
         Item::Image(name) => format!("![]({name})"),
         Item::Text(text) => plain_lines(&literal(text)).into_owned(),
         // A paragraph is the page's text; headings, items and tables are
         // markdown written here.
         Item::Block(block @ Block::Paragraph { .. }) => {
-            plain_lines(&settle(&render(block))).into_owned()
+            plain_lines(&settle(&render(block, chunk))).into_owned()
         }
-        Item::Block(block) => settle(&render(block)),
+        Item::Block(block) => settle(&render(block, chunk)),
     }
 }
 
@@ -85,7 +87,7 @@ pub(crate) fn add_page(doc: &mut Assembled, parts: impl IntoIterator<Item = (Str
     }
 }
 
-fn render(block: &Block) -> String {
+fn render(block: &Block, chunk: bool) -> String {
     match block {
         Block::Heading { level, spans } => {
             let text = plain(spans);
@@ -101,7 +103,7 @@ fn render(block: &Block) -> String {
             if text.trim().is_empty() {
                 String::new()
             } else {
-                format!("{marker} {}", text.trim())
+                list_line(marker, text.trim(), chunk)
             }
         }
         Block::Table { rows } => table(
@@ -111,6 +113,32 @@ fn render(block: &Block) -> String {
                 .collect::<Vec<_>>(),
         ),
     }
+}
+
+/// A list item's line. The chunker takes a list line's marker off, so a number
+/// goes behind a bullet of its own: `*` for digits and `-` for letters keeps
+/// the lists apart as `1.` and `-` do. In markdown `1)` is written `1.`, and
+/// `a)` as a bullet.
+fn list_line(marker: &str, text: &str, chunk: bool) -> String {
+    let Some(body) = number_of(marker) else {
+        return format!("{marker} {text}");
+    };
+    let digits = !body.is_empty() && body.chars().all(|c| c.is_ascii_digit());
+    match (chunk, digits) {
+        (true, true) => format!("* {marker} {text}"),
+        (true, false) => format!("- {marker} {text}"),
+        (false, true) => format!("{body}. {text}"),
+        (false, false) => format!("- {text}"),
+    }
+}
+
+/// What is numbered or lettered in a marker: `3` of `3)`, `a` of `(a)`.
+/// `None` for a bullet.
+pub(crate) fn number_of(marker: &str) -> Option<&str> {
+    let body = marker.strip_suffix(['.', ')'])?;
+    let body = body.strip_prefix('(').unwrap_or(body);
+    let fits = marker.len() <= 255 && body.chars().all(|c| c.is_alphanumeric() || c == '.');
+    (fits && !body.is_empty()).then_some(body)
 }
 
 /// The spans' text, marked: what the page says is never markup.
@@ -287,7 +315,7 @@ mod tests {
             level: 3,
             spans: vec![span("  Positional Encoding ", false, false)],
         };
-        assert_eq!(render(&block), "### Positional Encoding");
+        assert_eq!(render(&block, false), "### Positional Encoding");
     }
 
     #[test]
@@ -298,6 +326,6 @@ mod tests {
             }),
             Item::Image("image_p3_1.png".into()),
         ];
-        assert_eq!(page(&items), "above\n\n![](image_p3_1.png)");
+        assert_eq!(page(&items, false), "above\n\n![](image_p3_1.png)");
     }
 }

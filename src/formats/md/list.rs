@@ -79,36 +79,49 @@ impl MdList {
 pub(crate) struct MarkerValues([Option<u32>; 9]);
 
 impl MarkerValues {
-    /// `None` for a number Markdown cannot write: a negative one.
+    /// `None` where the marker holds no number.
     pub(crate) fn read(&mut self, level: u8, marker: &str) -> Option<u32> {
         let last = &mut self.0[usize::from(level).min(8)];
-        let core = marker.trim_start_matches('(').trim_end_matches(['.', ')']);
-        let core = core.rsplit('.').next().unwrap_or(core);
-        let value = if core.bytes().all(|b| b.is_ascii_digit()) {
-            core.parse().ok()
-        } else if core.bytes().all(|b| b.is_ascii_alphabetic()) {
+        // `2` of `1.2.`, `iv` of `(iv)`, `第3章`.
+        let core = marker
+            .trim_end_matches(|c: char| !c.is_alphanumeric())
+            .rsplit(|c: char| !c.is_alphanumeric())
+            .next()
+            .filter(|core| !core.is_empty())?;
+        let value = if core.bytes().all(|b| b.is_ascii_alphabetic()) {
             let lower = core.to_ascii_lowercase();
-            // `aa` is 27 to HTML and to Word alike; `bb` is Word's 28.
-            let letters = lower.bytes().try_fold(0u32, |n, b| {
+            let first = lower.as_bytes()[0];
+            // After `z`, HTML writes `aa`, `ab` and Word `aa`, `bb`.
+            let html = lower.bytes().try_fold(0u32, |n, b| {
                 n.checked_mul(26)?.checked_add(u32::from(b - b'a') + 1)
             });
-            // `i.`, `v.`, `c.`: the reading that follows the last one, else
-            // the usual one.
+            let word = (lower.bytes().all(|b| b == first))
+                .then(|| (lower.len() as u32 - 1) * 26 + u32::from(first - b'a') + 1);
             let roman = roman_value(&lower);
+            // `i.`, `v.`, `c.`, `bb.`: the reading that follows the last one,
+            // else the usual one.
             let next = last.map(|n| n.saturating_add(1));
-            match roman {
-                Some(r) if letters == next => letters.or(Some(r)),
-                Some(r) if Some(r) == next => Some(r),
-                Some(r) if lower.len() > 1 || "ivx".contains(&lower) => Some(r),
-                _ => letters,
-            }
+            let usual = roman.filter(|_| lower.len() > 1 || "ivx".contains(&lower));
+            [html, word, roman]
+                .into_iter()
+                .find(|n| n.is_some() && *n == next)
+                .flatten()
+                .or(usual)
+                .or(word)
+                .or(html)
         } else {
-            None
+            core.rsplit(|c: char| !c.is_ascii_digit())
+                .find(|digits| !digits.is_empty())
+                .and_then(|digits| digits.parse().ok())
         };
         *last = value.or(*last);
-        // CommonMark reads nine digits.
-        value.filter(|&n| n < 1_000_000_000)
+        value
     }
+}
+
+/// Whether Markdown reads `n.` as a list number: nine digits at most.
+pub(crate) fn writable(n: &u32) -> bool {
+    *n < 1_000_000_000
 }
 
 fn roman_value(s: &str) -> Option<u32> {
@@ -137,7 +150,24 @@ fn roman_value(s: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::MdList;
+    use super::{MarkerValues, MdList};
+
+    #[test]
+    fn numbers_read_back_from_markers() {
+        let read = |markers: &[&str]| -> Vec<u32> {
+            let mut values = MarkerValues::default();
+            markers
+                .iter()
+                .map(|m| values.read(0, m).unwrap_or(0))
+                .collect()
+        };
+        assert_eq!(read(&["9.", "1.12.", "第3章", "•"]), [9, 12, 3, 0]);
+        assert_eq!(read(&["i.", "ii.", "iii)", "(iv)"]), [1, 2, 3, 4]);
+        assert_eq!(read(&["g.", "h.", "i.", "j."]), [7, 8, 9, 10]);
+        assert_eq!(read(&["z.", "aa.", "ab."]), [26, 27, 28]);
+        assert_eq!(read(&["(aa)", "(bb)"]), [27, 28]);
+        assert_eq!(read(&["c)", "Article IV."]), [3, 4]);
+    }
 
     #[test]
     fn numbered_children_indent_to_the_parent_content_column() {

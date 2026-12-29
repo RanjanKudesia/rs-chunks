@@ -27,6 +27,8 @@ pub(super) struct ParagraphEvent {
     pub heading_level: Option<u32>,
     pub is_list: bool,
     pub is_table: bool,
+    /// Bytes of `text` that are the list number and its space.
+    pub number_len: usize,
     /// `DocxBlock::json_id` of the source block.
     pub json_id: usize,
 }
@@ -42,6 +44,8 @@ pub(super) struct IndexedParagraph {
     pub heading_level: Option<u32>,
     pub is_list: bool,
     pub is_table: bool,
+    /// Bytes of `text` that are the list number and its space.
+    pub number_len: usize,
     /// `DocxBlock::json_id` of the source block.
     pub json_id: usize,
 }
@@ -103,6 +107,23 @@ impl ListNumber {
     /// its "List Number" style name, with no numbering to read, does.
     pub fn numbered(&self) -> bool {
         self.ordered && (self.value > 0 || self.marker.is_none())
+    }
+}
+
+impl DocxBlock {
+    /// The number a list item's first line starts with in chunk text. `None`
+    /// for a bullet, a heading and a soft-line continuation.
+    pub fn item_number(&self) -> Option<&str> {
+        let item = self.kind == DocxBlockKind::Paragraph
+            && self.is_list
+            && !self.continuation
+            && docx_heading_level(self.heading_style.as_deref(), self.outline_level).is_none();
+        self.number
+            .as_ref()
+            .filter(|n| item && n.numbered())
+            .and_then(|n| n.marker.as_deref())
+            .map(str::trim)
+            .filter(|m| m.len() <= 255)
     }
 }
 

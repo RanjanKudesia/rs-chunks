@@ -136,7 +136,8 @@ pub(crate) fn pages(doc: &Document) -> super::Pages {
     pages
 }
 
-pub(crate) fn loaded(doc: &Document) -> Loaded {
+/// `chunk`: for the chunker rather than `get_markdown` (`markdown::part`).
+pub(crate) fn loaded(doc: &Document, chunk: bool) -> Loaded {
     let mut items = Vec::new();
     doc.blocks
         .iter()
@@ -152,7 +153,7 @@ pub(crate) fn loaded(doc: &Document) -> Loaded {
         pages
             .last_mut()
             .expect("pushed above")
-            .push((markdown::part(&it), vec![id]));
+            .push((markdown::part(&it, chunk), vec![id]));
     }
     let read = pages.len();
     let mut text = Assembled::default();

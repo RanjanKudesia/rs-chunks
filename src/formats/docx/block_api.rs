@@ -28,6 +28,7 @@ pub(super) fn indexed_paragraphs(blocks: Vec<DocxBlock>) -> Vec<IndexedParagraph
             heading_level: ev.heading_level,
             is_list: ev.is_list,
             is_table: ev.is_table,
+            number_len: ev.number_len,
             json_id: ev.json_id,
         })
         .collect()
@@ -55,11 +56,14 @@ pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
             && !block.text.trim().is_empty();
         let is_table = matches!(block.kind, DocxBlockKind::Table);
 
+        let mut number_len = 0;
         let (text, signal) = match block.kind {
             DocxBlockKind::Paragraph => {
                 let collapsed = collapse_whitespace(&block.text);
                 let normalized = if !collapsed.is_empty() {
-                    collapsed
+                    let line = crate::list_number::line(block.item_number(), &collapsed);
+                    number_len = line.len() - collapsed.len();
+                    line
                 } else if block.has_drawing {
                     image_placeholder(block.image_alt.as_deref())
                 } else {
@@ -92,6 +96,7 @@ pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
                 heading_level,
                 is_list,
                 is_table,
+                number_len,
                 json_id: block.json_id,
             });
         } else if !matches!(signal, PageBreakSignal::None) {
@@ -160,8 +165,11 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
         match block.kind {
             DocxBlockKind::Paragraph => {
                 let collapsed = collapse_whitespace(&block.text);
+                let mut number_len = 0;
                 let normalized = if !collapsed.is_empty() {
-                    collapsed
+                    let line = crate::list_number::line(block.item_number(), &collapsed);
+                    number_len = line.len() - collapsed.len();
+                    line
                 } else if block.has_drawing {
                     image_placeholder(block.image_alt.as_deref())
                 } else {
@@ -177,6 +185,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                         heading_level,
                         is_list,
                         is_table: false,
+                        number_len,
                         json_id: block.json_id,
                     }));
                 } else if !matches!(signal, PageBreakSignal::None) {
@@ -220,6 +229,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                         heading_level: None,
                         is_list: false,
                         is_table: true,
+                        number_len: 0,
                         json_id: block.json_id,
                     }));
                 }
@@ -269,6 +279,8 @@ pub(super) struct Walk {
     pub sections: Vec<super::sections::SectionRefs>,
     pub parts: super::images_rels::Parts,
     pub styles: super::styles::Styles,
+    /// Read only when the walk met a list.
+    pub numbering: Option<super::numbering::Numbering>,
 }
 
 fn parse_docx_blocks_with(bytes: &[u8], rich: bool) -> Result<Walk, String> {
@@ -281,13 +293,12 @@ fn parse_docx_blocks_with(bytes: &[u8], rich: bool) -> Result<Walk, String> {
 
 /// The walker over an already-open package, so a caller that also needs side
 /// parts (source.rs) opens the zip once.
-/// `numbered`: compute Word's list numbering (`DocxBlock::number`). Only the
-/// JSON, markdown and semantic chunks read it, and parsing numbering.xml plus
-/// running the counters cost the other modes ~3% for nothing.
+/// `links`: read the main part's link targets, which only the JSON, markdown
+/// and semantic chunks count.
 pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     rich: bool,
-    numbered: bool,
+    links: bool,
 ) -> Result<Walk, String> {
     // Resolve the main part through the package relationship rather than
     // guessing its name; `word/document.xml` is only Word's convention, and a
@@ -299,7 +310,7 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     let styles = super::styles::read(archive, &parts);
     // Link targets, for the walk to count what it copies: only the JSON and
     // markdown write links.
-    let links = match rich || numbered {
+    let links = match rich || links {
         true => {
             let (_, rels) = super::images_rels::rels_path(main_part);
             super::docx_aux::read_zip_entry(archive, &rels, MAX_NUMBERING_BYTES)
@@ -324,9 +335,12 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     let blocks = resolve_alt_chunks(archive, main_part, blocks);
     let blocks = resolve_charts(archive, main_part, blocks);
     let mut blocks = join_heading_lines(apply_styles(blocks, &styles));
-    if numbered {
-        let numbering = read_numbering(archive, &parts);
-        blocks = number_paragraphs(blocks, &numbering);
+    let numbering = blocks
+        .iter()
+        .any(|b| b.is_list || b.num_id.is_some())
+        .then(|| read_numbering(archive, &parts));
+    if let Some(n) = &numbering {
+        blocks = number_paragraphs(blocks, n);
     }
     Ok(Walk {
         blocks,
@@ -334,6 +348,7 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
         sections,
         parts,
         styles,
+        numbering,
     })
 }
 

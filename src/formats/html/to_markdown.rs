@@ -1,7 +1,7 @@
 use super::common::{list_item, parse_page, HtmlBlockType};
 use crate::formats::md::common::fenced;
 use crate::formats::md::inline::{escape_block_start, literal};
-use crate::formats::md::list::{MarkerValues, MdList};
+use crate::formats::md::list::{writable, MarkerValues, MdList};
 
 fn escape_pipe(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
@@ -36,7 +36,7 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
                     if !text.is_empty() {
                         let level = level as u8;
                         let marker = block.markers.get(i).and_then(Option::as_deref);
-                        let number = marker.and_then(|m| values.read(level, m));
+                        let number = marker.and_then(|m| values.read(level, m)).filter(writable);
                         // One more paragraph of a numbered item.
                         if marker.is_none() && in_item == Some(level) {
                             out.push_str(&list.paragraph(level, &guarded(text)));

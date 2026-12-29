@@ -220,7 +220,7 @@ impl Incremental {
             let next = self
                 .reader
                 .next_page_items()
-                .map(|(number, items)| (number as u32, markdown::page(&items)));
+                .map(|(number, items)| (number as u32, markdown::page(&items, true)));
             match next {
                 Some((number, page)) => {
                     // A blank page contributes nothing, exactly as `parse` skips it.
