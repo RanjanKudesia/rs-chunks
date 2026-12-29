@@ -55,7 +55,8 @@ pub(crate) fn read_page(extractor: &mut Extractor, doc: &Document, page_id: Obje
     let (base, width, height) = geom::page_transform(crop_box, rotate);
 
     let mut content = PageContent::default();
-    if let Ok(data) = doc.get_page_content(page_id) {
+    let data = page_content(doc, page_id);
+    if !data.is_empty() {
         let resources = resources_for(doc, page_id);
         extractor.run(doc, &data, &resources, base, &mut content);
     }
@@ -79,6 +80,23 @@ pub(crate) fn read_page(extractor: &mut Extractor, doc: &Document, page_id: Obje
         width,
         height,
     }
+}
+
+/// A page's content streams as one, with white space between them as the spec
+/// requires: joined bare, one stream's last operator runs into the next's
+/// first token.
+fn page_content(doc: &Document, page_id: ObjectId) -> Vec<u8> {
+    let mut data = Vec::new();
+    for id in doc.get_page_contents(page_id) {
+        if let Ok(stream) = doc.get_object(id).and_then(Object::as_stream) {
+            match stream.decompressed_content() {
+                Ok(bytes) => data.extend(bytes),
+                Err(_) => data.extend(&stream.content),
+            }
+            data.push(b'\n');
+        }
+    }
+    data
 }
 
 /// A page's effective resource dictionary: its own entries, then any category
