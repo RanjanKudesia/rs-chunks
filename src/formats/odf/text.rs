@@ -502,7 +502,9 @@ pub(super) fn walk(
     w.list_styles = ordered_list_styles(content_xml);
     let paged = kind == OdfKind::Text;
     let mut styles = BreakStyles::default();
-    if paged {
+    // Most files have no style that breaks a page.
+    let breaks = |xml: &str| xml.contains(":break-before") || xml.contains(":break-after");
+    if paged && (breaks(styles_xml) || breaks(content_xml)) {
         styles.read(styles_xml);
         styles.read(content_xml);
     }

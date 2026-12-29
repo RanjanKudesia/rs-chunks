@@ -266,10 +266,7 @@ fn windows(mut part: impl Read, mut each: impl FnMut(&[u8])) {
 
 /// Where each `needle` starts.
 fn find<'a>(haystack: &'a [u8], needle: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
-    // Test the first byte on its own: far quicker than comparing every window.
-    haystack.iter().enumerate().filter_map(move |(i, b)| {
-        (*b == needle[0] && haystack[i..].starts_with(needle)).then_some(i)
-    })
+    memchr::memmem::find_iter(haystack, needle)
 }
 
 type Attributes = Vec<(Vec<u8>, String)>;
@@ -301,8 +298,11 @@ fn ooxml(part: impl Read, hidden: &mut Hidden) {
     // The row after the last one read.
     let mut next = 0;
     windows(part, |xml| {
-        ooxml_rows(xml, &mut next, hidden);
-        ooxml_cols(xml, hidden);
+        let any = find(xml, b"hidden").next().is_some();
+        ooxml_rows(xml, any, &mut next, hidden);
+        if any {
+            ooxml_cols(xml, hidden);
+        }
         ooxml_merges(xml, hidden);
     });
 }
@@ -354,9 +354,9 @@ fn row_number(head: &[u8]) -> Option<usize> {
 
 /// Every `<row>` is looked at: its `r` is optional, and without it a row is
 /// the one after the last, as calamine counts them.
-fn ooxml_rows(xml: &[u8], next: &mut usize, hidden: &mut Hidden) {
+fn ooxml_rows(xml: &[u8], any: bool, next: &mut usize, hidden: &mut Hidden) {
     // Nothing to mark: only the last row's number is wanted, if it gives one.
-    if find(xml, b"hidden").next().is_none() {
+    if !any {
         let last = (0..xml.len().saturating_sub(3))
             .rev()
             .find(|&i| xml[i] == b'r' && xml[i..].starts_with(b"row") && is_row(xml, i));
