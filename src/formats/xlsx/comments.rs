@@ -154,6 +154,13 @@ fn elements<R: Read + Seek>(
         let mut spill = String::new();
         match read_event_folding_entities!(xml, &mut buf, &mut spill) {
             Ok(Event::Eof) | Err(_) => break,
+            // Text like any other.
+            Ok(Event::CData(data)) => {
+                let text = String::from_utf8_lossy(&data);
+                each(Event::Text(quick_xml::events::BytesText::from_escaped(
+                    text,
+                )));
+            }
             Ok(event) => each(event),
         }
         buf.clear();
@@ -233,6 +240,7 @@ fn xml_comments<R: Read + Seek>(
     let mut now: Option<Raw> = None;
     // Inside `<author>`, a comment's text, and phonetic guides over it.
     let (mut in_author, mut in_text, mut phonetic) = (false, false, false);
+    let mut threaded = false;
     elements(archive, name, limits, |event| match event {
         Event::Start(e) => match e.local_name().as_ref() {
             b"author" if authors.len() < MAX_COMMENTS => {
@@ -261,14 +269,13 @@ fn xml_comments<R: Read + Seek>(
                         _ => {}
                     }
                 }
+                threaded = tag == b"threadedComment";
                 now = Some(raw);
             }
             // A classic note's text is in `<t>` runs, a threaded one's in
             // `<text>` itself.
             b"t" => in_text = !phonetic,
-            b"text" => {
-                in_text = now.as_ref().is_some_and(|r| !r.key.is_empty());
-            }
+            b"text" => in_text = threaded,
             b"rPh" => phonetic = true,
             _ => {}
         },
@@ -474,6 +481,18 @@ impl Odf {
             },
             field: Field::None,
         }
+    }
+
+    /// A CDATA section, taken as it is, and the text after it.
+    pub fn cdata(&mut self, data: &[u8], after: &[u8]) {
+        let (into, max) = match self.field {
+            Field::None => return,
+            Field::Author => (&mut self.raw.author, MAX_NAME),
+            Field::Date => (&mut self.raw.date, MAX_NAME),
+            Field::Text => (&mut self.raw.text, MAX_TEXT),
+        };
+        append(into, &String::from_utf8_lossy(data), max);
+        append(into, &decode_attr_value(after), max);
     }
 
     /// The tag `name`, its attributes, and the text up to the next tag.

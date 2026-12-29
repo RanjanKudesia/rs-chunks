@@ -14,6 +14,8 @@
 //! Ranges are the caller's words, not a size to believe: past [`CellBudget`]
 //! a grid is cut to the rows the document holds.
 
+use std::collections::HashMap;
+
 use calamine::{CellErrorType, Data, Range};
 
 use crate::document::{Block, Comment, Document};
@@ -43,6 +45,7 @@ impl CellBudget {
 
 pub(super) fn book(doc: &Document) -> Result<Book, String> {
     let ext = doc.format.clone();
+    let mut comments = comments_by_sheet(doc);
     let mut sheets: Vec<BookSheet> = doc
         .annotations
         .sheets
@@ -54,8 +57,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
             table_id: 0,
             hidden: Hidden {
                 merged: super::merged::from_names(&s.merged_cells),
-                // The first sheet of a name takes its comments.
-                comments: comments_of(doc, index),
+                comments: std::mem::take(&mut comments[index]),
                 ..Hidden::from_names(s.hidden.clone(), &s.hidden_rows, &s.hidden_columns)
             },
             repeated: Vec::new(),
@@ -197,26 +199,28 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
     Ok(Book { ext, sheets })
 }
 
-/// The comments of the `index`th sheet record: those that name its sheet, or
-/// no sheet but a block on it.
-fn comments_of(doc: &Document, index: usize) -> Vec<Comment> {
-    let sheets = &doc.annotations.sheets;
-    let name = &sheets[index].name;
-    if sheets[..index].iter().any(|s| &s.name == name) {
-        return Vec::new();
+/// The comments of each sheet record: those that name its sheet, or no sheet
+/// but a block on it. The first record of a name takes them.
+fn comments_by_sheet(doc: &Document) -> Vec<Vec<Comment>> {
+    let mut record = HashMap::new();
+    for (i, s) in doc.annotations.sheets.iter().enumerate() {
+        record.entry(s.name.as_str()).or_insert(i);
     }
-    let on_sheet = |id: &usize| {
-        let block = doc.blocks.iter().find(|b| b.common().id == *id);
-        block.is_some_and(|b| b.common().location.sheet.as_ref() == Some(name))
-    };
-    let comments = doc.annotations.comments.iter();
-    comments
-        .filter(|c| match &c.sheet {
-            Some(sheet) => sheet == name,
-            None => c.blocks.first().is_some_and(on_sheet),
-        })
-        .cloned()
-        .collect()
+    let mut sheet_of = HashMap::new();
+    for b in &doc.blocks {
+        if let Some(sheet) = &b.common().location.sheet {
+            sheet_of.entry(b.common().id).or_insert(sheet.as_str());
+        }
+    }
+    let mut out = vec![Vec::new(); doc.annotations.sheets.len()];
+    for c in &doc.annotations.comments {
+        let on_block = || sheet_of.get(c.blocks.first()?).copied();
+        let sheet = c.sheet.as_deref().or_else(on_block);
+        if let Some(&i) = sheet.and_then(|name| record.get(name)) {
+            out[i].push(c.clone());
+        }
+    }
+    out
 }
 
 /// One `table` block, placed.
@@ -233,17 +237,29 @@ type Rect = (usize, usize, usize, usize);
 /// A sheet as one [`BookSheet`] per table block (itself if it has none). A
 /// named table, named range or print area goes with the block whose range
 /// holds its first cell, and grows with that block if it reached its edge.
-fn tables_of(sheet: BookSheet, grids: Vec<Grid>, cells: &mut CellBudget) -> Vec<BookSheet> {
+fn tables_of(mut sheet: BookSheet, grids: Vec<Grid>, cells: &mut CellBudget) -> Vec<BookSheet> {
     if grids.is_empty() {
         return vec![sheet];
     }
     let declared: Vec<Option<Rect>> = grids.iter().map(|g| g.declared).collect();
-    let ids: Vec<usize> = grids.iter().map(|g| g.id).collect();
+    // The merges and comments are shared out, not copied to every block.
+    let merged = std::mem::take(&mut sheet.hidden.merged);
+    let mut block_at = HashMap::new();
+    for (i, g) in grids.iter().enumerate() {
+        block_at.entry(g.id).or_insert(i);
+    }
+    // A comment follows the block it names, or the sheet's first.
+    let mut comments = vec![Vec::new(); grids.len()];
+    for c in std::mem::take(&mut sheet.hidden.comments) {
+        let at = c.blocks.first().and_then(|id| block_at.get(id));
+        comments[at.copied().unwrap_or(0)].push(c);
+    }
     let only = grids.len() == 1;
     grids
         .into_iter()
+        .zip(comments)
         .enumerate()
-        .map(|(i, g)| {
+        .map(|(i, (g, comments))| {
             let fit = |(r0, c0, r1, c1): Rect| {
                 let owner = declared.iter().position(|d| {
                     d.is_some_and(|d| (d.0..=d.2).contains(&r0) && (d.1..=d.3).contains(&c0))
@@ -267,11 +283,14 @@ fn tables_of(sheet: BookSheet, grids: Vec<Grid>, cells: &mut CellBudget) -> Vec<
                 }
             };
             let mut part = sheet.clone();
-            // A comment follows the block it names, or the sheet's first.
-            part.hidden.comments.retain(|c| match c.blocks.first() {
-                Some(id) if ids.contains(id) => *id == g.id,
-                _ => i == 0,
-            });
+            part.hidden.comments = comments;
+            if let (Some(a), Some(b)) = (g.range.start(), g.range.end()) {
+                let inside = |m: &&Rect| {
+                    (a.0 as usize..=b.0 as usize).contains(&m.0)
+                        && (a.1 as usize..=b.1 as usize).contains(&m.1)
+                };
+                part.hidden.merged = merged.iter().filter(inside).copied().collect();
+            }
             part.table_id = g.id;
             part.range = Ok(g.range);
             if let Ok(tables) = &mut part.tables {

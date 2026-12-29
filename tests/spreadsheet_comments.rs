@@ -62,7 +62,7 @@ fn classic(cells: &[(&str, &str)]) -> String {
             format!(r#"<comment ref="{at}" authorId="0"><text><t>{t}</t></text></comment>"#)
         })
         .collect();
-    format!("<comments><authors><author>Ed</author></authors><commentList>{all}</commentList></comments>")
+    format!("<comments><authors><author><![CDATA[Ed]]></author></authors><commentList>{all}</commentList></comments>")
 }
 
 fn chunks(data: &[u8]) -> Vec<String> {
@@ -82,7 +82,7 @@ fn markdown_agrees(data: &[u8], ext: &str) -> String {
 
 #[test]
 fn threads_replace_their_placeholders() {
-    let threaded = r#"<ThreadedComments><threadedComment ref="B2" dT="2024-01-02T03:04:05.00" personId="{1}" id="{a}" done="1"><text>Why?</text></threadedComment><threadedComment ref="B2" personId="{1}" id="{b}" parentId="{a}"><text>Because.</text></threadedComment></ThreadedComments>"#;
+    let threaded = r#"<ThreadedComments><threadedComment ref="B2" dT="2024-01-02T03:04:05.00" personId="{1}" id="{a}" done="1"><text>Why?</text></threadedComment><threadedComment ref="B2" personId="{1}" parentId="{a}"><text><![CDATA[Because.]]></text></threadedComment></ThreadedComments>"#;
     let data = workbook(
         classic(&[
             ("B2", "[Threaded comment] placeholder"),
@@ -195,4 +195,36 @@ fn binary_comments_are_read() {
         let markdown = markdown_agrees(&data, ext);
         assert!(markdown.contains(line), "{file}: {markdown}");
     }
+}
+
+/// An edited document: comments that name only a block, over many sheets.
+#[test]
+fn many_sheets_and_comments_are_shared_out_once() {
+    let mut doc =
+        xlsx::to_document_from_bytes(&workbook(classic(&[("A1", "n")]), None), "xlsx").unwrap();
+    let (block, sheet) = (doc.blocks[0].clone(), doc.annotations.sheets[0].clone());
+    let mut comment = doc.annotations.comments[0].clone();
+    comment.sheet = None;
+    doc.blocks.clear();
+    doc.annotations.sheets.clear();
+    doc.annotations.comments.clear();
+    // Walking every comment and block for every sheet would take minutes.
+    for i in 0..3000 {
+        let mut b = block.clone();
+        b.common_mut().id = i;
+        b.common_mut().location.sheet = Some(format!("S{i}"));
+        doc.blocks.push(b);
+        let mut s = sheet.clone();
+        s.name = format!("S{i}");
+        doc.annotations.sheets.push(s);
+        comment.blocks = vec![i];
+        comment.text = format!("note {i}");
+        doc.annotations.comments.push(comment.clone());
+    }
+    let started = std::time::Instant::now();
+    let markdown = xlsx::markdown_from_document(&doc).unwrap();
+    assert!(started.elapsed().as_secs() < 20);
+    assert!(
+        markdown.contains("## S2999\n\n| cell |\n| --- |\n\n> **Comment by Ed (A1):** note 2999")
+    );
 }
