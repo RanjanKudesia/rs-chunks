@@ -7,6 +7,7 @@ use crate::entities::read_event_folding_entities;
 use quick_xml::events::Event;
 use quick_xml::Reader as XmlReader;
 
+use super::breaks::BreakStyles;
 use super::changes::Changes;
 use super::container::OdfKind;
 use super::extras::{inline_image, read_element};
@@ -105,6 +106,9 @@ pub(super) struct Extras {
     pub comments: Vec<(Comment, Option<usize>)>,
     /// Each top-level table's merged cells, with the block (then byte) it is.
     pub merges: Vec<(Vec<Merge>, Option<usize>)>,
+    /// The block (then byte) each new page of a text document starts at, and
+    /// last, when there is any, where the notes after the body do.
+    pub breaks: Vec<((), Option<usize>)>,
     /// Pictures stored inline in `content.xml`.
     pub images: crate::chunk::ExtractedImages,
     /// The header and footer declarations of a presentation.
@@ -198,6 +202,21 @@ impl Walker {
         self.notes
             .push(format!("{label}: {}", escape_block_start(&note)));
         self.sink().push_str(&label);
+    }
+
+    /// A new page starts with block `at`. Two breaks that say so are one.
+    fn page_break(&mut self, at: usize) {
+        if at > 0 && self.extras.breaks.last() != Some(&((), Some(at))) {
+            self.extras.breaks.push(((), Some(at)));
+        }
+    }
+
+    /// A break where the writer's layout had one. A paragraph or table begun
+    /// before it starts on the old page.
+    fn soft_page_break(&mut self) {
+        let begun =
+            !self.text.trim().is_empty() || self.tables.first().is_some_and(TableState::has_rows);
+        self.page_break(self.blocks.len() + usize::from(begun));
     }
 
     /// Flush the current inline `text` as a block (paragraph / heading / list item).
@@ -447,6 +466,12 @@ fn offsets<T>(blocks: &[String], found: Vec<(T, Option<usize>)>) -> Vec<(T, Opti
         .collect()
 }
 
+fn heading_level(e: &quick_xml::events::BytesStart) -> Option<u8> {
+    attr(e, b"text:outline-level")
+        .and_then(|s| s.parse::<u8>().ok())
+        .or(Some(1))
+}
+
 /// Walk `content.xml` into markdown.
 ///
 /// Returns `Err` on malformed XML rather than the prefix parsed so far. A
@@ -460,18 +485,27 @@ pub fn content_to_markdown(
     kind: OdfKind,
     image_names: &std::collections::HashMap<String, String>,
 ) -> Result<Walked, String> {
-    Ok(walk(content_xml, kind, image_names)?.0)
+    Ok(walk(content_xml, kind, image_names, "")?.0)
 }
 
 pub(super) fn walk(
     content_xml: &str,
     kind: OdfKind,
     image_names: &std::collections::HashMap<String, String>,
+    styles_xml: &str,
 ) -> Result<(Walked, Extras), String> {
     let mut reader = XmlReader::from_str(content_xml);
     reader.config_mut().trim_text(false);
     let mut w = Walker::new();
     w.list_styles = ordered_list_styles(content_xml);
+    let paged = kind == OdfKind::Text;
+    let mut styles = BreakStyles::default();
+    if paged {
+        styles.read(styles_xml);
+        styles.read(content_xml);
+    }
+    // Whether each open paragraph or heading breaks the page after it.
+    let mut after: Vec<bool> = Vec::new();
     w.image_names = image_names.clone();
     let mut buf = Vec::new();
     // Open-element depth. quick-xml reports EOF, not an error, when input stops
@@ -528,11 +562,17 @@ pub(super) fn walk(
                     name @ (b"change" | b"change-start" | b"change-end") => {
                         w.changes.mark(name, &e)
                     }
-                    b"h" => {
-                        w.heading_level = attr(&e, b"text:outline-level")
-                            .and_then(|s| s.parse::<u8>().ok())
-                            .or(Some(1))
+                    b"p" | b"h" if paged && !w.in_note_body => {
+                        let (before, then) = styles.of(attr(&e, b"text:style-name"));
+                        if before {
+                            w.page_break(w.blocks.len());
+                        }
+                        after.push(then);
+                        if name.as_ref() == b"text:h" {
+                            w.heading_level = heading_level(&e);
+                        }
                     }
+                    b"h" => w.heading_level = heading_level(&e),
                     b"image" => w.image(&e),
                     b"frame" => {
                         w.in_frame = true;
@@ -556,6 +596,12 @@ pub(super) fn walk(
                     }
                     b"list-item" => w.in_list_item = true,
                     b"table" => {
+                        if paged && w.tables.is_empty() {
+                            let (before, _) = styles.of(attr(&e, b"table:style-name"));
+                            if before {
+                                w.page_break(w.blocks.len());
+                            }
+                        }
                         w.framed_table |= w.in_frame;
                         w.tables.push(TableState::default());
                     }
@@ -592,7 +638,12 @@ pub(super) fn walk(
                 match local(name.as_ref()) {
                     // A note's paragraphs stay out of the one that refers to it.
                     b"p" | b"h" if w.in_note_body => w.note_buf.push(' '),
-                    b"p" | b"h" => w.flush_paragraph(),
+                    b"p" | b"h" => {
+                        w.flush_paragraph();
+                        if paged && after.pop() == Some(true) && w.tables.is_empty() {
+                            w.page_break(w.blocks.len());
+                        }
+                    }
                     b"title" | b"desc" => {
                         w.in_description = false;
                         w.description.push(' ');
@@ -658,6 +709,7 @@ pub(super) fn walk(
             }
             Ok(Event::Empty(e)) => match local(e.name().as_ref()) {
                 b"tab" | b"s" => w.push_text(" "),
+                b"soft-page-break" if paged && !w.in_note_body => w.soft_page_break(),
                 b"line-break" => w.push_text("\n"),
                 b"image" => w.image(&e),
                 name @ (b"change" | b"change-start" | b"change-end") => w.changes.mark(name, &e),
@@ -701,12 +753,17 @@ pub(super) fn walk(
         buf.clear();
     }
 
+    let body = w.blocks.len();
     w.blocks.append(&mut w.notes);
 
     let changes = offsets(&w.blocks, std::mem::take(&mut w.changes).finish());
     let mut extras = w.extras;
     extras.comments = offsets(&w.blocks, extras.comments);
     extras.merges = offsets(&w.blocks, extras.merges);
+    if !extras.breaks.is_empty() {
+        extras.breaks.push(((), Some(body)));
+        extras.breaks = offsets(&w.blocks, extras.breaks);
+    }
     Ok((
         (
             settle(&join_blocks(&w.blocks)).trim().to_string(),

@@ -159,3 +159,41 @@ fn rtf_chunks_say_which_pages() {
     assert_eq!(format!("{from_json:?}"), format!("{from_file:?}"));
     assert_eq!(from_file.last().unwrap().metadata["page_start"], 2);
 }
+
+/// An `.odt` file's pages: its saved soft breaks and its break styles.
+#[test]
+fn odt_chunks_say_which_pages() {
+    let p = |style: &str, t: &str| format!("<text:p text:style-name=\"{style}\">{t}</text:p>");
+    let body = p("S", "First one.")
+        + &p(
+            "S",
+            "Second starts here <text:soft-page-break/>and runs on.",
+        )
+        + &p("S", "Third one.")
+        + &p("B", "Fourth one.")
+        + &p("S", "<text:soft-page-break/>Fifth one.");
+    let content = format!(
+        "<office:document-content xmlns:office=\"o\" xmlns:text=\"t\" xmlns:style=\"s\" \
+         xmlns:fo=\"f\"><office:automatic-styles><style:style style:name=\"B\" \
+         style:family=\"paragraph\"><style:paragraph-properties fo:break-before=\"page\"/>\
+         </style:style></office:automatic-styles><office:body><office:text>{body}\
+         </office:text></office:body></office:document-content>"
+    );
+    let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zw.start_file("mimetype", SimpleFileOptions::default())
+        .unwrap();
+    write!(zw, "application/vnd.oasis.opendocument.text").unwrap();
+    zw.start_file("content.xml", SimpleFileOptions::default())
+        .unwrap();
+    zw.write_all(content.as_bytes()).unwrap();
+    let data = zw.finish().unwrap().into_inner();
+    let chunks = chunks_rs::get_chunks_from_bytes(&data, "a.odt", "sentence", 3, 1, 1, 15).unwrap();
+    let pages: Vec<_> = chunks
+        .iter()
+        .map(|c| c.metadata["page_start"].as_u64().unwrap())
+        .collect();
+    assert_eq!(pages, [1, 1, 2, 3, 4], "{chunks:?}");
+    let json = chunks_rs::get_json_from_bytes(&data, "a.odt").unwrap();
+    let from_json = chunks_rs::chunk_document(&json, "sentence", 3, 1, 1, 15).unwrap();
+    assert_eq!(format!("{from_json:?}"), format!("{chunks:?}"));
+}

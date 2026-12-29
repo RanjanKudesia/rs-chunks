@@ -1,5 +1,6 @@
 //! `.odt` / `.odp` OpenDocument chunking (markdown pipeline, with images).
 
+mod breaks;
 mod changes;
 pub mod container;
 mod extras;
@@ -11,6 +12,8 @@ use crate::document::{Annotations, Comment, Document, HeaderFooter};
 use crate::error::{ChunkError, Result};
 use crate::formats::docx;
 use crate::formats::md::common::{decode_body, MdBlockType};
+use crate::formats::md::origins::ink;
+use crate::formats::pdf;
 use crate::formats::pipeline::{self, Loaded};
 use crate::options::ChunkOptions;
 use crate::shared::{cover, widen};
@@ -73,7 +76,17 @@ fn chunk_loaded(
         paragraphs_per_page,
     )?;
     stamp_running(&mut chunks, mode, &file.annotations);
-    Ok(chunks)
+    Ok(paged(chunks, &file.loaded, &file.breaks))
+}
+
+/// Name each chunk's pages, as a PDF's chunks do, where the file has breaks.
+fn paged(chunks: Vec<Chunk>, loaded: &Loaded, (breaks, end): &(Vec<usize>, usize)) -> Vec<Chunk> {
+    if breaks.is_empty() {
+        return chunks;
+    }
+    let mut doc = crate::formats::pipeline_json::document("odt", loaded, &[]);
+    crate::formats::pipeline_json::set_pages(&mut doc, &loaded.markdown, breaks, *end);
+    pdf::paged(chunks, &pdf::lower::pages(&doc))
 }
 
 /// The header and footer go where DOCX puts them: in the structural chunks'
@@ -254,6 +267,9 @@ struct File {
     changes: At<crate::document::Revision>,
     comments: At<Comment>,
     merges: At<Vec<table::Merge>>,
+    /// Where pages break and where the body ends, in the markdown's
+    /// non-whitespace characters.
+    breaks: (Vec<usize>, usize),
     /// Headers, footers and comments.
     annotations: Annotations,
 }
@@ -261,17 +277,23 @@ struct File {
 fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
     let kind = kind_for(filename)?;
     let mut container = load_container(bytes, kind).map_err(ChunkError::Parse)?;
-    let ((markdown, slide_count, changes), found) =
-        text::walk(&container.content_xml, kind, &container.image_names)
-            .map_err(ChunkError::Parse)?;
+    let styles = container::part(bytes, "styles.xml").unwrap_or_default();
+    let ((markdown, slide_count, changes), found) = text::walk(
+        &container.content_xml,
+        kind,
+        &container.image_names,
+        &styles,
+    )
+    .map_err(ChunkError::Parse)?;
+    let inked = |at: Option<usize>| at.and_then(|at| markdown.get(..at)).map_or(usize::MAX, ink);
+    let mut breaks: Vec<usize> = found.breaks.iter().map(|(_, at)| inked(*at)).collect();
+    let end = breaks.pop().unwrap_or(usize::MAX);
     for image in found.images {
         if !container.images.iter().any(|(n, _)| *n == image.0) {
             container.images.push(image);
         }
     }
-    let (mut headers, mut footers) = container::part(bytes, "styles.xml")
-        .map(|x| extras::master_text(&x))
-        .unwrap_or_default();
+    let (mut headers, mut footers) = extras::master_text(&styles);
     let declared = |text| HeaderFooter {
         kind: "default".into(),
         section: None,
@@ -313,6 +335,7 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
         changes,
         comments: found.comments,
         merges: found.merges,
+        breaks: (breaks, end),
         annotations,
     })
 }
@@ -395,7 +418,7 @@ pub fn chunk_with_images_from_bytes(
         paragraphs_per_page,
     )?;
     stamp_running(&mut chunks, mode, &file.annotations);
-    Ok((chunks, images))
+    Ok((paged(chunks, &file.loaded, &file.breaks), images))
 }
 
 pub fn to_markdown_with_images_from_bytes(
@@ -436,9 +459,11 @@ pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::docu
         changes,
         comments,
         merges,
+        breaks: (breaks, end),
         annotations,
     } = load_tracked(data, filename)?;
     let mut doc = crate::formats::pipeline_json::document("odt", &loaded, &[]);
+    crate::formats::pipeline_json::set_pages(&mut doc, &loaded.markdown, &breaks, end);
     doc.annotations.headers = annotations.headers;
     doc.annotations.footers = annotations.footers;
     // Where each block starts in the markdown, its sources joined.
@@ -534,5 +559,5 @@ pub fn chunk_document(
         paragraphs_per_page,
     )?;
     stamp_running(&mut chunks, mode, &doc.annotations);
-    Ok(chunks)
+    Ok(pdf::paged(chunks, &pdf::lower::pages(doc)))
 }

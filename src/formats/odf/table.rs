@@ -51,6 +51,10 @@ pub(super) struct TableState {
 }
 
 impl TableState {
+    pub fn has_rows(&self) -> bool {
+        !self.rows.is_empty()
+    }
+
     pub fn start_row(&mut self, repeat: usize) {
         self.current_row.clear();
         self.spans.clear();
