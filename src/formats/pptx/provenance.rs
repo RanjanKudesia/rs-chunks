@@ -12,7 +12,6 @@ use super::common::{ChunkRecordInput, ContentType};
 use super::slide_walk::Item;
 use super::source::Source;
 
-/// A slide's text without whitespace, and where each block's run of it ends.
 /// The blocks that hold the text of a hidden shape.
 fn hidden_blocks(src: &Source, owners: &[super::json::Owners]) -> HashSet<usize> {
     let mut out = HashSet::new();
@@ -31,6 +30,7 @@ fn hidden_blocks(src: &Source, owners: &[super::json::Owners]) -> HashSet<usize>
     out
 }
 
+/// A slide's text without whitespace, and where each block's run of it ends.
 #[derive(Default)]
 struct SlideText {
     number: u64,
