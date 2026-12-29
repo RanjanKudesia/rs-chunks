@@ -47,6 +47,7 @@ impl ChunkRecord {
     }
 
     fn with_blocks(mut self, mut blocks: Vec<usize>) -> Self {
+        blocks.retain(|&id| id != super::context::NO_BLOCK);
         blocks.sort_unstable();
         blocks.dedup();
         self.blocks = blocks;

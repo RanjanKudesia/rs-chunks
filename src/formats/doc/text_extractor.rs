@@ -12,6 +12,8 @@ pub enum ParagraphType {
     PageBreak,
 }
 
+pub(crate) const NOTES_LABEL: &str = "[Notes]\n";
+
 #[derive(Debug, Clone)]
 pub struct DocParagraph {
     pub content: String,
@@ -39,9 +41,24 @@ pub struct DocParagraph {
     /// `content` pads them). Set only on a `Table` paragraph; the structured
     /// JSON is built from it.
     pub table_rows: Option<Vec<Vec<String>>>,
+    /// A slide's speaker notes (`.ppt`): `content` carries the `[Notes]` label
+    /// `.pptx` chunks use, and no JSON block holds it (`annotations.slides`).
+    pub notes: bool,
 }
 
 impl DocParagraph {
+    /// A slide's speaker notes, one line per paragraph.
+    pub fn notes(text: &str, page_index: Option<usize>) -> Self {
+        DocParagraph {
+            notes: true,
+            ..Self::plain(
+                format!("{NOTES_LABEL}{text}"),
+                ParagraphType::Normal,
+                page_index,
+            )
+        }
+    }
+
     /// A plain paragraph carrying no `.doc`-specific structure — the shape
     /// `.ppt` and the markdown image interleaver build.
     pub fn plain(
@@ -62,6 +79,7 @@ impl DocParagraph {
             block: None,
             table: None,
             table_rows: None,
+            notes: false,
         }
     }
 }
@@ -218,6 +236,7 @@ pub fn extract_paragraphs_indexed(
                         block: None,
                         table: Some(shape),
                         table_rows: Some(table.rows.clone()),
+                        notes: false,
                     },
                 ));
             }
@@ -328,6 +347,7 @@ fn classify_paragraph(
         block: None,
         table: None,
         table_rows: None,
+        notes: false,
     })
 }
 

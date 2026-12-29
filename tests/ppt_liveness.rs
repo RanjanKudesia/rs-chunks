@@ -71,3 +71,103 @@ fn single_save_guards_are_unchanged() {
     assert_eq!(total_slides("poi_customGeo.ppt"), 48);
     assert_eq!(total_slides("poi_br_tvcamboriu_pensar.ppt"), 14);
 }
+
+// -- built in memory: a deck of two live slides and one deleted one ---------
+
+fn record(ver_inst: u16, kind: u16, body: &[u8]) -> Vec<u8> {
+    let mut out = ver_inst.to_le_bytes().to_vec();
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+fn words(values: &[u32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn text(s: &str) -> Vec<u8> {
+    record(0, 0x0FA8, s.as_bytes())
+}
+
+/// Slide 1 has no outline text, only a text box; slide 2 has a title in the
+/// outline, two text boxes with the same words and speaker notes. A third
+/// slide was deleted: its container is still in the stream.
+fn deck() -> Vec<u8> {
+    let slide = |notes_id: u32, boxes: &[&str]| {
+        let mut body = record(2, 0x03EF, &words(&[0, 0, 0, 0, notes_id, 0]));
+        boxes.iter().for_each(|b| body.extend(text(b)));
+        record(0xF, 0x03EE, &body)
+    };
+    let persist = |id: u32, slide_id: u32| record(0, 0x03F3, &words(&[id, 0, 0, slide_id, 0]));
+    let title = record(0, 0x0F9F, &words(&[0]));
+    let slides = [persist(2, 256), persist(3, 257), title, text("Outline title")].concat();
+    let document = record(
+        0xF,
+        0x03E8,
+        &[
+            record(0x0F, 0x0FF0, &slides),
+            record(0x2F, 0x0FF0, &persist(5, 900)),
+        ]
+        .concat(),
+    );
+    let containers = [
+        document,
+        slide(0, &["Box on the first slide"]),
+        slide(900, &["Same words", "Same words"]),
+        slide(0, &["Deleted slide text"]),
+        record(0xF, 0x03F0, &text("Say this aloud\rand this")),
+    ];
+    let mut stream = Vec::new();
+    let mut offsets = Vec::new();
+    for c in containers {
+        offsets.push(stream.len() as u32);
+        stream.extend(c);
+    }
+    // Persist ids 1, 2, 3, 5; the deleted slide (id 4) is not listed.
+    let mut dir = words(&[(3 << 20) | 1, offsets[0], offsets[1], offsets[2]]);
+    dir.extend(words(&[(1 << 20) | 5, offsets[4]]));
+    let dir_at = stream.len() as u32;
+    stream.extend(record(0, 0x1772, &dir));
+    let edit_at = stream.len() as u32;
+    stream.extend(record(0, 0x0FF5, &words(&[0, 0, 0, dir_at, 1, 0, 0])));
+
+    let user = record(0, 0x0FF6, &words(&[20, 0xE391_C05F, edit_at]));
+    let mut file = cfb::CompoundFile::create(std::io::Cursor::new(Vec::new())).unwrap();
+    for (name, bytes) in [("/PowerPoint Document", stream), ("/Current User", user)] {
+        std::io::Write::write_all(&mut file.create_stream(name).unwrap(), &bytes).unwrap();
+    }
+    file.flush().unwrap();
+    file.into_inner().into_inner()
+}
+
+#[test]
+fn every_shape_and_note_lands_on_its_own_slide() {
+    let data = deck();
+    let md = ppt::to_markdown_from_bytes(&data).unwrap();
+    assert_eq!(
+        md,
+        "Box on the first slide\n\n\n\n---\n\n\n\n## Outline title\n\nSame words\n\n\
+         Same words\n\n> **Notes:** Say this aloud and this"
+    );
+    assert_eq!(ppt::to_markdown_with_images_from_bytes(&data).unwrap().0, md);
+
+    let chunks = ppt::chunk_from_bytes(&data, "d.ppt", "page_aware", 3, 1, 5, 3).unwrap();
+    assert_eq!(chunks.len(), 2);
+    assert_eq!(chunks[1].metadata["slide_number"], 2);
+    assert!(chunks[1].content.ends_with("[Notes]\nSay this aloud\nand this"));
+
+    let doc = ppt::to_document_from_bytes(&data, "d.ppt").unwrap();
+    assert_eq!(
+        doc.annotations.slides[1].notes.as_deref(),
+        Some("Say this aloud\nand this")
+    );
+    for mode in ["structural", "section", "semantic", "sentence", "sliding_window"] {
+        let of = |c: Vec<chunks_rs::chunk::Chunk>| {
+            c.into_iter().map(|c| (c.content, c.metadata)).collect::<Vec<_>>()
+        };
+        let file = of(ppt::chunk_from_bytes(&data, "d.ppt", mode, 3, 1, 5, 3).unwrap());
+        assert!(!format!("{file:?}").contains("Deleted"));
+        assert_eq!(file, of(ppt::chunk_document(&doc, mode, 3, 1, 5, 3).unwrap()), "{mode}");
+    }
+}
