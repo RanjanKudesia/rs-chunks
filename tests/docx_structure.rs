@@ -789,3 +789,68 @@ fn a_bare_shape_gives_no_placeholder() {
     let shapes: Vec<_> = shapes.filter(|b| b["shape"] == true).collect();
     assert_eq!(shapes.len(), 2, "{json}");
 }
+
+/// A header too long to copy into every chunk says it was cut.
+#[test]
+fn a_cut_header_is_marked() {
+    let long = "header ".repeat(4000);
+    let header = format!("<w:hdr xmlns:w=\"w\"><w:p><w:r><w:t>{long}</w:t></w:r></w:p></w:hdr>");
+    let body = "<w:p><w:r><w:t>Body words.</w:t></w:r></w:p>\
+                <w:sectPr><w:headerReference w:type=\"default\" r:id=\"h\"/></w:sectPr>";
+    let document =
+        format!("<w:document xmlns:w=\"w\" xmlns:r=\"r\"><w:body>{body}</w:body></w:document>");
+    let rels = "<Relationships><Relationship Id=\"h\" Target=\"header1.xml\" \
+                Type=\"header\"/></Relationships>";
+    let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, text) in [
+        ("word/document.xml", document.as_str()),
+        ("word/_rels/document.xml.rels", rels),
+        ("word/header1.xml", header.as_str()),
+    ] {
+        zw.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zw, text.as_bytes()).unwrap();
+    }
+    let data = zw.finish().unwrap().into_inner();
+    let chunks = chunks_rs::get_chunks_from_bytes(&data, "a.docx", "default", 3, 1, 3, 15).unwrap();
+    for c in &chunks {
+        assert_eq!(c.metadata["metadata_truncated"], true, "{:?}", c.metadata);
+    }
+    let shown = chunks[0].metadata["document_metadata"]["header_text"]
+        .as_str()
+        .unwrap();
+    assert!(shown.len() < 16_500 && shown.ends_with(" [\u{2026}]"));
+}
+
+/// Copies of a note stop; a chunk left without one says so.
+#[test]
+fn a_dropped_note_copy_is_marked() {
+    let note = "word ".repeat(200_000);
+    let notes = format!(
+        "<w:footnotes xmlns:w=\"w\"><w:footnote w:id=\"1\"><w:p><w:r><w:t>{note}</w:t></w:r>\
+         </w:p></w:footnote></w:footnotes>"
+    );
+    let body = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell.</w:t></w:r><w:r>\
+                <w:footnoteReference w:id=\"1\"/></w:r></w:p></w:tc></w:tr></w:tbl>"
+        .repeat(20);
+    let document = format!("<w:document xmlns:w=\"w\"><w:body>{body}</w:body></w:document>");
+    let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, text) in [
+        ("word/document.xml", document.as_str()),
+        ("word/footnotes.xml", notes.as_str()),
+    ] {
+        zw.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        std::io::Write::write_all(&mut zw, text.as_bytes()).unwrap();
+    }
+    let data = zw.finish().unwrap().into_inner();
+    let chunks = chunks_rs::get_chunks_from_bytes(&data, "a.docx", "default", 3, 1, 3, 15).unwrap();
+    let cut: Vec<_> = chunks
+        .iter()
+        .filter(|c| c.metadata["metadata_truncated"] == true)
+        .collect();
+    assert!(!cut.is_empty() && cut.len() < chunks.len());
+    assert!(cut
+        .iter()
+        .all(|c| c.metadata["footnotes"].as_array().unwrap().is_empty()));
+}

@@ -99,9 +99,12 @@ fn stamp_running(chunks: &mut [Chunk], mode: &str, a: &Annotations) {
         let Some(text) = parts.iter().find(|h| h.kind == "default" && !h.unused) else {
             continue;
         };
-        let text = docx::cut_running(text.text.clone());
+        let (text, cut) = docx::cut_running(text.text.clone());
         for c in chunks.iter_mut() {
             c.metadata[key] = serde_json::json!(text);
+            if cut {
+                c.metadata["metadata_truncated"] = true.into();
+            }
         }
     }
 }
