@@ -703,6 +703,8 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
     // still win: this flushes before one starts and resumes after it ends, so
     // nesting and document order are unchanged.
     let mut loose = String::new();
+    // Whether some of it was in `<code>`, where marks alone are not noise.
+    let mut loose_code = false;
     // Images met after some of the loose text: they follow its paragraph.
     let mut pending: Vec<HtmlBlock> = Vec::new();
     let mut open: Vec<Open> = Vec::new();
@@ -711,9 +713,10 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
 
     macro_rules! flush_loose {
         () => {
+            let code = std::mem::take(&mut loose_code);
             if !loose.trim().is_empty() {
                 let text = normalize_inline_text(&strip_tags(&loose, |_| true));
-                if !text.is_empty() && !is_noise_text(&text) {
+                if !text.is_empty() && (code || !is_noise_text(&text)) {
                     blocks.push(HtmlBlock {
                         block_type: HtmlBlockType::Paragraph,
                         content: text,
@@ -797,6 +800,7 @@ pub fn parse_html_blocks(html: &str) -> Vec<HtmlBlock> {
             i = tag.end;
             continue;
         }
+        loose_code |= tag.name == "code";
         let block_type = tag_to_block_type(&tag.name);
         let (own, sectioning) = region_of(&html[i..tag.end], &tag.name, &open);
         // `<main>` is content by definition, even after a `<nav>` left open.
@@ -925,7 +929,9 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
             } else {
                 normalize_inline_text(&strip_tags(&inner, |_| true))
             };
-            if text.is_empty() || is_noise_text(&text) {
+            // A definition is a list item: marks alone are its text.
+            let marks = matches!(tag, "dd" | "dt") || holds_code(&inner);
+            if text.is_empty() || !marks && is_noise_text(&text) {
                 None
             } else {
                 Some(text)
@@ -974,6 +980,11 @@ pub fn extract_block_content(raw: &str, tag: &str, block_type: HtmlBlockType) ->
         HtmlBlockType::Table => render_table_with(raw, "\n", 0, None),
         HtmlBlockType::Image => None,
     }
+}
+
+fn holds_code(html: &str) -> bool {
+    html.match_indices('<')
+        .any(|(at, _)| parse_tag_at(html, at).is_some_and(|t| t.name == "code"))
 }
 
 /// The deepest list level told apart; deeper items are shown at it.

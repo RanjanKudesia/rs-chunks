@@ -431,3 +431,17 @@ fn named_references_of_html4_decode_once() {
     );
     assert_eq!(got, "éΑϑ♥ café ©2010 &eacute; &x &alpha x &nosuch;");
 }
+
+#[test]
+fn marks_that_are_a_definition_or_code_are_text() {
+    let text = text_of(
+        "loose_marks.html",
+        "<dl><dt>times</dt><dd>*</dd></dl><h2>a</h2><p><code>**</code></p>\
+         <h2>b</h2><div><code>==</code></div><h2>c</h2><p>-----</p>",
+    );
+    for kept in ["*", "**", "=="] {
+        assert!(text.lines().any(|l| l == kept), "{kept:?} in {text:?}");
+    }
+    // A drawn line on its own still goes.
+    assert!(!text.contains("-----"), "{text:?}");
+}
