@@ -563,6 +563,19 @@ pub(crate) fn literal(s: &str) -> String {
     }
 }
 
+/// [`literal`] for a cell of plain data: only what a reader would not show is
+/// escaped, a `<` that opens a tag and a backslash before punctuation.
+pub(crate) fn literal_cell(s: &str) -> Cow<'_, str> {
+    if !s.contains(['<', '\\']) {
+        return Cow::Borrowed(s);
+    }
+    let marked = s.chars().map(|c| match c {
+        '<' | '\\' => mark_char(c),
+        _ => c,
+    });
+    settle(&marked.collect::<String>()).into()
+}
+
 /// Text that starts a line, kept from opening a block there: what would read
 /// as a heading, quote, list, table, fence or rule gets a backslash. Works on
 /// [`mark`]ed text too.

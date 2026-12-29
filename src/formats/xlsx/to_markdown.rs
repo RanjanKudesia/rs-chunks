@@ -1,7 +1,10 @@
+use crate::formats::md::inline::literal_cell;
 use calamine::Data;
 
 fn escape_md_cell(s: &str) -> String {
-    s.replace('|', "\\|").replace(['\n', '\r'], " ")
+    literal_cell(s)
+        .replace('|', "\\|")
+        .replace(['\n', '\r'], " ")
 }
 
 /// One sheet as a Markdown table, written straight from the grid: a `String`
@@ -23,7 +26,7 @@ fn sheet_markdown(sheet_name: &str, rows: &[&[Data]]) -> String {
 
     let mut out = format!("## {}\n\n", sheet_name);
     if !title.text.is_empty() {
-        out.push_str(&title.text);
+        out.push_str(&literal_cell(&title.text));
         out.push_str("\n\n");
     }
     for (r, row) in rows.iter().enumerate() {

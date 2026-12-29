@@ -72,3 +72,16 @@ fn unnamed_columns_are_named_by_the_sheet() {
         }
     }
 }
+
+/// Markdown escapes what a reader would not show, and chunks are as written.
+#[test]
+fn markdown_keeps_a_tag_in_a_cell() {
+    let data = b"name,note\n<b>x</b>,a < b \\| c <ann@example.com>\n";
+    let md = chunks_rs::dispatch::get_markdown_from_bytes(data, "f.csv").unwrap();
+    assert!(
+        md.contains(r"| \<b>x\</b> | a < b \\\| c <ann@example.com> |"),
+        "{md}"
+    );
+    let read = chunks_rs::dispatch::get_chunks_from_bytes(data, "f.csv", "default", 3, 1, 3, 5);
+    assert!(read.unwrap()[0].content.contains("name: <b>x</b>"));
+}
