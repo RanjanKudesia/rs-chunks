@@ -370,7 +370,7 @@ impl Builder {
                 items.push(ListItem {
                     level: p.level as u32,
                     text,
-                    marker: None,
+                    marker: p.marker.clone(),
                     spans,
                     common,
                 });

@@ -17,6 +17,8 @@ pub(super) struct SlideBlock {
     pub(super) level: u8,
     /// True = ordered/numbered list, false = bullet (for ListItem).
     pub(super) is_numbered: bool,
+    /// The item's count, where the slide numbers it.
+    pub(super) number: Option<u32>,
     /// Table rows: outer = rows, inner = cells (for Table).
     pub(super) table_rows: Vec<Vec<String>>,
     /// Relationship id from `<a:blip r:embed="rIdN"/>` for image blocks.
@@ -30,6 +32,7 @@ impl SlideBlock {
             text,
             level: 0,
             is_numbered: false,
+            number: None,
             table_rows: Vec::new(),
             image_rid: None,
         }
@@ -41,6 +44,7 @@ impl SlideBlock {
             text,
             level,
             is_numbered,
+            number: None,
             table_rows: Vec::new(),
             image_rid: None,
         }
@@ -52,6 +56,7 @@ impl SlideBlock {
             text: String::new(),
             level: 0,
             is_numbered: false,
+            number: None,
             table_rows: rows,
             image_rid: None,
         }
@@ -67,6 +72,7 @@ impl SlideBlock {
             text,
             level: 0,
             is_numbered: false,
+            number: None,
             table_rows: Vec::new(),
             image_rid: rid,
         }

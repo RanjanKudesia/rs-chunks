@@ -488,8 +488,9 @@ const LITERALS: [(char, char); 7] = [
 /// `s`, for writing into Markdown that [`settle`] finishes: its special
 /// characters are text, not markup.
 pub(crate) fn mark(s: &str) -> Cow<'_, str> {
+    let s = crate::list_number::own_text(s);
     if !s.contains(LITERALS.map(|l| l.0)) {
-        return Cow::Borrowed(s);
+        return s;
     }
     s.chars().map(mark_char).collect::<String>().into()
 }

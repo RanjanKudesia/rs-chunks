@@ -84,11 +84,26 @@ fn should_split_at(text: &str, punct_idx: usize) -> bool {
         if ends_with_title_abbreviation(prefix)
             || ends_with_numeric_marker(prefix)
             || ends_with_initials(prefix)
+            || is_line_number(prefix)
         {
             return false;
         }
     }
     true
+}
+
+/// `a.` or `iv.` at the start of a line: the number of what follows, unless a
+/// wrapped sentence ends there, as in `the variable\np. It`.
+fn is_line_number(prefix: &str) -> bool {
+    let number = |s: &str| crate::list_number::printed(s).is_some();
+    let (above, line) = prefix.rsplit_once('\n').unwrap_or(("", prefix));
+    if line.len() > 40 || !number(line.trim_start()) {
+        return false;
+    }
+    let above = above.rsplit('\n').next().unwrap_or("").trim();
+    above.is_empty()
+        || above.ends_with(['.', '!', '?', ':', ';'])
+        || above.split(' ').next().is_some_and(number)
 }
 
 /// Each sentence with its whitespace collapsed, and what joins it to the one

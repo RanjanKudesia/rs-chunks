@@ -906,17 +906,25 @@ pub fn strip_block_content(text: &str, strip_bullets: bool) -> String {
         // rendered as indented bullets and the structure is the meaning.
         // Bullet markers are still stripped — the indent alone carries the
         // hierarchy, without putting Markdown syntax back into the content.
-        let wrapped = strip_bullets && !out.is_empty() && !is_list_item_line(line);
+        let wrapped = strip_bullets
+            && !out.is_empty()
+            && !is_list_item_line(line)
+            && crate::list_number::split_mark(line).is_none();
         let mut l = line.trim_start();
         while l.starts_with('>') {
             l = l.trim_start_matches('>').trim_start();
         }
-        let (number, l) = if strip_bullets {
-            (ordered_marker(l), strip_list_prefix(l))
-        } else {
-            (None, l)
+        // A number the format counted stands for the list marker.
+        let given = strip_bullets
+            .then(|| crate::list_number::split_mark(l))
+            .flatten();
+        let (number, l) = match given {
+            Some((_, number, text)) => (Some(number), text.into()),
+            None if strip_bullets => (ordered_marker(l), strip_list_prefix(l).into()),
+            // A list line read as prose keeps the number it was written with.
+            None => (None, crate::list_number::unnumbered(l)),
         };
-        let body = strip_inline(l);
+        let body = strip_inline(&l);
         let body = body.trim();
         if body.is_empty() {
             continue;

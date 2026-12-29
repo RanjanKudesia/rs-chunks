@@ -6,6 +6,8 @@ use super::slide_model::ContentType;
 // ── Text classification ───────────────────────────────────────────────────────
 
 pub fn classify_chunk(text: &str) -> ContentType {
+    // A list number is no word of the text.
+    let text = &*crate::list_number::unnumbered(text);
     if text.is_empty() {
         return ContentType::PlainParagraph;
     }

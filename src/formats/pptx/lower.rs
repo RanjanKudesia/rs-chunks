@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 use crate::document::{Block, Document, Row, Span};
+use crate::list_number::own_text;
 
 use super::json::Owners;
 use super::slide_walk::{Cell, Item, Para, Run, Walked};
@@ -91,7 +92,7 @@ fn any_hidden(spans: &[Span]) -> bool {
 fn plain_para(text: &str) -> Para {
     Para {
         runs: vec![Run {
-            text: text.into(),
+            text: own_text(text).into_owned(),
             ..Run::default()
         }],
         ..Para::default()
@@ -102,7 +103,7 @@ fn plain_para(text: &str) -> Para {
 fn runs(text: &str, spans: &[Span], links: &mut HashMap<String, String>) -> Vec<Run> {
     if spans.is_empty() {
         return vec![Run {
-            text: text.into(),
+            text: own_text(text).into_owned(),
             ..Run::default()
         }];
     }
@@ -115,7 +116,7 @@ fn runs(text: &str, spans: &[Span], links: &mut HashMap<String, String>) -> Vec<
                 id
             });
             Run {
-                text: s.text.clone(),
+                text: own_text(&s.text).into_owned(),
                 bold: s.bold,
                 italic: s.italic,
                 link_rid,
@@ -181,10 +182,17 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                 push_para(p, any_hidden(spans), &mut shape, &mut w);
             }
             Block::List { ordered, items, .. } => {
+                let mut values = crate::formats::md::list::MarkerValues::default();
                 for it in items {
+                    let marker = it.marker.clone().filter(|_| *ordered);
+                    let level = it.level.min(u8::MAX as u32) as u8;
+                    let number = marker.as_deref().and_then(|m| values.read(level, m));
                     let p = Para {
+                        marker,
+                        number,
+                        auto: None,
                         runs: runs(&it.text, &it.spans, &mut links),
-                        level: it.level.min(u8::MAX as u32) as u8,
+                        level,
                         has_bullet: true,
                         numbered: *ordered,
                         explicit_none: false,

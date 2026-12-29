@@ -29,6 +29,8 @@ pub struct RtfDoc {
     /// Non-whitespace characters of `text` before each new page.
     breaks: Vec<usize>,
     body_end: usize,
+    /// `text` with its list numbers marked, where it has any.
+    marked: Option<String>,
 }
 
 #[derive(Clone)]
@@ -106,7 +108,7 @@ fn end_note(ctx: &mut Ctx) {
     let Some(n) = ctx.note.take() else {
         return;
     };
-    let (text, _) = std::mem::replace(&mut ctx.out, n.body).finish();
+    let (text, ..) = std::mem::replace(&mut ctx.out, n.body).finish();
     ctx.listtext = n.listtext;
     ctx.heading_level = n.heading_level;
     (ctx.row_open, ctx.row_cells, ctx.table_rows) = n.row;
@@ -140,6 +142,7 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
         title: extract_title(bytes, default_enc),
         author: extract_author(bytes, default_enc),
         text: String::new(),
+        marked: None,
         breaks: Vec::new(),
         body_end: 0,
     };
@@ -272,11 +275,14 @@ pub fn extract(bytes: &[u8]) -> RtfDoc {
     let top = stack.last().unwrap().clone();
     flush_raw(&mut raw, &top, &mut ctx);
     end_note(&mut ctx);
-    (doc.text, doc.breaks) = ctx.out.finish();
+    (doc.text, doc.marked, doc.breaks) = ctx.out.finish();
     doc.body_end = ink(&doc.text);
     if !ctx.notes.is_empty() {
-        doc.text.push_str("\n\n");
-        doc.text.push_str(&ctx.notes.join("\n"));
+        let notes = format!("\n\n{}", ctx.notes.join("\n"));
+        doc.text.push_str(&notes);
+        if let Some(marked) = &mut doc.marked {
+            marked.push_str(&notes);
+        }
     }
     doc
 }
@@ -418,11 +424,11 @@ fn hyperlink_target(args: &str) -> Option<String> {
 
 /// Close a `\listtext` group: its glyph becomes a markdown marker.
 fn end_listtext(ctx: &mut Ctx) {
-    let marker = marker_for(&ctx.listtext);
+    let (marker, number) = marker_for(&ctx.listtext);
     ctx.listtext.clear();
     // A heading prefix already queued for this paragraph wins over a marker.
     if !ctx.out.has_line_prefix() {
-        ctx.out.set_line_prefix(marker);
+        ctx.out.set_item_prefix(marker, number);
     }
 }
 
@@ -804,6 +810,15 @@ impl RtfDoc {
 
 /// Assemble the extracted document into markdown for the Markdown chunker.
 pub fn to_markdown(doc: &RtfDoc) -> String {
+    assemble(doc, &doc.text)
+}
+
+/// The markdown the chunk modes read, where it differs: list numbers marked.
+pub(crate) fn marked_markdown(doc: &RtfDoc) -> Option<String> {
+    Some(assemble(doc, doc.marked.as_deref()?))
+}
+
+fn assemble(doc: &RtfDoc, text: &str) -> String {
     let mut out = String::new();
     if let Some(title) = &doc.title {
         if !title.trim().is_empty() {
@@ -813,6 +828,6 @@ pub fn to_markdown(doc: &RtfDoc) -> String {
             ));
         }
     }
-    out.push_str(&doc.text);
+    out.push_str(text);
     out.trim().to_string()
 }

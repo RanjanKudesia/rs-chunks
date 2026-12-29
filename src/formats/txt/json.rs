@@ -8,11 +8,29 @@
 //! text, and `lower` gives back the file's chunks and markdown exactly.
 
 use crate::document::{Block, Cell, Common, Document, ListItem, Row, SCHEMA};
-use crate::formats::md::common::list_items;
+use crate::formats::md::common::{is_list_item_line, list_items, strip_list_prefix};
 
 use super::common::{
     classify_blocks, extract_heading_text, heading_level_txt, split_blocks, ContentType,
 };
+
+/// The number of each item `list_items` cuts from `source`: what it took off
+/// the item's line, when that is a number.
+fn numbers(source: &str) -> impl Iterator<Item = Option<String>> + '_ {
+    let starts = source
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .enumerate()
+        .filter(|&(i, l)| i == 0 || is_list_item_line(l));
+    starts.map(|(_, line)| {
+        let line = line.trim();
+        let text = strip_list_prefix(line);
+        let number = line[..line.len() - text.len()].trim_end();
+        number
+            .starts_with(|c: char| c.is_ascii_digit())
+            .then(|| number.to_string())
+    })
+}
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
     let text = crate::text_encoding::decode_text(bytes).0;
@@ -61,10 +79,11 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
                 // `content` lost its first line's indent; the source has it.
                 items: list_items(source.lines())
                     .into_iter()
-                    .map(|(level, lines)| ListItem {
+                    .zip(numbers(&source))
+                    .map(|((level, lines), marker)| ListItem {
                         level,
                         text: lines.join(" "),
-                        marker: None,
+                        marker,
                         spans: Vec::new(),
                         common: common(None),
                     })

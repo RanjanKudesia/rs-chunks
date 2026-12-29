@@ -26,7 +26,10 @@ pub(super) fn content_of(w: &Walked) -> SlideContent {
             } => {
                 let combined = paras
                     .iter()
-                    .map(|p| p.plain())
+                    .map(|p| match &p.marker {
+                        Some(n) => crate::list_number::mark(n, &p.plain()),
+                        None => p.plain(),
+                    })
                     .collect::<Vec<_>>()
                     .join("\n")
                     .trim()
