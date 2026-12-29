@@ -286,7 +286,7 @@ fn build_row_group_chunk(
             "row_end": row_end,
             "row_count": rows.len(),
             "col_count": headers.len(),
-            "header_row": crate::shared::header_row(&headers),
+            "header_row": crate::shared::header_row(headers),
             "has_header": has_header,
             "delimiter_detected": char::from(delimiter).to_string(),
             "encoding": encoding.to_ascii_lowercase(),
