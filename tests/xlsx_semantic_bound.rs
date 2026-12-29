@@ -1,6 +1,6 @@
 //! Spreadsheet `semantic` chunks must respect the documented 1,500-character cap.
 //!
-//! Regression test for TECH_DEBT T1. `formats/xlsx/semantic.rs` grouped rows by
+//! Regression test: `formats/xlsx/semantic.rs` grouped rows by
 //! detected category and emitted **one chunk per group with no upper bound at
 //! all** — every other semantic chunker (txt, html, pptx, docx) applies
 //! `MAX_SEMANTIC_CHARS`, and this one did not. An external 335-file sweep found

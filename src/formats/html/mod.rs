@@ -81,7 +81,7 @@ fn build_records(
 }
 
 /// What every HTML mode and the markdown read: the text decoded, comments
-/// removed, parsed into blocks. Blank text has none (TECH_DEBT T6).
+/// removed, parsed into blocks. Blank text has none.
 pub(crate) fn blocks_of(bytes: &[u8]) -> Vec<common::HtmlBlock> {
     let text = decode_html(bytes);
     if text.trim().is_empty() {
@@ -339,7 +339,7 @@ pub fn chunk_with_images(
 pub fn to_markdown(file_path: &str) -> Result<String> {
     ensure_html(file_path)?;
     // Read bytes, not a String: `read_to_string` rejects any document that is
-    // not UTF-8, which is how a windows-1251 page became an `io::Error` (C7).
+    // not UTF-8, which is how a windows-1251 page became an `io::Error`.
     let bytes = fs::read(file_path).map_err(ChunkError::Io)?;
     Ok(html_to_markdown_str(&decode_html(&bytes)))
 }

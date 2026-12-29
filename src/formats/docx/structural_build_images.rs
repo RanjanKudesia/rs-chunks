@@ -277,7 +277,7 @@ pub(super) fn build_chunks_from_elements_with_images(
                     // heading lost that text entirely when `list_images=True`,
                     // so the text chunks differed from the `list_images=False`
                     // path — the very invariant
-                    // `test_text_chunk_quality_unchanged` asserts (TECH_DEBT L5).
+                    // `test_text_chunk_quality_unchanged` asserts.
                     outside_short_parts.push(element.clone());
                     if outside_short_first_page.is_none() {
                         outside_short_first_page = element.page_number;

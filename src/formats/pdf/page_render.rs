@@ -2,7 +2,7 @@
 //!
 //! Reading a PDF is parsing; *drawing* one is executing its graphics, which
 //! needs a rasteriser. `supported-formats.mdx` promises that a scanned PDF with
-//! no extractable text returns one image per page ([#56](TECH_DEBT.md)), and
+//! no extractable text returns one image per page, and
 //! that promise is kept natively by PDFium, behind the default `pdf-native`
 //! feature.
 //!

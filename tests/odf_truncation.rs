@@ -3,7 +3,7 @@
 //! The walker used to `break` on a quick-xml error and return the prefix it had
 //! parsed, with `Ok`. That is the worst failure shape a chunking library has:
 //! the caller cannot tell "this document is short" from "we lost 95% of it",
-//! and nothing in the output hints that anything is missing. L14 established the
+//! and nothing in the output hints that anything is missing. The EPUB fix established the
 //! rule for EPUB — structurally invalid raises, nothing-to-chunk returns `[]` —
 //! and this is that rule applied to ODF.
 

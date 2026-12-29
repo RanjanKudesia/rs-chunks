@@ -46,8 +46,8 @@ pub(super) fn slide_titles(
 ///
 /// It used to borrow `.doc`'s `records_to_chunks` wholesale, which meant a
 /// presentation described itself in document vocabulary — no `slide_number`,
-/// no `slide_title`, no `document_metadata` — while `.pptx` had all three
-/// (TECH_DEBT #18). `page_number` is kept alongside `slide_number` because it
+/// no `slide_title`, no `document_metadata` — while `.pptx` had all three.
+/// `page_number` is kept alongside `slide_number` because it
 /// is the shipped key and they mean the same thing for a deck.
 /// Slide titles by ordinal plus the deck's slide count — the document-level
 /// facts every `.ppt` chunk repeats.
@@ -81,7 +81,7 @@ impl DeckInfo {
 
     /// The metadata every `.ppt` text chunk carries, on the plain path and the
     /// `_with_images` path alike — building it twice is how the `.pptx` error
-    /// prefix in [#79](TECH_DEBT.md) survived on one path only.
+    /// prefix once survived on one path only.
     pub(super) fn chunk_metadata(
         &self,
         source: &str,
@@ -102,7 +102,7 @@ impl DeckInfo {
             "slide_number": slide_number,
             "slide_title": slide_number.and_then(|n| self.titles.get(&(n - 1)).cloned()),
             // A deck's breadcrumb is its slide titles, which is what the shared
-            // builders' heading stack tracks (TECH_DEBT #12).
+            // builders' heading stack tracks.
             "section_heading": ctx.section_heading,
             "section_heading_level": ctx.section_heading_level,
             "heading_path": ctx.heading_path_string(),

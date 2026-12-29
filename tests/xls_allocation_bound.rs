@@ -1,13 +1,13 @@
 //! A malformed `.xls` must fail cleanly — never exhaust memory.
 //!
-//! Regression test for TECH_DEBT T12. With calamine 0.26, **9 of Apache POI's 15
+//! Regression test: with calamine 0.26, **9 of Apache POI's 15
 //! `clusterfuzz-testcase-minimized-POIHSSFFuzzer-*.xls` fixtures** drove
 //! allocation past 2 GB in ~0.3 s and the process was killed by the OS. The
 //! worst input was **1,782 bytes producing >2 GB — roughly 1.2 million times
 //! amplification**. Any service accepting uploaded spreadsheets could be killed
 //! by one ~2 KB file.
 //!
-//! Crucially this was NOT something `catch_unwind` could cover (see R2): the
+//! Crucially this was NOT something `catch_unwind` could cover: the
 //! allocation happened inside `calamine::open_workbook_auto_from_rs` *before*
 //! any panic, so there was nothing to catch. An OOM kill is strictly worse than
 //! a panic — the caller cannot defend with `try`/`except`.

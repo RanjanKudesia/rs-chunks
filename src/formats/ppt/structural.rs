@@ -29,7 +29,7 @@ pub(crate) fn load_ppt_paragraphs(
 pub(crate) fn load_ppt_paragraphs_bytes(
     bytes: &[u8],
 ) -> Result<(Vec<DocParagraph>, Option<usize>), String> {
-    // One container open for both streams (the X9 rule), and the liveness
+    // One container open for both streams, and the liveness
     // model resolved before any text is read — see `persist.rs` for why a
     // linear scan of a multi-save deck emits deleted content.
     let mut cfb = cfb_reader::PptCfb::open(bytes)?;

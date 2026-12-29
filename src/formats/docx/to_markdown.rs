@@ -227,7 +227,7 @@ fn blocks_to_markdown(
                     // arm used to emit only the placeholder and discard the
                     // text — while `get_chunks` kept the text and dropped the
                     // marker, so the two paths disagreed about the same
-                    // paragraph and each lost something (TECH_DEBT #2).
+                    // paragraph and each lost something.
                     if !text.is_empty() {
                         out.push_str(&format!("{}\n\n", text));
                     }

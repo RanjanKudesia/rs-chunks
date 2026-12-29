@@ -57,7 +57,7 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
         data_rows.push(row);
     }
 
-    // A headerless file must not lose its first row to the header slot. (#26)
+    // A headerless file must not lose its first row to the header slot.
     if !first_row_is_header(&headers, &data_rows) {
         max_width = max_width.max(headers.len());
         data_rows.insert(0, std::mem::take(&mut headers));

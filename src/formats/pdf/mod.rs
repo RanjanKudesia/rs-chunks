@@ -2,8 +2,8 @@
 //!
 //! **The parser is this crate's own** (`parse`), pure Rust and wasm-clean, so
 //! `rs-chunks`, `py-chunks` and `js-chunks` all read a PDF with the same code
-//! instead of each SDK delegating to its own build of a host parser
-//! ([#57](TECH_DEBT.md), [#74](TECH_DEBT.md)). Passing markdown produced
+//! instead of each SDK delegating to its own build of a host parser.
+//! Passing markdown produced
 //! elsewhere is still supported through [`chunk_pdf_markdown`], for callers who
 //! have their own parser.
 //!
@@ -193,7 +193,7 @@ fn load(
     // Say what actually happened. A scanned or otherwise text-less PDF used to
     // fall through to the Markdown chunker and surface as "Markdown file is
     // empty after decoding", which names the wrong format and gives the caller
-    // nothing to act on (#56). With list_images on, such a PDF yields one
+    // nothing to act on. With list_images on, such a PDF yields one
     // rendered page per page instead, so that path is not an error.
     if markdown.trim().is_empty() && images.is_empty() {
         if want_images && parsed.total_pages > 0 {
@@ -209,7 +209,7 @@ fn load(
             // real-world failure — got a wrong diagnosis and a remedy that
             // cannot work, since rendering its pages fails for the same reason.
             // The evidence to tell these apart was already being collected and
-            // then discarded (TECH_DEBT F8).
+            // then discarded.
             return Err(diagnose(
                 parsed.total_pages,
                 parsed.encrypted,
@@ -241,10 +241,10 @@ fn preview(reasons: &[String]) -> String {
 
 /// Say what actually stopped us, given a document with no extractable text.
 ///
-/// Shared so the batch and streaming entry points cannot drift: F8 landed this
+/// Shared so the batch and streaming entry points cannot drift: this landed
 /// on `load()` only, and `stream.rs` kept its own copy — so the same encrypted
 /// file was reported as encrypted in six modes and as a scan in `default`.
-/// One document, two answers, which is the shape F6 fixed for markdown.
+/// One document, two answers, a shape already fixed once for markdown.
 pub(super) fn diagnose(total_pages: usize, encrypted: bool, skipped: &[String]) -> ChunkError {
     ChunkError::Parse(if encrypted {
         format!(
@@ -424,7 +424,7 @@ pub fn to_document_from_bytes(bytes: &[u8]) -> Result<crate::document::Document>
 }
 
 /// Chunk a PDF structured document as [`chunk_from_bytes`] chunks the file —
-/// except `default`, which ranks headings document-wide here (TECH_DEBT G38).
+/// except `default`, which ranks headings document-wide here.
 pub fn chunk_document(
     doc: &crate::document::Document,
     mode: &str,

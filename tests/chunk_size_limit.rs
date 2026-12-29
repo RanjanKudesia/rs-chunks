@@ -1,5 +1,5 @@
 //! No chunk is over 6,000 characters, whatever the file holds, and cutting
-//! one loses no text (TECH_DEBT F5).
+//! one loses no text.
 
 use std::collections::HashSet;
 use std::io::Write;

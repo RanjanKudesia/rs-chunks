@@ -290,7 +290,7 @@ pub(super) fn extract_paragraphs_live(
     // Each paragraph is stamped with its slide's **true** ordinal, taken from
     // this enumeration — which counts the text-free slides skipped just below.
     // Numbering by the emitted separators instead would shift every slide after
-    // a text-free one: the same mistake TECH_DEBT #19 made in image attribution.
+    // a text-free one: the same mistake once made in image attribution.
     let mut out: Vec<DocParagraph> = Vec::new();
     for (slide_index, mut slide) in slides.into_iter().enumerate() {
         if slide.is_empty() {

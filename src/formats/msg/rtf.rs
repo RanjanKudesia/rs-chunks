@@ -5,7 +5,7 @@
 //! reader in [`crate::formats::rtf`] — which already skips Outlook's
 //! `\*\htmltag` destinations for `\fromhtml` encapsulated HTML, *and* decodes
 //! `\'xx` escapes against the document's codepage, which the `rtf-parser` crate
-//! did not (TECH_DEBT #49).
+//! did not.
 
 /// The 207-byte preset dictionary every LZFu stream starts from (MS-OXRTFCP).
 const LZFU_INIT_DICT: &[u8] = b"{\\rtf1\\ansi\\mac\\deff0\\deftab720{\\fonttbl;}{\\f0\\fnil \\froman \\fswiss \\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier{\\colortbl\\red0\\green0\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx";
@@ -96,7 +96,7 @@ pub fn decompress_rtf(data: &[u8]) -> Result<Vec<u8>, String> {
 /// This used to hand the bytes to the `rtf-parser` crate, which does not decode
 /// `\'xx` escapes against the document's codepage. A `\ansicpg950` message body
 /// is 751 such escapes and came back **empty** — `.msg` silently lost every
-/// non-Latin RTF body it had (TECH_DEBT #49).
+/// non-Latin RTF body it had.
 ///
 /// `formats::rtf` already does this properly: it reads `\ansicpg` and each
 /// font's `\fcharset`, and batches `\'xx` bytes so a double-byte pair decodes
@@ -121,8 +121,8 @@ fn normalize_whitespace(text: &str) -> String {
 /// `Ok(None)` means it decoded fine and there was nothing in it. `Err` means the
 /// stream is present and we could not read it — never conflate the two. Both
 /// used to be `None`, so an RTF-only message whose LZFu or RTF parse failed lost
-/// its **entire body** while still emitting a chunk with the subject and headers
-/// (TECH_DEBT F7). That is the most deceptive shape here: the output does not
+/// its **entire body** while still emitting a chunk with the subject and headers.
+/// That is the most deceptive shape here: the output does not
 /// look empty, it looks healthy.
 pub fn compressed_rtf_to_text(compressed: &[u8]) -> std::result::Result<Option<String>, String> {
     let raw = decompress_rtf(compressed)?;

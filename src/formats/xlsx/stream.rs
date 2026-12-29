@@ -78,7 +78,7 @@ fn parse_sheets_for_streaming(
     let mut budget = super::grid::GridBudget::new(data, &workbook);
     let mut first_sheet_error: Option<String> = None;
     // Streaming must report the same skipped sheets the batch path does, or the
-    // two disagree about the same workbook. (#66)
+    // two disagree about the same workbook.
     let mut skipped_sheets: Vec<String> = Vec::new();
     for sheet_name in selected_sheets {
         let sheet_index = workbook_sheet_names
@@ -118,7 +118,7 @@ fn parse_sheets_for_streaming(
         let header_row_index = detect_header_row(rows);
         let headers = build_headers(rows, header_row_index, col_count, base_col);
         // Shared with every batch builder, so the two paths cannot drift — they
-        // did, and that was TECH_DEBT #80.
+        // did once.
         let data_start = data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
 
         let mut data_rows: Vec<(usize, Vec<Data>)> = Vec::new();

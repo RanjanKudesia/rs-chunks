@@ -146,8 +146,7 @@ pub fn extract_ppt_images(file_path: &str) -> Result<Vec<PptImage>, String> {
 
 pub fn extract_ppt_images_bytes(bytes: &[u8]) -> Result<Vec<PptImage>, String> {
     // One open, two streams. Reading each through the free functions re-parsed
-    // the whole CFB directory tree a second time for every image-bearing deck
-    // (TECH_DEBT X9).
+    // the whole CFB directory tree a second time for every image-bearing deck.
     let mut cfb = cfb_reader::PptCfb::open(bytes)?;
     let (doc_stream, current_user) = cfb.document_and_current_user()?;
     let pictures = cfb.pictures_stream()?;
@@ -195,7 +194,7 @@ pub fn extract_ppt_images_bytes(bytes: &[u8]) -> Result<Vec<PptImage>, String> {
     // two different things: `extract_slides` is built from the SlideListWithText,
     // which omits a slide carrying no text placeholders. `sample1.ppt` has 20
     // slide containers and 19 SLWT entries, so one text-free slide cost all six
-    // of its images their attribution (TECH_DEBT #19).
+    // of its images their attribution.
     let mut out: Vec<PptImage> = Vec::new();
     for (slide_idx, pibs) in slide_pibs.iter().enumerate() {
         for pib in pibs {
@@ -276,7 +275,7 @@ pub(super) fn chunk_with_images_impl_bytes(
     }
 
     // Text chunks carry the same slide metadata the plain `chunk` path emits,
-    // so a caller does not lose provenance by asking for images (TECH_DEBT #18).
+    // so a caller does not lose provenance by asking for images.
     let deck = super::DeckInfo::of(&paragraphs_for_meta, live_total);
     let offset = images.len();
     for chunk in &text_chunks {

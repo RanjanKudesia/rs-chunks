@@ -347,10 +347,10 @@ pub fn build_sentence_chunks(
         total_input_blocks,
     );
 
-    // Empty is not a failure (TECH_DEBT T6): the document parsed, this mode
+    // Empty is not a failure: the document parsed, this mode
     // simply produced nothing. Returning `[]` keeps every mode consistent with
     // docx/ppt/xlsx and lets epub distinguish an empty chapter from a broken
-    // one without swallowing errors (L14).
+    // one without swallowing errors.
     if result.is_empty() {
         return Ok(Vec::new());
     }

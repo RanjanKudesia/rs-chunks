@@ -46,7 +46,7 @@ fn the_body_from_line_survives_in_the_text() {
 #[test]
 fn real_mailboxes_keep_their_counts() {
     // The splitter was already right on these; the discriminator must not
-    // merge genuine messages. Counts are byte-audited (review, mbox.md).
+    // merge genuine messages. Counts are byte-audited.
     assert_eq!(message_count("mimekit_simple.mbox"), 3);
     assert_eq!(message_count("tika_complex.mbox"), 3);
     assert_eq!(message_count("tika_quoted.mbox"), 1);

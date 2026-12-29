@@ -42,7 +42,7 @@ pub(crate) fn load_doc_paragraphs_bytes(bytes: &[u8]) -> Result<Vec<DocParagraph
 /// Both halves matter: the ordinals anchor inline images, and the side stories
 /// are the footnotes, headers, comments, endnotes and text boxes that
 /// `to_markdown` has always included. Returning only the first half is what
-/// made the images surface lose prose (L5).
+/// made the images surface lose prose.
 pub(crate) fn load_doc_paragraphs_indexed_bytes(
     bytes: &[u8],
 ) -> Result<super::loader::IndexedAndSideStories, String> {

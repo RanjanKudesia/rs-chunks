@@ -4,8 +4,8 @@
 //! out the streams a `.ppt` parse needs. The image path reads two streams from
 //! the same file ("PowerPoint Document" then "Pictures"), and each read used to
 //! re-open the container — parsing the whole directory tree twice for one
-//! document (TECH_DEBT X9). Mirrors `formats::doc::cfb_reader::DocCfb`, which
-//! solved the same problem for `.doc` in R8.
+//! document. Mirrors `formats::doc::cfb_reader::DocCfb`, which
+//! solved the same problem for `.doc`.
 
 use std::io::{Cursor, Read};
 

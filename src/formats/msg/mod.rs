@@ -103,7 +103,7 @@ pub fn chunk_with_options(file_path: &str, opts: &ChunkOptions) -> Result<Vec<Ch
 }
 
 /// `list_images=True` for `.msg`, mirroring the `.eml` entry points it was
-/// missing entirely. (#48)
+/// missing entirely.
 pub fn chunk_with_images(
     file_path: &str,
     mode: &str,

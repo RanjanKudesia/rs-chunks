@@ -1,7 +1,7 @@
 //! The ONE slide walker. Every PPTX output reads a slide through it: the
 //! chunk modes (`slide_xml::parse_slide_xml` → `SlideContent`), markdown
 //! (`md_slide_parse::parse_slide_for_markdown` → `SlideMarkdownContent`),
-//! notes, and — from phase 6.2.5 — the JSON document.
+//! notes, and the JSON document.
 //!
 //! It records what the slide holds and decides nothing about rendering:
 //! shapes with their paragraphs and runs, tables with their merge marks,
@@ -20,7 +20,7 @@ use crate::entities::read_event_folding_entities;
 
 /// A text run, its `<a:t>` text VERBATIM. Runs are joined verbatim too and
 /// rendered once per paragraph (`ooxml_runs`): space-joining them put a space
-/// inside every word split across formatting runs (G31). Text outside any
+/// inside every word split across formatting runs. Text outside any
 /// `<a:r>` (a field's cached value) and a line break (`<a:br/>`, one space)
 /// are runs with no formatting.
 #[derive(Debug, Clone, Default)]

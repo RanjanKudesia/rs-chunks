@@ -1,6 +1,6 @@
 //! PDF parsing, against the real corpus.
 //!
-//! These pin the behaviour the owned parser was built for ([#57], [#74]): images
+//! These pin the behaviour the owned parser was built for: images
 //! nested in Form XObjects, text recovered from fonts that carry their encoding
 //! in the font program rather than the dictionary, and multi-column reading
 //! order. Every assertion is measured against a fixture, not a count.
@@ -26,7 +26,7 @@ fn images(name: &str) -> Vec<(String, Vec<u8>)> {
         .1
 }
 
-/// [#57]: the page's `/XObject` offers one *Form*, and the five images live in
+/// The page's `/XObject` offers one *Form*, and the five images live in
 /// the form's own resources. Walking the content stream is what finds them.
 #[test]
 fn images_nested_in_a_form_xobject_are_extracted() {
@@ -128,7 +128,7 @@ fn link_annotations_become_markdown_links() {
     );
 }
 
-/// [#56]: a scanned PDF has no text to chunk, and says so.
+/// A scanned PDF has no text to chunk, and says so.
 #[test]
 fn a_text_less_pdf_reports_that_it_has_no_text() {
     let error = pdf::to_markdown(&fixture("large-doc.pdf")).expect_err("should refuse");
@@ -201,7 +201,7 @@ fn reading_from_bytes_matches_reading_from_a_path() {
     );
 }
 
-/// [#84]: a CFF subset whose glyph names are bare indices (`/g18`) and which
+/// A CFF subset whose glyph names are bare indices (`/g18`) and which
 /// carries no `/ToUnicode` says nothing about what its glyphs are. The font's
 /// own `/Widths` array identifies it, and `cambria.rs` decodes the 24-page body
 /// that used to come out empty — 7,921 alphabetic characters became 46,990.
@@ -241,7 +241,7 @@ fn a_subset_font_naming_glyphs_by_index_decodes_and_never_invents_letters() {
     );
 }
 
-/// The other half of [#84], and a different defect despite sharing the number:
+/// The other half of that, and a different defect:
 /// a dvips Type 3 font names every glyph after the code it sits at (`/a65` at
 /// code 65). That name states nothing, so overwriting the base encoding with it
 /// deleted the text. No reference table is involved.
@@ -260,7 +260,7 @@ fn a_type3_font_naming_glyphs_after_their_own_code_decodes() {
     );
 }
 
-/// [#54]: `default` and `structural` were byte-identical while the docs said
+/// `default` and `structural` were byte-identical while the docs said
 /// they differ. They now do — and the difference is heading classification and
 /// nothing else, which is the only defensible shape for a "lighter" mode.
 #[test]
@@ -317,7 +317,7 @@ fn the_fast_path_recovers_a_title_the_ranked_one_misses() {
     };
     let fast = headings("default");
     // Compared without spaces: this title is set in small caps, and the gap
-    // after each large capital still reads as a word break (TECH_DEBT #88).
+    // after each large capital still reads as a word break.
     let squashed = |s: &str| {
         s.chars()
             .filter(|c| !c.is_whitespace())

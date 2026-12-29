@@ -278,7 +278,7 @@ pub fn build_semantic_chunks(src: &super::source::Source) -> Result<Vec<ChunkRec
     }
     flush(&mut accum, &mut result, &mut chunk_index, total_slides);
     // Empty is a valid answer for a text-free deck; see the note in
-    // `section.rs` (TECH_DEBT #16).
+    // `section.rs`.
     Ok(result)
 }
 

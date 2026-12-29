@@ -1,10 +1,9 @@
 //! `<w:sym>` glyphs and run-content tabs must reach the output.
 //!
 //! Both were silently dropped. A Wingdings check mark or smiley vanished
-//! entirely (F9's last open half), and a `<w:tab/>` produced no character at
+//! entirely, and a `<w:tab/>` produced no character at
 //! all — 283 tabs in one fixture became zero characters, fusing words and
-//! flattening tab-delimited tables into prose (the `.dotm` reviewer's
-//! priority correction to R2).
+//! flattening tab-delimited tables into prose.
 //!
 //! The sym table is GENERATED from Unicode's `dings.txt` and Adobe's vendor
 //! mappings (`tools/gen_sym_table/`), never hand-typed: a wrong glyph is worse

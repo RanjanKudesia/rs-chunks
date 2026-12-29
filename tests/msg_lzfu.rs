@@ -1,6 +1,6 @@
 //! The hand-rolled LZFu decompressor, exercised against real Outlook messages.
 //!
-//! TECH_DEBT #49 recorded this path as untested and asked for "an RTF-only
+//! This path was recorded as untested, with a request for "an RTF-only
 //! fixture". That remedy was wrong, and the mistake is worth naming: **13 of the
 //! 17 `.msg` fixtures already carry a valid `PidTagRtfCompressed` stream**, so
 //! the decompressor could be tested at any time. What no fixture reaches is
@@ -114,7 +114,7 @@ fn compressed_rtf_becomes_readable_text() {
 }
 
 /// Non-Latin content must survive the codepage, not become replacement
-/// characters — the `.msg` reader has had exactly that defect before (#47).
+/// characters — the `.msg` reader has had exactly that defect before.
 #[test]
 fn a_non_latin_codepage_survives() {
     let compressed = compressed_stream("tika_testMSG_chinese.msg");
@@ -151,7 +151,7 @@ fn malformed_streams_fail_cleanly() {
     );
 }
 
-/// The other half, which #49 could not close and [#95](TECH_DEBT.md) split out:
+/// The other half, which that fixture could not cover:
 /// `read_body`'s **fallthrough** to the RTF branch, reached only when a message
 /// has compressed RTF and no usable plain or HTML body.
 ///

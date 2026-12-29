@@ -2,7 +2,7 @@
 //!
 //! [`common::parse_markdown_blocks`] takes a whole document and returns every
 //! block. That is one of the three things stopping any pipeline format from
-//! emitting a chunk before it has read its whole input ([#87](TECH_DEBT.md)).
+//! emitting a chunk before it has read its whole input.
 //!
 //! ## Why a blank line is a safe place to resume
 //!

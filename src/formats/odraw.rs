@@ -17,8 +17,8 @@ pub const REC_VER_CONTAINER: u16 = 0xF;
 /// stack frame. A **480 KB** file drove `find_record` to
 /// `fatal runtime error: stack overflow, aborting` (SIGABRT) — and a stack
 /// overflow is an abort, not a panic, so `catch_unwind` cannot intercept it and
-/// no caller can defend against it. That is strictly worse than TECH_DEBT T12,
-/// which at least happened inside a dependency.
+/// no caller can defend against it. That is strictly worse than a blow-up
+/// inside a dependency.
 ///
 /// Real Escher trees are shallow: Dgg > BStore > FBSE, and Slide > Drawing >
 /// Spgr > Sp with nested groups, is about 6-8 levels. 32 leaves a wide margin

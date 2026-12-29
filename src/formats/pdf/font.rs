@@ -98,7 +98,7 @@ impl Font {
                 // A base-14 font may omit /Widths entirely — the viewer is
                 // expected to know the metrics. Without them every glyph
                 // advanced FALLBACK_WIDTH, which drifts far enough to
-                // interleave adjacent text runs (TECH_DEBT #92, #93).
+                // interleave adjacent text runs.
                 base14_widths(&base_font, &simple)
             } else {
                 declared

@@ -83,8 +83,7 @@ fn records_from_text(
     paragraphs_per_page: usize,
     origins: Option<&[crate::formats::md::origins::Origin]>,
 ) -> Result<Vec<ChunkRecordInput>> {
-    // Empty input is not a failure: a blank document has nothing to chunk
-    // (TECH_DEBT T6).
+    // Empty input is not a failure: a blank document has nothing to chunk.
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }

@@ -147,7 +147,7 @@ fn split_keep_eol(raw: &[u8]) -> Vec<&[u8]> {
 ///
 /// A 152-message mailbox gave every chunk the same
 /// `{source_type, message_count}` — the per-message envelope was parsed and
-/// thrown away, so "which message is this?" was unanswerable. (#36)
+/// thrown away, so "which message is this?" was unanswerable.
 #[derive(Clone)]
 pub struct MboxMessageInfo {
     pub index: usize,
@@ -173,7 +173,7 @@ pub struct MboxLoad {
     /// Always present, empty when nothing was lost. One unparseable message
     /// must not lose a 5,000-message mailbox, but the gap it leaves in the
     /// `## Message N` numbering has to be explained rather than left as a blank
-    /// heading. Same contract as xlsx's `skipped_sheets` (#66).
+    /// heading. Same contract as xlsx's `skipped_sheets`.
     pub skipped: Vec<String>,
 }
 

@@ -8,8 +8,8 @@
 //!
 //! ## Where this table comes from
 //!
-//! Not from a copy of Cambria — there isn't one, and [#84](TECH_DEBT.md) was
-//! wrong to say one was needed. The font's own `/Widths` array is a fingerprint,
+//! Not from a copy of Cambria — there isn't one, and it was
+//! wrong to think one was needed. The font's own `/Widths` array is a fingerprint,
 //! and the *same document* carries the witness that reads it:
 //! `EMMONL+Cambria-Bold` and `EMMPCK+Cambria-Italic` are subsets of the same
 //! family that name their glyphs properly (`/A`, `/comma`) **and** ship a

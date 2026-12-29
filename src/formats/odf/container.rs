@@ -31,7 +31,7 @@ pub struct OdfContainer {
 ///
 /// ODF stored the raw internal name (`100000010000049D…8055A9FB.png`), so the
 /// same picture appearing in two files got two different keys and identical
-/// bytes inside one file were never deduped. (#53)
+/// bytes inside one file were never deduped.
 fn image_hash_name(bytes: &[u8], zip_path: &str) -> Option<String> {
     crate::image_naming::name_for_path(bytes, zip_path)
 }
@@ -93,7 +93,7 @@ pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
                 // skipped, exactly as the OOXML formats skip them.
                 if let Some(hash_name) = image_hash_name(&bytes, &name) {
                     // content.xml references images by their original path, so
-                    // keep a map to the hashed key for the inline refs. (#53)
+                    // keep a map to the hashed key for the inline refs.
                     let base = name.rsplit('/').next().unwrap_or(&name).to_string();
                     image_names.insert(base, hash_name.clone());
                     if !images.iter().any(|(n, _)| n == &hash_name) {

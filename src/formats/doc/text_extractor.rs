@@ -27,16 +27,15 @@ pub struct DocParagraph {
     /// pagination, so this is every page boundary the file actually declares.
     /// `.ppt` uses the true slide ordinal — *not* a count of the emitted
     /// separators, which skip text-free slides and would misnumber exactly the
-    /// way TECH_DEBT #19 did.
+    /// way image attribution once did.
     pub page_index: Option<usize>,
-    /// 0-based list nesting depth, from `sprmPIlvl`. Set only on a `ListItem`
-    /// (TECH_DEBT #12).
+    /// 0-based list nesting depth, from `sprmPIlvl`. Set only on a `ListItem`.
     pub list_level: Option<u8>,
     /// The block of a JSON document this paragraph was rebuilt from; `None`
     /// from a file, whose ids follow from the order (`context::position`).
     pub block: Option<usize>,
     /// Row/column/cell counts of the table this paragraph renders. Set only on
-    /// a `Table` paragraph, which holds a whole table (TECH_DEBT #12).
+    /// a `Table` paragraph, which holds a whole table.
     pub table: Option<TableShape>,
     /// The table's cells as read, each row its own length (the pipe table in
     /// `content` pads them). Set only on a `Table` paragraph; the structured
@@ -124,7 +123,7 @@ fn looks_like_fallback_heading(content: &str) -> bool {
     // of "HIS document is a template…" — and title-case matched it. Harmless
     // while it only produced a stray heading chunk; once headings carry a
     // breadcrumb it made the next five chunks claim to live in a section
-    // called "T" (#12).
+    // called "T".
     if trimmed.chars().count() < 2 {
         return false;
     }
@@ -210,7 +209,7 @@ pub fn extract_paragraphs_indexed(
     // carries no page information at all — and reporting "page 1" for every
     // chunk of a 900-chunk document would claim pagination we do not have.
     // In that case `page_index` stays `None` and `page_number` stays null,
-    // which is what shipped and is the honest answer (TECH_DEBT #11).
+    // which is what shipped and is the honest answer.
     let declares_pages = units.iter().any(|u| u.text.starts_with('\x0C'));
     let mut page_index = 0usize;
 
@@ -444,7 +443,7 @@ mod tests {
 
     /// Heading level now comes from the paragraph's style, not from guessing at
     /// its capitalisation — which reported level 2 for every heading in every
-    /// `.doc` because the stylesheet never parsed (TECH_DEBT #12, #10).
+    /// `.doc` because the stylesheet never parsed.
     #[test]
     fn heading_level_comes_from_the_style() {
         let story = story_of("Chapter One\rSection Two\rbody text here.\r");

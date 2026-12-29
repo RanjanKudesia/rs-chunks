@@ -83,10 +83,10 @@ pub fn build_sliding_window_chunks(
         });
     }
 
-    // Same contract as the structural builders (TECH_DEBT T6): a document that
+    // Same contract as the structural builders: a document that
     // parsed cleanly but holds no content blocks is EMPTY, not broken. Returning
     // an error here is what made epub's per-chapter swallow necessary — an
-    // image-only cover page hit this path (L14).
+    // image-only cover page hit this path.
     if units.is_empty() {
         return Ok(Vec::new());
     }
@@ -135,10 +135,10 @@ pub fn build_sliding_window_chunks(
         start += step;
     }
 
-    // Empty is not a failure (TECH_DEBT T6): the document parsed, this mode
+    // Empty is not a failure: the document parsed, this mode
     // simply produced nothing. Returning `[]` keeps every mode consistent with
     // docx/ppt/xlsx and lets epub distinguish an empty chapter from a broken
-    // one without swallowing errors (L14).
+    // one without swallowing errors.
     if result.is_empty() {
         return Ok(Vec::new());
     }

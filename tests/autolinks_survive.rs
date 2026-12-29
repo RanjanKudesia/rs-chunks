@@ -1,6 +1,6 @@
 //! CommonMark autolinks must survive `strip_inline`; raw HTML must not.
 //!
-//! Regression test for TECH_DEBT L4. `strip_inline` treated any `<` followed by
+//! Regression test: `strip_inline` treated any `<` followed by
 //! a letter or `/` as the start of raw inline HTML and discarded through the
 //! next `>`. That is correct for real `.md` — and wrong for every format that
 //! renders *to* markdown, where `<…>` is ordinary text. The most visible damage

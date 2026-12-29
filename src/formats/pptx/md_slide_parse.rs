@@ -13,7 +13,7 @@ use super::slide_walk::{Item, Para, Walked};
 /// A paragraph's markdown. Adjacent runs with the same emphasis and link are
 /// merged, then each group's non-whitespace core is wrapped in its emphasis
 /// (`ooxml_runs::emit`, as DOCX) and its link; runs join verbatim; repeated
-/// spaces collapse. (Was: each run wrapped and space-joined — G31.)
+/// spaces collapse. (Was: each run wrapped and space-joined.)
 fn md_text(p: &Para, rels: &HashMap<String, String>) -> String {
     use crate::formats::ooxml_runs::{emit, plain, BOLD, ITALIC};
     let url = |r: &super::slide_walk::Run| r.link_rid.as_ref().and_then(|id| rels.get(id));

@@ -1,6 +1,6 @@
-//! TECH_DEBT #24: a nested `<table>` must not dissolve into its parent.
+//! A nested `<table>` must not dissolve into its parent.
 //!
-//! No fixture in the corpus contains nested tables — the tracker entry said so
+//! No fixture in the corpus contains nested tables — the original report said so
 //! and asked for one before prioritising. That absence is a fixture gap, not
 //! evidence of correctness: nested tables are ordinary in real-world HTML
 //! (layout tables, HTML email), and the failure was total, so the repro is

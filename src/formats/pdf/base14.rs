@@ -11,8 +11,8 @@
 //! `arxiv_1409.1556_vgg.pdf` and 40 pt across its abstract's first line. The
 //! painted extent of one run then overlaps the *correct* origin of the next, and
 //! sorting glyphs by x interleaves them — `Science, University of Oxford` came
-//! out as `ScieUnnciev,ersity of Oxford` (TECH_DEBT #93). The same drift opened a
-//! phantom 10.9 pt gap before the hyphen in `LARGE-SCALE` (#92) and swallowed the
+//! out as `ScieUnnciev,ersity of Oxford`. The same drift opened a
+//! phantom 10.9 pt gap before the hyphen in `LARGE-SCALE` and swallowed the
 //! real 9.8 pt column gutter in `arxiv_1502.03167_batchnorm.pdf`.
 //!
 //! The numbers below are transcribed from Adobe's own AFM files (1997), not

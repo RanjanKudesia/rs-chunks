@@ -17,7 +17,7 @@ use super::source::{comment_lines, header_line, running, running_hidden, Aux, So
 use super::table_render::render_table_markdown;
 
 /// Lower a document. Only the DOCX family is lowered: other formats will each
-/// bring their own `lower()` (phase 6).
+/// bring their own `lower()`.
 pub(super) fn source(doc: &Document) -> Result<Source, String> {
     if !super::common::is_word_ooxml(&format!("x.{}", doc.format)) {
         return Err(format!(

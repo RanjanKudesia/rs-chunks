@@ -1,5 +1,5 @@
 //! JSON-family encoding: a BOM is not content, and a non-UTF-8 file is not
-//! invalid JSON (TECH_DEBT C4).
+//! invalid JSON.
 //!
 //! RFC 8259 §8.1 makes UTF-8 the JSON encoding and says a BOM is not part of
 //! the text — but `serde_json` sees the BOM as a stray codepoint and rejects the

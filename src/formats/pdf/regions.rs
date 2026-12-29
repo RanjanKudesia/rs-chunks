@@ -23,8 +23,8 @@
 //! to mark 1 pt bins `floor(start) ..= ceil(end)` inclusively — one bin too far
 //! on the right, and up to one more lost to flooring on the left — which
 //! under-read every gap on every page by 1–2 pt and left the thresholds below
-//! meaning nothing that could be checked against the page
-//! ([#96](TECH_DEBT.md)). The exact form also drops a `1_000_000`-bin refusal
+//! meaning nothing that could be checked against the page.
+//! The exact form also drops a `1_000_000`-bin refusal
 //! branch, because it no longer allocates anything proportional to page size.
 
 use super::content::Glyph;
@@ -33,10 +33,10 @@ use super::lines::{self, Line};
 /// A gutter must be at least this wide, and at least [`GUTTER_EMS`] of an em.
 ///
 /// These were 9.0 / 1.1, which rejected `arxiv_1502.03167_batchnorm.pdf`'s real
-/// two-column gutter and welded its columns into single lines (TECH_DEBT #94).
+/// two-column gutter and welded its columns into single lines.
 ///
 /// **These numbers now mean what they say.** They used to be tuned against a
-/// profiler that under-reported every gap by 1–2 pt ([#96](TECH_DEBT.md)), so
+/// profiler that under-reported every gap by 1–2 pt, so
 /// `0.77` was never a claim about the page — `arxiv_1502.03167_batchnorm`'s
 /// 9.76 pt gutter was only ever *seen* as 8.0 pt. `empty_runs` measures exactly
 /// now, and the threshold sits where a ruler would put it: batchnorm's gutter
@@ -60,7 +60,7 @@ use super::lines::{self, Line};
 /// headroom either side.
 ///
 /// `MIN_GUTTER` must stay below `0.91 × em` for body type or it re-binds and
-/// `GUTTER_EMS` stops mattering — the trap [#94](TECH_DEBT.md) fell into, where
+/// `GUTTER_EMS` stops mattering — a trap fallen into once, where
 /// lowering `GUTTER_EMS` alone did nothing because `MIN_GUTTER` was 9.0.
 ///
 /// **It is no longer inert, and the previous comment here saying so is wrong.**
@@ -79,7 +79,7 @@ const GUTTER_EMS: f32 = 0.91;
 /// leading leaves about a fifth of an em between one line's descenders and the
 /// next line's ascenders.
 ///
-/// **Raised from 0.50 with [#96](TECH_DEBT.md), and it had to be.** This is fed
+/// **Raised from 0.50, and it had to be.** This is fed
 /// by the same `empty_runs` as [`GUTTER_EMS`], so it was calibrated against the
 /// same 1–2 pt under-measurement; once gaps read true, 0.50 split bands that
 /// were never meant to split. Correcting only the gutter and leaving this alone

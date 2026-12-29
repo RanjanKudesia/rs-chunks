@@ -126,7 +126,7 @@ pub fn parse_chart_xml(xml_bytes: &[u8]) -> Vec<Vec<String>> {
 
     loop {
         // Entity references arrive as their own event; fold them back into text.
-        // This walker was the one XML reader in pptx that never got the L6 fix,
+        // This walker was the one XML reader in pptx that never got the entity fix,
         // so `Event::GeneralRef` fell through the catch-all and was *deleted*:
         // a series named `R&amp;D` extracted as "RD" (measured).
         let mut spill = String::new();

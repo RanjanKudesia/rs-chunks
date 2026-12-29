@@ -198,7 +198,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                         });
                     } else {
                         // One item per blip, so a gallery paragraph yields every
-                        // image rather than only its first. (#13)
+                        // image rather than only its first.
                         for (rid, alt) in block.images {
                             items.push(ParaOrImage::Image {
                                 rid: Some(rid),
@@ -223,7 +223,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                         json_id: block.json_id,
                     }));
                 }
-                // Pictures inside table cells are content like any other. (#71)
+                // Pictures inside table cells are content like any other.
                 for (rid, alt) in block.images {
                     items.push(ParaOrImage::Image {
                         rid: Some(rid),

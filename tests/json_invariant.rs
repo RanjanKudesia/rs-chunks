@@ -75,12 +75,12 @@ fn modes_for(name: &str) -> &'static [&'static str] {
     }
 }
 
-/// Checks that differ for a reason the JSON cannot yet express, each tracked
-/// in TECH_DEBT.md. Anything not listed here fails; so does a listed check
+/// Checks that differ for a reason the JSON cannot yet express, each listed
+/// below. Anything not listed there fails; so does a listed check
 /// that starts passing (remove it from the list).
 const KNOWN: &[(&str, &str, &str)] = &[
     // A text that is only whitespace has no blocks, so the JSON has nowhere to
-    // keep the whitespace its markdown is (G44).
+    // keep the whitespace its markdown is.
     (
         "txt/edge_whitespace_only.txt",
         "markdown",
@@ -902,7 +902,7 @@ fn block_text(b: &serde_json::Value, marks: bool) -> String {
     out
 }
 
-/// Chunk → block provenance (`metadata.blocks`, phase 5.1), on every fixture
+/// Chunk → block provenance (`metadata.blocks`), on every fixture
 /// of every family that emits it:
 /// - every listed id is a top-level block of the file's JSON;
 /// - every listed block shares a word with its chunk;

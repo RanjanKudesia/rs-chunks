@@ -1,7 +1,7 @@
 //! Streaming for PDF.
 //!
 //! **`default` streams for real; the other six modes cannot.** That split is
-//! the whole of [#87](TECH_DEBT.md) as it applies to PDF, and it is a property
+//! the whole of streaming as it applies to PDF, and it is a property
 //! of the *reader*, not of the chunker:
 //!
 //! - `default` ranks heading sizes within each page (`parse::Headings::PerPage`),
@@ -86,7 +86,7 @@ struct Deferred {
 
 /// Chunks a PDF a page at a time, holding one page rather than the document.
 ///
-/// **`default` only**, and that is not an oversight ([#87](TECH_DEBT.md)).
+/// **`default` only**, and that is not an oversight.
 /// Every other mode ranks heading sizes across the whole document
 /// ([`parse::Headings::Ranked`]), so its reader has already read every page
 /// before it renders the first — there is nothing left for a resumable builder
@@ -319,7 +319,7 @@ fn incremental(bytes: Vec<u8>) -> PdfChunkStream {
         // simply unwound, dropped `tx`, and turned `rx.recv().ok()` into a clean
         // end-of-stream — mid-document, after the consumer had already taken
         // correct chunks, with no error anywhere. Truncation that looks like
-        // completion (TECH_DEBT F7).
+        // completion.
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut work = Incremental::open(&bytes)?;
             // The bounded channel is what keeps this incremental in practice:
@@ -440,7 +440,7 @@ mod tests {
             .collect()
     }
 
-    /// The whole point of [#87](TECH_DEBT.md), stated as a number.
+    /// The whole point of streaming, stated as a number.
     ///
     /// `stream_matches_batch_for_every_mode` proves the output is unchanged,
     /// which a stream that quietly parsed the whole document would also pass.

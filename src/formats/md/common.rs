@@ -328,10 +328,10 @@ fn bound_block_size(blocks: Vec<MdBlock>) -> Vec<MdBlock> {
     let mut out = Vec::with_capacity(blocks.len());
     for block in blocks {
         // Prose is divisible, so a line still over the cap after the line
-        // split is cut at its sentences rather than emitted whole (#68).
+        // split is cut at its sentences rather than emitted whole.
         // A rendered JSON record arrives as a `List` of one enormous line —
         // `elastic_rag_dataset.ndjson` record 284 is 140,079 characters — and
-        // the #45 precedent is that a bounded chunk beats an intact one.
+        // the precedent is that a bounded chunk beats an intact one.
         //
         // `Table` and `Code` are excluded: a table's rows carry its structure
         // and a code block's lines are its meaning. Only a row or line over
@@ -371,7 +371,7 @@ pub fn parse_markdown_blocks(text: &str) -> Vec<MdBlock> {
 /// The whole-document entry point is this with `first_index` of 0. It is
 /// separate because block numbering used to be `enumerate()` over the finished
 /// `Vec`, which is a whole-document operation and one of the three things that
-/// stopped a builder resuming mid-document ([#87](TECH_DEBT.md)).
+/// stopped a builder resuming mid-document.
 pub(crate) fn parse_blocks_from(text: &str, first_index: usize) -> Vec<MdBlock> {
     bounded(parse_markdown_blocks_unbounded(text), first_index)
 }
@@ -536,7 +536,7 @@ pub(crate) fn read_blocks(text: &str, loose_lists: bool) -> Vec<MdBlock> {
             // Keep the leading whitespace: a list's nesting is carried entirely
             // by its indentation, and pushing the trimmed line here destroyed it
             // before any consumer could see it. `trimmed` is the line with only
-            // trailing whitespace removed. (#27)
+            // trailing whitespace removed.
             list.push(trimmed.to_string());
             i += 1;
             continue;
@@ -745,7 +745,7 @@ pub fn flush_table(blocks: &mut Vec<MdBlock>, table: &mut Vec<String>) {
     blocks.push(MdBlock {
         // Pipes alone do not make a table. Misclassifying prose as one is not
         // content loss, but `content_type` is a documented field consumers
-        // branch on, so it has to be right. (#29)
+        // branch on, so it has to be right.
         block_type: if is_table {
             MdBlockType::Table
         } else {

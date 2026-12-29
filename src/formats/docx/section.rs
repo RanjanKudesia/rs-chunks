@@ -23,7 +23,7 @@ struct DocumentBlock {
     text: String,
     heading_level: Option<u32>,
     prov: Prov,
-    /// `(rid, alt)` per image, in order — every one, not just the first (#13).
+    /// `(rid, alt)` per image, in order — every one, not just the first.
     images: Vec<(Option<String>, Option<String>)>,
 }
 
@@ -39,7 +39,7 @@ struct SectionState {
     /// subsection pops before its parent, and the outermost section not until
     /// EOF. Emitting at close time therefore returns chunks in an order that
     /// has nothing to do with reading order. Recording where each section began
-    /// lets the emission be sorted back (TECH_DEBT #1).
+    /// lets the emission be sorted back.
     order: usize,
 }
 

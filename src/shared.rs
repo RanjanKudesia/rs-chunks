@@ -231,8 +231,8 @@ pub(crate) fn sentences(text: &str) -> Vec<sentences::Sentence<'_>> {
 /// over the cap at its sentence boundaries.
 ///
 /// `split_block_on_lines` deliberately never breaks a line, so one very long
-/// line came out alone and over the cap ([#45](TECH_DEBT.md) bounded the block,
-/// [#68](TECH_DEBT.md) is the residue). Prose can be cut at a sentence without
+/// line came out alone and over the cap (bounding the block
+/// left this residue). Prose can be cut at a sentence without
 /// losing meaning, so it is — and a line with no sentence boundary at all is
 /// hard-split at a UTF-8 boundary, because the alternative is an unbounded
 /// chunk.
@@ -886,7 +886,7 @@ mod oversized_line_tests {
 
     const CAP: usize = 40;
 
-    /// TECH_DEBT #68. A single line over the cap used to be emitted whole.
+    /// A single line over the cap used to be emitted whole.
     #[test]
     fn an_oversized_line_is_split_at_its_sentences() {
         let text = "First sentence here. Second sentence here. Third sentence here. Fourth one.";

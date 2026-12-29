@@ -291,7 +291,7 @@ fn build_row_group_chunk(
             "delimiter_detected": char::from(delimiter).to_string(),
             "encoding": encoding.to_ascii_lowercase(),
             "chunk_index": chunk_index,
-            // The file is one table block, id 0 (phase 5.1).
+            // The file is one table block, id 0.
             "blocks": [0],
         }),
     }
@@ -315,7 +315,7 @@ fn build_row_streaming(
     let Some((mut headers, has_header, prelude, mut title)) =
         read_header_with_lookahead(&mut records, skip_empty_rows)?
     else {
-        // Empty input is not a failure (TECH_DEBT T6). Send nothing and return
+        // Empty input is not a failure. Send nothing and return
         // cleanly, so streaming stays byte-identical to batch — the guarantee
         // `streaming_matches_batch_row_mode` pins, which no fixture exercised
         // for the empty case.
@@ -404,7 +404,7 @@ fn build_sliding_window_streaming(
     let Some((mut headers, has_header, prelude, mut title)) =
         read_header_with_lookahead(&mut records, skip_empty_rows)?
     else {
-        // Empty input is not a failure (TECH_DEBT T6). Send nothing and return
+        // Empty input is not a failure. Send nothing and return
         // cleanly, so streaming stays byte-identical to batch — the guarantee
         // `streaming_matches_batch_row_mode` pins, which no fixture exercised
         // for the empty case.
@@ -453,7 +453,7 @@ fn build_sliding_window_streaming(
                                 "delimiter_detected": char::from(used_delimiter).to_string(),
                                 "encoding": encoding.to_ascii_lowercase(),
                                 "chunk_index": chunk_index,
-                                // The file is one table block, id 0 (phase 5.1).
+                                // The file is one table block, id 0.
                                 "blocks": [0],
                             }),
                 }))
@@ -492,7 +492,7 @@ fn build_sliding_window_streaming(
                         "delimiter_detected": char::from(used_delimiter).to_string(),
                         "encoding": encoding.to_ascii_lowercase(),
                         "chunk_index": chunk_index,
-                        // The file is one table block, id 0 (phase 5.1).
+                        // The file is one table block, id 0.
                         "blocks": [0],
                     }),
             }))

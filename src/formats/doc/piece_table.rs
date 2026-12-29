@@ -214,7 +214,7 @@ pub fn parse_pieces_range(
     let pcd_start = cp_bytes;
     // `ccp_text` is the exclusive CP limit; `cp_from` the inclusive start. The
     // main text is [0, ccpText), and each later story is its own slice of the
-    // same piece table — see [MS-DOC] 2.5.4. (#70)
+    // same piece table — see [MS-DOC] 2.5.4.
     let cp_hi = ccp_text.max(0) as u32;
     let cp_lo = cp_from;
     let mut pieces = Vec::with_capacity(n);
@@ -270,7 +270,7 @@ pub fn parse_pieces_range(
 /// A `.doc`'s CP space runs main text, then footnotes, headers/footers,
 /// annotations, endnotes and text boxes, each with its own length in the FIB.
 /// Only the main text was ever read, so on sample.doc a footnote block, a
-/// header and a text box holding a whole table were silently dropped. (#70)
+/// header and a text box holding a whole table were silently dropped.
 pub fn reconstruct_story(
     word_doc: &[u8],
     table_stream: &[u8],

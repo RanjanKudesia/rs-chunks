@@ -173,7 +173,7 @@ fn repaired_bytes(data: &[u8], ext: &str) -> Vec<u8> {
         // An XLM macro sheet or a <sheet> with an empty r:id makes calamine
         // reject the whole workbook at open time, before any sheet is read —
         // so the per-sheet isolation below never gets a chance. Drop those
-        // entries from the sheet list and the ordinary worksheets load. (#21)
+        // entries from the sheet list and the ordinary worksheets load.
         super::repair::repair_ooxml_workbook_bytes(data).unwrap_or_else(|| data.to_vec())
     }
 }
@@ -840,7 +840,7 @@ fn parse_ods_cell_ref(reference: &str) -> Option<(usize, usize)> {
 ///
 /// [`get_named_table_names_for_sheet`] returns only the names, which is all
 /// `sheet` mode needs. `table` mode has to know *where* each range is to decide
-/// whether a detected region is that named table (TECH_DEBT #20).
+/// whether a detected region is that named table.
 pub fn get_ods_named_ranges_for_sheet(content: &[u8], sheet_name: &str) -> Vec<OdsNamedRange> {
     let mut reader = XmlReader::from_reader(content);
     let mut buf = Vec::new();
@@ -1076,7 +1076,7 @@ pub fn row_is_empty_public(row: &[Data]) -> bool {
 /// to be written out per mode, and only `row` and `sheet` ever got it:
 /// `semantic`, `page_aware`, `sliding_window` and `table` each silently dropped
 /// content on ~14 fixtures in the corpus, and batch `sliding_window` disagreed
-/// with its own streaming path as a result (TECH_DEBT #80). One definition, one
+/// with its own streaming path as a result. One definition, one
 /// behaviour.
 ///
 /// Callers may pass raw or column-padded rows: padding adds `Data::Empty`,
@@ -1149,11 +1149,11 @@ fn build_chunk_content(
 
 /// Record which sheets were skipped, on every chunk.
 ///
-/// #8 made an unreadable sheet skippable instead of fatal, which was right —
+/// An earlier fix made an unreadable sheet skippable instead of fatal, which was right —
 /// but it made the loss *silent*: a workbook whose chart sheet cannot be read
 /// now returns the other sheets and says nothing. `skipped_sheets` is always
 /// present (empty when nothing was dropped) so its absence never has to be
-/// interpreted. (#66)
+/// interpreted.
 pub fn stamp_skipped_sheets(chunks: &mut [XlsxChunkRecord], skipped: &[String]) {
     for chunk in chunks.iter_mut() {
         if let Some(map) = chunk.metadata.as_object_mut() {

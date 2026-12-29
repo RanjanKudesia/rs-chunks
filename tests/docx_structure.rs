@@ -2,8 +2,8 @@
 //!
 //! All three reproduce on `all_round.docx`, an accessibility-demo document with
 //! nested headings, a bulleted outline, and paragraphs that carry an inline
-//! image alongside their body text — the three shapes TECH_DEBT #1, #3 and #2
-//! each got wrong.
+//! image alongside their body text — three shapes that
+//! were each handled wrongly.
 
 use std::path::{Path, PathBuf};
 
@@ -27,7 +27,7 @@ fn contents(mode: &str) -> Vec<String> {
         .collect()
 }
 
-/// #1: `section` emitted chunks in the order sections *closed*, not the order
+/// `section` emitted chunks in the order sections *closed*, not the order
 /// they appear.
 ///
 /// Sections close inside-out — a subsection pops before its parent, and the
@@ -61,7 +61,7 @@ fn section_chunks_follow_reading_order() {
     );
 }
 
-/// #3: `semantic` chopped a bulleted list into three-item pieces.
+/// `semantic` chopped a bulleted list into three-item pieces.
 ///
 /// `can_short_merge` refuses to grow a chunk past three consecutive short
 /// paragraphs — right for prose, wrong for a list, where every item is short by
@@ -98,7 +98,7 @@ fn semantic_keeps_a_bulleted_list_together() {
     }
 }
 
-/// #2: `get_markdown` dropped the body text of any paragraph holding an inline
+/// `get_markdown` dropped the body text of any paragraph holding an inline
 /// image, emitting only the `[Image: …]` marker.
 ///
 /// `get_chunks` had the mirror-image bug — it kept the text and dropped the
@@ -132,7 +132,7 @@ fn markdown_keeps_text_that_shares_a_paragraph_with_an_image() {
     );
 }
 
-/// The chunk text is what `get_chunks` always returned; #2's markdown fix must
+/// The chunk text is what `get_chunks` always returned; the markdown fix must
 /// not have disturbed it.
 #[test]
 fn image_adjacent_text_still_reaches_the_chunks() {

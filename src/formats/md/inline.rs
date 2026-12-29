@@ -83,12 +83,12 @@ fn strip(c: &[char], out: &mut String) {
                 }
             }
             '<' => {
-                // An autolink is its own text (TECH_DEBT L4).
+                // An autolink is its own text.
                 if let Some(end) = autolink_end(c, i) {
                     out.extend(&c[i + 1..end]);
                     i = end + 1;
                 } else if let Some(end) = tag_end(c, i) {
-                    // Raw `<img>` is as much a picture as `![](…)` (#41/#42).
+                    // Raw `<img>` is as much a picture as `![](…)`.
                     let tag: String = c[i..end].iter().collect();
                     if let Some(alt) = html_img_alt(&tag) {
                         push_image(alt.trim(), out);

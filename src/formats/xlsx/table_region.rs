@@ -22,7 +22,7 @@ pub struct TableInfo {
     /// An OOXML table part does (`headerRowCount`), so its first row is the
     /// header. An ODF named range does not — it is a label over a rectangle and
     /// makes no claim about headers — so an ODS-named region keeps whatever the
-    /// heuristic decided and gains only its name (TECH_DEBT #20).
+    /// heuristic decided and gains only its name.
     pub declares_header: bool,
     pub start_row: usize,
     pub end_row: usize,
@@ -230,7 +230,7 @@ pub(super) fn read_named_tables_for_sheet(
     // `common.rs::get_named_table_names_for_sheet`, and it had drifted: only
     // that one knew about `.bin.rels`, so a `.xlsb` workbook with real tables
     // would have `sheet` mode list them while `table` mode reported every
-    // region unnamed (TECH_DEBT #20).
+    // region unnamed.
     // Prefer the workbook relationship: the sheet's position is not its part
     // number, so the ordinal read tables from the wrong sheet on any workbook
     // whose parts are not in sheet order (see `common::resolve_sheet_part`).
@@ -390,7 +390,7 @@ pub fn build_table_chunks(
         // `read_named_tables_for_sheet` reads OOXML *table parts*, which ODS
         // does not have — its named ranges live in `content.xml`. So `table`
         // mode reported every ODS region unnamed while `sheet` mode listed the
-        // names correctly: the same drift #20 closed for `.xlsb`, still open
+        // names correctly: the same drift already closed for `.xlsb`, still open
         // for `.ods`. It stayed invisible until a fixture existed whose named
         // range spans a data region rather than a single cell.
         //
@@ -512,7 +512,7 @@ pub fn build_table_chunks(
 
             // Header fallback, same rule the row-consuming modes apply via
             // `data_start_with_header_fallback`: a region whose only content was
-            // taken as its header still holds that content (TECH_DEBT #80).
+            // taken as its header still holds that content.
             if row_lines.is_empty() {
                 let local_header = header_row_abs.saturating_sub(base_row_index);
                 if let Some(header_row) = rows.get(local_header) {

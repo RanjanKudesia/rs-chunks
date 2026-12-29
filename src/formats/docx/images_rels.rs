@@ -25,12 +25,11 @@ pub(super) fn image_placeholder(alt: Option<&str>) -> String {
 
 /// A paragraph's chunk text, keeping **both** its words and its image marker.
 ///
-/// `get_markdown` emits the text and then the placeholder ([#2](TECH_DEBT.md)).
+/// `get_markdown` emits the text and then the placeholder.
 /// `get_chunks` did the opposite of what markdown used to do — it kept the text
 /// and dropped the marker — so a paragraph holding both lost its alt text from
 /// the chunks entirely, while a paragraph holding *only* an image did get
-/// `[Image: …]`. Chunks disagreed with markdown and with themselves
-/// ([#83](TECH_DEBT.md)).
+/// `[Image: …]`. Chunks disagreed with markdown and with themselves.
 pub(super) fn text_with_image_marker(text: String, has_drawing: bool, alt: Option<&str>) -> String {
     if !has_drawing {
         return text;

@@ -7,8 +7,7 @@
 //! current content: `poi_47261.ppt` reported `total_slides` **305** against
 //! **14** live (22 saves × one `SlideListWithText` each, concatenated), and
 //! deleted slide text — content the author believed removed — reached the
-//! output. Measured against all 28 corpus fixtures before implementation; the
-//! full derivation is the review lane's `spec_ppt_persist.md`.
+//! output. Measured against all 28 corpus fixtures before implementation.
 //!
 //! Resolution ([MS-PPT] §2.1.2): `CurrentUserAtom.offsetToCurrentEdit` → the
 //! newest `UserEditAtom` → follow `offsetLastEdit` back through every save,

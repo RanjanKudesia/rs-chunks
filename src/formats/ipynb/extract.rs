@@ -51,8 +51,7 @@ fn join_source(v: &Value) -> String {
 /// the colour sequences and nothing else: a cursor or erase sequence such as
 /// `ESC[2K` has no `m`, so the scan ran on to the *next* colour sequence and ate
 /// every character in between. `ESC[2KProgress cleared\n…` lost
-/// "Progress cleared" entirely — real traceback text, deleted silently
-/// (TECH_DEBT #44).
+/// "Progress cleared" entirely — real traceback text, deleted silently.
 fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let bytes = s.as_bytes();
@@ -114,7 +113,7 @@ fn decode_b64_image(data: &str) -> Option<Vec<u8>> {
 pub fn extract(bytes: &[u8]) -> Result<IpynbDoc, String> {
     // A notebook is JSON, so it inherits JSON's byte-level handling: strip a
     // BOM and transcode only when the bytes are not already UTF-8, without
-    // normalising newlines (TECH_DEBT C4). A BOM'd notebook was rejected as
+    // normalising newlines. A BOM'd notebook was rejected as
     // "expected value at line 1 column 1".
     let bytes = crate::text_encoding::to_utf8_bytes(bytes);
     let root: Value = serde_json::from_slice(&bytes)
@@ -287,7 +286,7 @@ fn render_outputs(
                 // address, pure noise — next to text/html "Testing testing" and a
                 // text/x-rst note block. Jupyter's own front-ends pick the richest
                 // available; so do we, falling back whenever the richer form
-                // converts to nothing. (#43)
+                // converts to nothing.
                 let rich = data
                     .and_then(|d| d.get("text/html"))
                     .map(join_source)
@@ -354,7 +353,7 @@ mod ansi_tests {
         assert_eq!(strip_ansi("plain text"), "plain text");
     }
 
-    /// TECH_DEBT #44. A non-SGR CSI sequence has no `m`, so scanning for one ran
+    /// A non-SGR CSI sequence has no `m`, so scanning for one ran
     /// past it into the next colour sequence and deleted everything between.
     #[test]
     fn a_non_sgr_sequence_does_not_swallow_the_text_after_it() {

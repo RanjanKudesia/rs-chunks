@@ -171,9 +171,9 @@ pub fn decode_text(bytes: &[u8]) -> (String, DetectedEncoding) {
 /// splitter in the engine looks for the literal `"\n\n"`. A Windows file's
 /// break is `"\r\n\r\n"`, which contains no `"\n\n"` — so a CRLF document
 /// used to come back as a single unsplit chunk with no heading, no section and
-/// no size bound, on every mode (TECH_DEBT #89). A classic Mac file, terminated
+/// no size bound, on every mode. A classic Mac file, terminated
 /// with bare `\r`, had no line breaks at all as far as `str::lines` was
-/// concerned, and the raw CR reached chunk content (#90).
+/// concerned, and the raw CR reached chunk content.
 ///
 /// Normalising once here is the fix rather than teaching seven `split("\n\n")`
 /// sites about `\r`: any splitter added later inherits it.
@@ -539,7 +539,7 @@ mod tests {
 mod newline_tests {
     use super::*;
 
-    /// TECH_DEBT #89. Every block splitter in the engine looks for `"\n\n"`.
+    /// Every block splitter in the engine looks for `"\n\n"`.
     /// A Windows paragraph break is `"\r\n\r\n"`, which does not contain it, so
     /// a CRLF document came back as one unsplit chunk on every mode.
     #[test]
@@ -549,7 +549,7 @@ mod newline_tests {
         assert!(text.contains("\n\n"), "the block splitter must see a break");
     }
 
-    /// TECH_DEBT #90. `str::lines()` strips a `\r` that precedes a `\n` but
+    /// `str::lines()` strips a `\r` that precedes a `\n` but
     /// treats a lone `\r` as ordinary text, so a classic Mac document had no
     /// line breaks at all and the raw CR reached chunk content.
     #[test]

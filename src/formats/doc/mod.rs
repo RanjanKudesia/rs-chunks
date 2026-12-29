@@ -34,7 +34,7 @@ use structural::{
 /// The metadata every `.doc` text chunk carries.
 ///
 /// Both the plain and the `_with_images` paths go through this. Building the
-/// object twice is how [#78](TECH_DEBT.md)/[#79](TECH_DEBT.md) happened —
+/// object twice is how error prefixes and lost keys happened —
 /// a key added to one path and not the other is invisible to the golden
 /// snapshot until someone reads the output by hand.
 pub(crate) fn chunk_metadata(
@@ -53,10 +53,10 @@ pub(crate) fn chunk_metadata(
         "paragraph_type": record.paragraph_type,
         "heading_level": record.heading_level,
         // 1-based hard-page number, or null when the document declares
-        // no page breaks at all (TECH_DEBT #11).
+        // no page breaks at all.
         "page_number": ctx.page_number,
         // Section breadcrumbs, list depth and table shape — the DOCX depth
-        // `.doc` was missing (TECH_DEBT #12). Each is null when the chunk does
+        // `.doc` was missing. Each is null when the chunk does
         // not start on that kind of paragraph.
         "section_heading": ctx.section_heading,
         "section_heading_level": ctx.section_heading_level,

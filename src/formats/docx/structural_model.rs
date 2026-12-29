@@ -31,7 +31,7 @@ pub(super) const SHORT_PARAGRAPH_THRESHOLD: usize = 80;
 /// 20 characters, and measuring bytes instead only moves the cliff rather than
 /// removing it. Ending on sentence-final punctuation is the script-neutral
 /// signal — `Figure 3` and `Screen Reader` do not, in any language.
-/// Cap on an assembled heading section (TECH_DEBT #91).
+/// Cap on an assembled heading section.
 ///
 /// Matches `MAX_CHUNK_CHARS` in `txt`, `html` and `md`, so a docx section is
 /// bounded the same way every other prose format is. Named separately from
@@ -302,7 +302,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                         prov: block.prov(),
                     });
                 }
-                // Pictures inside table cells are content like any other. (#71)
+                // Pictures inside table cells are content like any other.
                 for (rid, alt) in &block.images {
                     out.push(DocumentElement {
                         content_type: ContentType::Image,
@@ -370,7 +370,7 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                     // blip rides along on the element above — the rest were
                     // dropped. poi_VariousPictures.docx puts five drawings in
                     // one <w:p>, and because the first is an .wmf we cannot
-                    // decode, it returned NO images at all. (#13)
+                    // decode, it returned NO images at all.
                     for (k, (rid, alt)) in block.images.iter().enumerate().skip(1) {
                         out.push(DocumentElement {
                             content_type: ContentType::Image,

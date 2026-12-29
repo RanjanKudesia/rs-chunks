@@ -79,7 +79,7 @@ pub fn build_sheet_chunks(
             line_rows.push(base_row + row_index);
         }
 
-        // F2 guard: if the only content was consumed as a header (e.g. a single
+        // Guard: if the only content was consumed as a header (e.g. a single
         // merged title cell), don't emit an empty sheet — surface that content.
         if data_lines.is_empty() {
             if let Some(hrow) = header_row_index.and_then(|idx| rows.get(idx)) {

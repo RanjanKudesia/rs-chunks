@@ -1,8 +1,8 @@
-//! A shorter document must never be reported as a complete one (TECH_DEBT F7).
+//! A shorter document must never be reported as a complete one.
 //!
 //! This is the worst failure shape a chunking library has: the caller cannot
 //! tell "this document is short" from "we lost most of it", and nothing in the
-//! output hints that anything is missing. L14 fixed one instance of it for
+//! output hints that anything is missing. One instance of it was fixed for
 //! EPUB's chunker; these are the rest.
 //!
 //! Two shapes of fix, chosen by whether the loss has a natural unit:
@@ -13,7 +13,7 @@
 //!   lose an 800-chunk book, and one bad message must not lose a 5,000-message
 //!   mailbox — but the gap has to be stated, not left blank. `skipped_*` is
 //!   always present and empty when nothing was lost, so its absence never has
-//!   to be interpreted. That is the contract xlsx's `skipped_sheets` set (#66).
+//!   to be interpreted. That is the contract xlsx's `skipped_sheets` set.
 
 use chunks_rs::formats::{eml, epub};
 

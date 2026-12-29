@@ -110,8 +110,8 @@ pub(crate) fn split_title(records: &[Vec<String>]) -> (String, usize) {
 /// record was a header or the first row of data.
 ///
 /// Streaming cannot look at the whole file, but it must reach the *same*
-/// conclusion the batch path does or the two disagree about the same input
-/// (#25). Buffering `HEADER_SNIFF_ROWS` rows is enough for the heuristic and
+/// conclusion the batch path does or the two disagree about the same input.
+/// Buffering `HEADER_SNIFF_ROWS` rows is enough for the heuristic and
 /// bounded regardless of file size.
 ///
 /// Returns the headers to use, whether they came from the file, and the rows
@@ -188,11 +188,11 @@ pub(crate) fn parse_csv_to_rows(table: super::table::Table, skip_empty_rows: boo
 
     // CSV cannot say whether row 1 is a header. Assuming it always is deletes
     // the first row of every headerless file — and with include_headers=True,
-    // stamps its values onto every other row as labels. (#26)
+    // stamps its values onto every other row as labels.
     // Decide from the same short lookahead streaming uses, and do NOT pad to a
     // global maximum — streaming cannot see the whole file, so any use of
     // whole-file knowledge here makes the two paths disagree on a ragged file
-    // and breaks the "streaming output is identical to batch" guarantee (#25).
+    // and breaks the "streaming output is identical to batch" guarantee.
     // Widths are grown per emitted chunk instead, exactly as streaming does.
     let sniff = &data_rows[..data_rows.len().min(HEADER_SNIFF_ROWS)];
     let has_header = first_row_is_header(&headers, sniff);
@@ -242,7 +242,7 @@ pub(crate) fn build_row_chunks(
         let row_count = group.len();
         let row_end = row_start + row_count - 1;
         // Grow to the widest row seen SO FAR, not the widest in the file —
-        // that is all streaming can know at this point. (#25)
+        // that is all streaming can know at this point.
         let widest = group.iter().map(Vec::len).max().unwrap_or(0);
         if widest > headers.len() {
             headers = normalize_headers(headers, widest);
@@ -262,7 +262,7 @@ pub(crate) fn build_row_chunks(
                 "delimiter_detected": delimiter_str(delimiter),
                 "encoding": encoding.to_ascii_lowercase(),
                 "chunk_index": chunk_index,
-                // The file is one table block, id 0 (phase 5.1).
+                // The file is one table block, id 0.
                 "blocks": [0],
             }),
         });

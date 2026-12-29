@@ -4,7 +4,7 @@
 //! (unicode-org/unicodetools, normative per its header; successor data of
 //! WG2 N4384) and Adobe's `symbol.txt`/`zdingbat.txt` vendor mappings.
 //! Sources are SHA-256-pinned in the generator; a Private-Use-Area target
-//! is dropped rather than guessed. See TECH_DEBT F9.
+//! is dropped rather than guessed.
 
 pub(super) static SYMBOL: &[(u8, char)] = &[
     (0x20, '\u{0020}'),

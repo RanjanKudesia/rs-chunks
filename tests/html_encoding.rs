@@ -1,4 +1,4 @@
-//! Non-UTF-8 HTML must decode rather than fail or mangle (TECH_DEBT C7).
+//! Non-UTF-8 HTML must decode rather than fail or mangle.
 //!
 //! Found by the neutral x86 full-corpus run: these were 2 of only 3 legitimate
 //! documents in 638 that the engine could not read, and both competitors read
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 /// `Option<PathBuf>` with every test opening `let Some(corpus) = corpus() else
 /// { return }`, and every per-file guard was a silent `continue`/`return` too —
 /// so deleting the fixtures left all four tests **passing**. A test that pins
-/// nothing while appearing to pin C7 is worse than no test, because the gap it
+/// nothing while appearing to pin this is worse than no test, because the gap it
 /// guards is then believed closed.
 fn corpus() -> PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -134,7 +134,7 @@ fn every_mode_decodes_the_same_document() {
     }
 }
 
-/// A plain UTF-8 document must be byte-identical to what it was before C7.
+/// A plain UTF-8 document must be byte-identical to what it was before that.
 ///
 /// This is what makes the change safe: the decoder only consults a declaration
 /// or detection for bytes that are *not* valid UTF-8.

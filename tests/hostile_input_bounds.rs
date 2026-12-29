@@ -2,7 +2,7 @@
 //!
 //! A stack overflow and an out-of-memory abort are **not panics** — they are
 //! process aborts, so `catch_unwind` cannot intercept them and no caller, in
-//! any language, can defend against them. TECH_DEBT T12 was one of these, fixed
+//! any language, can defend against them. A spreadsheet allocation was one of these, fixed
 //! by upgrading a dependency; these are the same shape in our own code.
 //!
 //! Measured before the fix: a **480 KB** file of nested OfficeArt container

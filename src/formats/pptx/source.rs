@@ -4,7 +4,7 @@
 //! once per call.
 //!
 //! The seam of the JSON-first design, as `docx::source` is for DOCX: today it
-//! is built from the package; `lower()` (phase 6.2.6) builds the same `Source`
+//! is built from the package; `lower()` builds the same `Source`
 //! from a JSON document. The modes never know which.
 
 use crate::formats::zip_limits::Pictures;

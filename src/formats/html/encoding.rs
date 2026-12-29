@@ -11,7 +11,7 @@
 //! `windows-1251` and `tika_noisy-meta-encoding-arabic.html` declares
 //! `iso-8859-6`. Both competitors read them; this engine returned an error.
 //! They were 2 of only 3 legitimate documents in a 638-file corpus it could not
-//! read (TECH_DEBT C7).
+//! read.
 //!
 //! ## Precedence, and where it deliberately differs from the WHATWG spec
 //!
@@ -22,7 +22,7 @@
 //!    document that was already correct. A file that is valid UTF-8 while
 //!    declaring something else is mislabelled, and trusting the bytes that
 //!    actually decode is the safer reading. This mirrors the `"auto"` policy
-//!    C4 introduced for CSV.
+//!    of CSV.
 //! 3. **`<meta charset>`** — the document's own declaration, honoured through
 //!    `encoding_rs`, which speaks every WHATWG label.
 //! 4. **Detection** — `text_encoding::decode_text`, the same BOM/UTF-16/cp1252

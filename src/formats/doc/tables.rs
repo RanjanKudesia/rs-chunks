@@ -5,7 +5,7 @@
 //! paragraph that ends a row carries `sprmPFTtp` as well ([MS-DOC] 2.4.3). So
 //! the structure is recovered by grouping the run of in-table paragraphs and
 //! cutting it at those two marks — which is what makes per-row/per-column
-//! metadata possible at all (TECH_DEBT #12).
+//! metadata possible at all.
 //!
 //! Cells can span several paragraphs (a `\r` inside a cell), so a cell is
 //! everything accumulated up to its cell mark, not one paragraph.

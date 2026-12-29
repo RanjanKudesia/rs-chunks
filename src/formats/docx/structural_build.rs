@@ -380,11 +380,11 @@ pub(super) fn flush_section(
 
         // A section is every element between one heading and the next, so it
         // grows without limit — `poi_bug59058.docx` produced an 18,546-character
-        // chunk. #68 bounded the md pipeline, txt and html; docx was left out
+        // chunk. The md pipeline, txt and html were bounded first; docx was left out
         // because this is an assembled section rather than a block, and that is
         // the only reason. Splitting here keeps the section model intact: the
         // heading association is metadata, not position, so every part carries
-        // the same heading, level, page and notes (TECH_DEBT #91).
+        // the same heading, level, page and notes.
         //
         // Tables are not affected — they never enter `section_parts`; the table
         // arm flushes the pending section and pushes its own chunk. `table` is

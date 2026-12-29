@@ -1,4 +1,4 @@
-//! TECH_DEBT #46: a chunk built from several JSON records must say which.
+//! A chunk built from several JSON records must say which.
 //!
 //! `section`, `semantic` and `page_aware` group blocks, and for a record-based
 //! format that means concatenating unrelated records with nothing to tell a
@@ -40,7 +40,7 @@ fn ranges(name: &str, mode: &str) -> Vec<(u64, u64)> {
         .collect()
 }
 
-/// The fixture the tracker measured: 25 products, one per line.
+/// The measured fixture: 25 products, one per line.
 #[test]
 fn every_mode_names_the_records_a_chunk_came_from() {
     for mode in MODES {
@@ -78,7 +78,7 @@ fn element_level_modes_map_one_record_to_one_chunk() {
     }
 }
 
-/// The grouping modes are the point of #46: their chunks must partition the
+/// The grouping modes are the point of record ranges: their chunks must partition the
 /// records, with no gap and no chunk claiming a record it does not contain.
 #[test]
 fn grouping_modes_partition_the_records_without_gaps() {

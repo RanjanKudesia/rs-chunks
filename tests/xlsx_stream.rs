@@ -77,7 +77,7 @@ fn signature(chunks: &[Chunk]) -> Vec<(String, String, String)> {
 
 /// The core guarantee. Content, `content_type` and **every metadata value** must
 /// match — `skipped_sheets` and `chunk_index` are exactly the fields a
-/// hand-written state machine gets wrong (#66 was a `skipped_sheets` mismatch).
+/// hand-written state machine gets wrong (one bug was a `skipped_sheets` mismatch).
 #[test]
 fn stream_matches_batch_for_every_mode() {
     let files = fixtures();
@@ -360,7 +360,7 @@ fn password_protected_workbooks_report_the_real_reason() {
 /// after the header yields nothing. `row` and `sheet` had a fallback for this
 /// from the start. `semantic`, `page_aware`, `sliding_window` and `table` never
 /// got one and silently returned zero chunks for ~14 fixtures each — including
-/// templates, whose whole content is column names (TECH_DEBT #80).
+/// templates, whose whole content is column names.
 ///
 /// `calamine_issue3.xlsm` is one sheet holding exactly `1 | a`. `get_markdown`
 /// shows the content is there, so a mode returning nothing is losing it.

@@ -5,8 +5,7 @@
 //! actually *drawn*. The distinction matters — a page's `/XObject` resource
 //! dictionary lists what is *available*, and `pdfjs_images.pdf` offers five
 //! images while its content stream draws four. Walking the stream is also the
-//! only way to descend into Form XObjects, which is where those images live
-//! ([#57](TECH_DEBT.md)).
+//! only way to descend into Form XObjects, which is where those images live.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -599,7 +598,7 @@ mod inline_image_tests {
         assert!(out.starts_with("q 1 0 0 1 0 0 cm"), "{out:?}");
     }
 
-    /// TECH_DEBT #86. A `BI` with no `ID`, or no `EI`, used to `break` — which
+    /// A `BI` with no `ID`, or no `EI`, used to `break` — which
     /// discarded the whole remainder of the stream. That is the same 55 KB text
     /// loss this function was written to prevent, in the malformed case.
     #[test]

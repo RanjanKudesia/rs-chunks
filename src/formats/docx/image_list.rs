@@ -2,7 +2,7 @@
 //!
 //! `DocxBlock.image_rid` / `image_alt` keep only a paragraph's FIRST drawing.
 //! Every reader that used them lost the later images in a paragraph — and all
-//! of them when the first was an unrenderable `.wmf`/`.emf` (#13). The default
+//! of them when the first was an unrenderable `.wmf`/`.emf`. The default
 //! chunker was fixed at the time; markdown, section and semantic were not, so
 //! `poi_VariousPictures.docx` returned 2 images from five modes and 0 from
 //! those three. They all read slots from here now.

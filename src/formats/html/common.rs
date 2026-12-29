@@ -1005,7 +1005,7 @@ fn list_parts(html: &str, open: &mut usize, mut part: impl FnMut(&str, usize)) {
 ///
 /// `extract_tag_blocks` scans at any depth, which is right for a flat document
 /// and wrong inside a table: a nested table's `<tr>`s were collected as extra
-/// rows of the parent (TECH_DEBT #24).
+/// rows of the parent.
 fn find_block_end_skipping(html: &str, from: usize, tag: &str, container: &str) -> usize {
     let bytes = html.as_bytes();
     let mut i = from;
@@ -1149,7 +1149,7 @@ type Outside = (Vec<HtmlImage>, Vec<HtmlImage>);
 ///
 /// Nested tables are rendered in place, inside the cell that holds them,
 /// instead of leaking their rows into the parent and losing their cell
-/// separators (TECH_DEBT #24).
+/// separators.
 ///
 /// `row_sep` is `"\n"` at the top level, so one row reads as one line. A table
 /// nested inside a cell uses `" / "` instead: its rows must stay on the parent
@@ -1364,7 +1364,7 @@ fn separates(tag: &str) -> bool {
         || tag_to_block_type(tag).is_some() && !matches!(tag, "label" | "button")
 }
 
-/// The text of `input`. Where a tag [`separates`], a new line if `breaks` says
+/// The text of `input`. Where a tag `separates`, a new line if `breaks` says
 /// so and a space if not.
 pub fn strip_tags(input: &str, breaks: fn(&str) -> bool) -> String {
     let mut out = String::with_capacity(input.len());

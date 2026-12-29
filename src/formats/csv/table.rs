@@ -35,7 +35,7 @@ impl Table {
             encoding: encoding.to_string(),
             no_data_line,
         };
-        // Blank input parses fine and holds nothing (TECH_DEBT T6); it must
+        // Blank input parses fine and holds nothing; it must
         // not reach delimiter detection or become a header row.
         if text.trim().is_empty() {
             return Ok(table);

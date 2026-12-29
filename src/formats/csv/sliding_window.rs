@@ -41,7 +41,7 @@ pub(crate) fn build_sliding_window_chunks(
         let end = (cursor + window_size).min(data_rows.len());
         let window = &data_rows[cursor..end];
         let row_end = row_start + window.len() - 1;
-        // Widest row seen so far, matching what streaming can know. (#25)
+        // Widest row seen so far, matching what streaming can know.
         let widest = window.iter().map(Vec::len).max().unwrap_or(0);
         if widest > headers.len() {
             headers = normalize_headers(headers, widest);
@@ -64,7 +64,7 @@ pub(crate) fn build_sliding_window_chunks(
                 "delimiter_detected": delimiter_str(delimiter),
                 "encoding": encoding.to_ascii_lowercase(),
                 "chunk_index": chunk_index,
-                // The file is one table block, id 0 (phase 5.1).
+                // The file is one table block, id 0.
                 "blocks": [0],
             }),
         });

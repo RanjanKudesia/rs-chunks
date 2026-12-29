@@ -103,7 +103,7 @@ pub fn parse_fib(word_doc: &[u8]) -> Result<Fib, String> {
     // [MS-DOC] 2.5.4: the stories follow ccpText in CP order — footnotes,
     // headers/footers, macros (reserved3), annotations, endnotes, text boxes,
     // header text boxes. Each is real document content and none of it was ever
-    // extracted (#70). Read defensively: older FIBs are shorter, so a field
+    // extracted. Read defensively: older FIBs are shorter, so a field
     // past the end is simply absent.
     let ccp_at = |i: usize| -> i32 {
         if cslw > i {

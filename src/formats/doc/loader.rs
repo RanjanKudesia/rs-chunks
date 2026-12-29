@@ -105,8 +105,8 @@ impl ParsedDoc {
     ///
     /// `to_markdown_with_images` used `main_paragraphs_indexed` alone, so
     /// asking for images returned LESS TEXT than not asking — measured, up to
-    /// 91% less (`poi_footnote.doc`: 101 chars -> 9). That is TECH_DEBT L5
-    /// verbatim, recurring in a module L5 never touched.
+    /// 91% less (`poi_footnote.doc`: 101 chars -> 9). That is the same
+    /// defect as before, recurring in a module the first fix never touched.
     pub fn all_paragraphs_indexed(&self) -> Result<IndexedAndSideStories, String> {
         let main = self.main_paragraphs_indexed()?;
         let mut side = Vec::new();
@@ -131,11 +131,11 @@ impl ParsedDoc {
     ///
     /// They are appended rather than interleaved because the binary format
     /// gives no reliable way to place a footnote back at its reference point,
-    /// and a labelled block at the end is honest about that (#70).
+    /// and a labelled block at the end is honest about that.
     ///
     /// They go through the same extractor as the main text, so a table in a
     /// text box — which is where sample.doc keeps its only table — comes out as
-    /// a table rather than as cell text run together (#12).
+    /// a table rather than as cell text run together.
     fn append_side_stories(&self, paragraphs: &mut Vec<DocParagraph>) {
         let f = &self.fib;
         let mut cp = f.ccp_text.max(0) as u32;
@@ -167,7 +167,7 @@ impl ParsedDoc {
             }
             // Level 1, so the label closes the main text's heading trail
             // instead of nesting under whatever section it happened to end on
-            // — a footnote block is not a subsection of the Conclusion (#12).
+            // — a footnote block is not a subsection of the Conclusion.
             paragraphs.push(DocParagraph::plain(
                 format!("[{label}]"),
                 ParagraphType::Heading(1),

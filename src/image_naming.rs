@@ -10,7 +10,7 @@
 //! because a PDF image is identified by its object id and its reading-order
 //! position on a page rather than by its decoded bytes.
 //!
-//! # Why this is not `DefaultHasher` (TECH_DEBT #76)
+//! # Why this is not `DefaultHasher`
 //!
 //! Seven formats each had their own copy of
 //!
@@ -119,7 +119,7 @@ mod tests {
     }
 
     /// No length prefix enters the stream — that prefix was written as a
-    /// native `usize` and is why wasm32 and 64-bit hosts disagreed (#76).
+    /// native `usize` and is why wasm32 and 64-bit hosts disagreed.
     #[test]
     fn the_hash_does_not_depend_on_a_length_prefix() {
         // Two inputs whose 4-byte and 8-byte length prefixes would differ, and

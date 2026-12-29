@@ -22,7 +22,7 @@ for raw in sys.stdin:
     path, ext, mode = rec["path"], rec["ext"], rec["mode"]
     key = ext
 
-    # get_markdown is a separate public API and diverged silently once (#75),
+    # get_markdown is a separate public API and diverged silently once,
     # so it is compared here rather than assumed to follow the chunks.
     if mode == "__markdown__":
         try:

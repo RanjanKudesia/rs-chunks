@@ -26,7 +26,7 @@ fn ensure_email(file_path: &str) -> Result<()> {
 /// Same shape as the `.odp` slide pass: the `## Message N` heading marks the
 /// boundary. A 152-message mailbox used to give every chunk the same
 /// `{source_type, message_count}` — the per-message envelope was parsed and
-/// thrown away, so "which message is this?" was unanswerable. (#36)
+/// thrown away, so "which message is this?" was unanswerable.
 fn inject_message_metadata(chunks: &mut [Chunk], infos: &[MboxMessageInfo]) {
     let by_index: std::collections::HashMap<u64, &MboxMessageInfo> =
         infos.iter().map(|i| (i.index as u64, i)).collect();
@@ -141,7 +141,7 @@ fn load_bytes(raw: &[u8], file_path: &str) -> Result<(Loaded, Vec<MboxMessageInf
         ))
     } else {
         // A single `.eml` has no unit to isolate: if the message did not parse,
-        // there is no document. Propagate, per T6's rule that structurally
+        // there is no document. Propagate, per the rule that structurally
         // invalid raises while nothing-to-chunk returns `[]`.
         let doc = parse_message_bytes(raw).map_err(ChunkError::Parse)?;
         let markdown = document_to_markdown(&doc, 1);

@@ -169,7 +169,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     let mut table_stack: Vec<TableState> = Vec::new();
     // Images inside table cells. Cell paragraphs deliberately do not set
     // `in_paragraph` (the table walker owns them), so the paragraph-level blip
-    // harvest never sees them and every picture in a table was dropped. (#71)
+    // harvest never sees them and every picture in a table was dropped.
     let mut table_images: Vec<(String, Option<String>)> = Vec::new();
     let mut table_drawing_depth: i32 = 0;
     let mut table_pending_alt: Option<String> = None;
@@ -629,7 +629,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.image_rid = Some(rid.clone());
                         }
                         // Keep EVERY blip: a paragraph can hold a gallery, and
-                        // the first one may be a format we cannot decode. (#13)
+                        // the first one may be a format we cannot decode.
                         if !ps.images.iter().any(|(r, _)| *r == rid) {
                             ps.images.push((rid, ps.pending_alt.take()));
                         }
@@ -771,8 +771,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     // characters, fusing `column1<tab>Mid` into `column1Mid`
                     // and flattening an 88-row tab-delimited table into prose.
                     //
-                    // Rendering rule (research-settled, see the review
-                    // register X4): a MID-LINE tab is inert in GFM and is
+                    // Rendering rule (research-settled):
+                    // a MID-LINE tab is inert in GFM and is
                     // emitted literally, preserving tab-delimited structure.
                     // A tab while the accumulator is still empty is in the
                     // line's leading-whitespace run, where any tab (or 4
@@ -843,7 +843,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else if qname_eq(name, b"sym") && ruby_rt_depth == 0 {
                     // `<w:sym w:font="Wingdings" w:char="F04A"/>` — a glyph
                     // from a symbol font. Previously ignored entirely, so a
-                    // Wingdings check mark or smiley simply vanished (F9).
+                    // Wingdings check mark or smiley simply vanished.
                     // ISO/IEC 29500-1: the character code is the low octet;
                     // producers write both the `F0xx` PUA form and the bare
                     // form, so both are accepted. An unmapped glyph emits
@@ -975,7 +975,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"blip") && table_drawing_depth > 0 {
                     // `<a:blip/>` is self-closing, so it only ever reaches the
-                    // Empty arm — the Start-arm branch never sees it. (#71)
+                    // Empty arm — the Start-arm branch never sees it.
                     if let Some(rid) = harvest_blip_embed(&e) {
                         table_pictures += 1;
                         // The JSON table places each image in its own cell.
@@ -994,7 +994,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.image_rid = Some(rid.clone());
                         }
                         // Keep EVERY blip: a paragraph can hold a gallery, and
-                        // the first one may be a format we cannot decode. (#13)
+                        // the first one may be a format we cannot decode.
                         if !ps.images.iter().any(|(r, _)| *r == rid) {
                             ps.images.push((rid, ps.pending_alt.take()));
                         }
@@ -1431,7 +1431,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             let (footnote_refs, endnote_refs) = (ids(false), ids(true));
                             // A table whose cells hold only pictures renders as
                             // empty text — but it still has content. Emitting
-                            // nothing here discarded the images with it. (#71)
+                            // nothing here discarded the images with it.
                             if !rendered.is_empty() || !table_images.is_empty() {
                                 blocks.push(DocxBlock {
                                     kind: DocxBlockKind::Table,

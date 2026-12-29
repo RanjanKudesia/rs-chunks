@@ -1,4 +1,4 @@
-//! Every image in a paragraph survives every output (#13).
+//! Every image in a paragraph survives every output.
 //!
 //! poi_VariousPictures.docx holds five drawings in ONE paragraph: .wmf, .png,
 //! .pict, .emf, .jpeg. The engine extracts the two web formats. Readers that

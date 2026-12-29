@@ -315,7 +315,7 @@ impl Walker {
     }
 
     /// An image contributes nothing to the text otherwise, so a reader cannot
-    /// tell one was there (#53). A real Markdown image reference, not a literal
+    /// tell one was there. A real Markdown image reference, not a literal
     /// "[Image]": the Markdown chunker strips `[` and `]` as link syntax, so a
     /// bare placeholder arrives as the word "Image".
     ///
@@ -413,7 +413,7 @@ fn join_blocks(blocks: &[String]) -> String {
 /// `<text:list>` on its own cannot say whether it is ordered. The walker
 /// hardcoded `false`, and every numbered list rendered as bullets —
 /// odftoolkit_Bullets_and_Numbering.odt has four numbered lists and one
-/// bulleted one, and all five came out identical. (#50)
+/// bulleted one, and all five came out identical.
 fn ordered_list_styles(content_xml: &str) -> std::collections::HashMap<String, bool> {
     let mut out = std::collections::HashMap::new();
     let mut rest = content_xml;
@@ -480,7 +480,7 @@ fn heading_level(e: &quick_xml::events::BytesStart) -> Option<u8> {
 /// mid-document syntax error means everything after it is unread and the amount
 /// lost is unknowable, so returning the prefix with `Ok` made a document that
 /// parsed 5% of the way indistinguishable from one that is 5% long. That is the
-/// L14 contract — "structurally invalid raises, nothing-to-chunk returns `[]`" —
+/// same contract — "structurally invalid raises, nothing-to-chunk returns `[]`" —
 /// applied to ODF.
 pub fn content_to_markdown(
     content_xml: &str,
@@ -589,7 +589,7 @@ pub(super) fn walk(
                         w.list_depth += 1;
                         // A nested list usually omits the style name and
                         // continues its parent's, so inherit rather than
-                        // falling back to "bullet". (#50)
+                        // falling back to "bullet".
                         let inherited = w.ordered_stack.last().copied().unwrap_or(false);
                         let ordered = attr(&e, b"text:style-name")
                             .and_then(|n| w.list_styles.get(&n).copied())

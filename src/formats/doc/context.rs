@@ -1,10 +1,10 @@
 //! Where a chunk sits in a `.doc`/`.ppt`'s structure.
 //!
-//! Page provenance ([#11](TECH_DEBT.md), [#18](TECH_DEBT.md)) established the
+//! Page provenance established the
 //! rule the rest of the structural metadata follows: a chunk belongs to the
 //! position of the paragraph it *starts* on, because that is what a reader
 //! looking it up would turn to. Section breadcrumbs, list depth and table shape
-//! are all resolved the same way (#12).
+//! are all resolved the same way.
 
 use std::collections::HashMap;
 

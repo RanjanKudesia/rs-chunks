@@ -32,7 +32,7 @@ pub struct EmlDocument {
     pub message_id: Option<String>,
     /// `In-Reply-To` and `References`. mail-parser has always exposed these and
     /// nothing read them — the cheapest email-specific structure there is, and
-    /// the only thing that lets a consumer reconstruct a thread. (#37)
+    /// the only thing that lets a consumer reconstruct a thread.
     pub in_reply_to: Vec<String>,
     pub references: Vec<String>,
     pub body: String,
@@ -128,7 +128,7 @@ fn select_body(msg: &Message) -> (String, HashSet<usize>) {
             let t = text.trim();
             if !t.is_empty() {
                 // The declared charset can be wrong; check the result before
-                // trusting it. (#72)
+                // trusting it.
                 let t = redecode_if_charset_mismatched(msg, t).unwrap_or_else(|| t.to_string());
                 let words = literal(plain_words(part, &t).trim());
                 return (plain_lines(&words).into_owned(), used);
@@ -183,7 +183,7 @@ fn image_ext(mime: Option<&str>) -> &'static str {
 /// that parsed and is simply empty. Both used to come back as
 /// `EmlDocument::default()`, so "this message is empty" and "we lost this
 /// message" were the same answer, and in an mbox the loss showed only as a
-/// blank `## Message N` (TECH_DEBT F7).
+/// blank `## Message N`.
 pub fn parse_message_bytes(raw: &[u8]) -> std::result::Result<EmlDocument, String> {
     // `mail-parser` can panic on some adversarial MIME structures (e.g. an
     // invalid multipart part-id). Under PyO3 that panic was caught at the
@@ -247,7 +247,7 @@ fn replacement_ratio(text: &str) -> f32 {
 /// while the bytes on disk are UTF-8; honouring the label produced 687
 /// replacement characters from a file with only 16 invalid sequences of its
 /// own. A declared charset is a claim, and this is the same rule
-/// `text_encoding.rs` already applies to `.txt` — verify before trusting. (#72)
+/// `text_encoding.rs` already applies to `.txt` — verify before trusting.
 ///
 /// Only untransformed bodies are retried; base64/quoted-printable ones have
 /// already been transfer-decoded and re-deriving them here would be wrong.
@@ -367,7 +367,7 @@ pub fn document_from_message(msg: &Message) -> EmlDocument {
                 });
             }
             PartType::Text(t) => {
-                // A text attachment's content is content (#35) — unless it is
+                // A text attachment's content is content — unless it is
                 // styling/scripting, which is listed by name and size only.
                 let mime = full_content_type(part);
                 let embedded = if is_non_prose_text(mime.as_deref()) {
@@ -386,7 +386,7 @@ pub fn document_from_message(msg: &Message) -> EmlDocument {
             PartType::Html(t) => {
                 // An HTML attachment goes through the same converter the HTML
                 // *body* uses. Inlining the raw markup would dump a DOCTYPE and
-                // a stylesheet into the chunk instead of the words. (#35)
+                // a stylesheet into the chunk instead of the words.
                 let text = html_to_markdown_str(t.as_ref());
                 doc.attachments.push(EmlAttachment {
                     filename: part.attachment_name().map(|s| s.to_string()),

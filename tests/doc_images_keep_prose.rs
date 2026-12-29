@@ -1,4 +1,4 @@
-//! Asking for images must not return less text than not asking (TECH_DEBT L5).
+//! Asking for images must not return less text than not asking.
 //!
 //! `to_markdown_with_images` loaded only the MAIN story, while `to_markdown`
 //! loads main + footnotes + headers/footers + comments + endnotes + text boxes.
@@ -7,8 +7,8 @@
 //! returned 101 — **91% of the document gone** — and `sample.doc` lost the only
 //! table it has, which lives in a text box.
 //!
-//! L5 was fixed once for another module. This is the same defect recurring in a
-//! module L5 never touched, which is why the invariant is now pinned rather
+//! This was fixed once for another module. It is the same defect recurring in a
+//! module that fix never touched, which is why the invariant is now pinned rather
 //! than the symptom.
 //!
 //! The golden snapshot cannot catch this: `golden_snapshot.py` only ever calls

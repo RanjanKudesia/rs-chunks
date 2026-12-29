@@ -1,4 +1,4 @@
-//! A text-less PDF must say *why* (TECH_DEBT F8).
+//! A text-less PDF must say *why*.
 //!
 //! "…scanned or image-only… pass `list_images`" was returned for **any**
 //! `has_text == false`. An encrypted PDF is the commonest real-world failure and
@@ -75,7 +75,7 @@ fn a_genuine_scan_still_gets_the_scan_message() {
 
 /// The batch and streaming entry points must give the SAME diagnosis.
 ///
-/// F8 branched the error three ways in `mod.rs` but `stream.rs` kept its own
+/// A fix branched the error three ways in `mod.rs` but `stream.rs` kept its own
 /// copy of the old message — so the same encrypted file was reported as
 /// encrypted in six modes and as "scanned or image-only" in `default`, which
 /// routes through the incremental backend. One document, two answers.

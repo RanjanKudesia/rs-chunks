@@ -25,7 +25,7 @@ pub struct EpubDoc {
     ///
     /// A TOC's link list chunked as `short_disconnected_paragraph` is
     /// indistinguishable from real prose and pollutes retrieval — every book
-    /// contributes a chunk that is just chapter names. (#40)
+    /// contributes a chunk that is just chapter names.
     pub is_navigation: bool,
 }
 
@@ -38,7 +38,7 @@ pub struct EpubPackage {
     /// the shortened list as the book's length, so the loss was not merely
     /// invisible, it was actively asserted away. Always present, empty when
     /// nothing was lost, so its absence never has to be interpreted; the same
-    /// contract as xlsx's `skipped_sheets` (#66).
+    /// contract as xlsx's `skipped_sheets`.
     pub skipped_spine_items: Vec<String>,
     pub title: Option<String>,
     pub language: Option<String>,
@@ -51,7 +51,7 @@ pub struct EpubPackage {
     /// always held — changing their type would break consumers. But collapsing
     /// to the first is real loss: `tika_testEPUB_multi-metadata-vals.epub` has
     /// two authors, two identifiers, two publishers, two languages and **eight
-    /// contributors**, and contributors were not surfaced at all. (#38)
+    /// contributors**, and contributors were not surfaced at all.
     pub creators: Vec<String>,
     pub identifiers: Vec<String>,
     pub publishers: Vec<String>,
@@ -60,7 +60,7 @@ pub struct EpubPackage {
     pub languages: Vec<String>,
     /// The book's own table of contents: `(title, href)` in reading order,
     /// from `nav.xhtml` (EPUB 3) or `toc.ncx` (EPUB 2). Never parsed before, so
-    /// chapter titles surfaced only when the HTML happened to use headings. (#39)
+    /// chapter titles surfaced only when the HTML happened to use headings.
     pub toc: Vec<(String, String)>,
     /// XHTML content documents in spine (reading) order.
     pub spine: Vec<EpubDoc>,
@@ -135,7 +135,7 @@ fn parse_toc(xml: &[u8]) -> Vec<(String, String)> {
 /// EPUB 3 marks its navigation document with `properties="nav"`. EPUB 2 has no
 /// such marker — the TOC is just another spine document — so fall back to the
 /// naming convention every EPUB 2 producer follows. A heuristic, and labelled
-/// as one: it only sets a metadata flag, never drops content. (#40)
+/// as one: it only sets a metadata flag, never drops content.
 fn looks_like_navigation(id: &str, href: &str) -> bool {
     let stem = href
         .rsplit('/')
@@ -355,7 +355,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
                             _ => &mut None,
                         };
                         // Every occurrence goes into the list; the singular
-                        // field keeps the first, as it always did. (#38)
+                        // field keeps the first, as it always did.
                         let list = match m.as_slice() {
                             b"creator" => Some(&mut pkg.creators),
                             b"identifier" => Some(&mut pkg.identifiers),
@@ -419,7 +419,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
         }
     }
 
-    // The TOC lives in the nav document (EPUB 3) or the NCX (EPUB 2). (#39)
+    // The TOC lives in the nav document (EPUB 3) or the NCX (EPUB 2).
     let toc_href = manifest
         .values()
         .find(|(_, _, props)| props.split_whitespace().any(|p| p == "nav"))

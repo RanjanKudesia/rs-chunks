@@ -51,7 +51,7 @@ fn assert_no_panic(data: &[u8], filename: &str) {
     }
 }
 
-// ── eml: the two adversarial cases the tracker calls out explicitly ─────────
+// ── eml: the two adversarial cases called out explicitly ─────────
 
 #[test]
 fn eml_truncated_mime_fails_cleanly() {

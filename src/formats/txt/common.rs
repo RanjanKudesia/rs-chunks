@@ -93,7 +93,7 @@ pub fn bounded_blocks(blocks: Vec<String>) -> (Vec<TxtBlock>, Vec<usize>) {
                 0
             };
 
-            // Bound the block before it becomes a chunk (#68). A table's rows
+            // Bound the block before it becomes a chunk. A table's rows
             // carry its structure and a code block's lines are its meaning, so
             // both stay whole up to the limit on any chunk. Everything else is
             // prose, and prose is divisible.
@@ -745,8 +745,8 @@ mod all_caps_tests {
         classify_block(line) == ContentType::HeadingSection
     }
 
-    /// The false positives real books produced once the corpus was widened
-    /// (TECH_DEBT #33, #34). None of these was constructed.
+    /// The false positives real books produced once the corpus was widened.
+    /// None of these was constructed.
     #[test]
     fn machine_markers_and_numbering_are_not_headings() {
         for line in [
@@ -764,7 +764,7 @@ mod all_caps_tests {
     }
 
     /// Every genuine heading the corpus contains must survive the narrowing.
-    /// The admonition blocklist the tracker proposed would have failed this.
+    /// The admonition blocklist first proposed would have failed this.
     #[test]
     fn genuine_all_caps_headings_survive() {
         for line in [
@@ -807,7 +807,7 @@ mod all_caps_tests {
     }
 
     /// Honest limit: an acronym string is not lexically separable from a title,
-    /// and this rule does not pretend otherwise (#33).
+    /// and this rule does not pretend otherwise.
     #[test]
     fn an_acronym_line_is_still_read_as_a_heading() {
         assert!(is_heading("NASA JPL USA"));

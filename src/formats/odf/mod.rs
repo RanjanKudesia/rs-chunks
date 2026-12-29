@@ -166,7 +166,7 @@ fn chunk_odp(
 /// Slide identity existed only as an unstructured `## Slide N` markdown
 /// heading, so a consumer had to string-parse `section_heading` to answer
 /// "which slide is this?" — while the same question on a `.pptx` is a metadata
-/// lookup. (#52)
+/// lookup.
 ///
 /// The title is the slide's first line of text, which is what a reader would
 /// call its title; `.odp` has no title element the way `.pptx` does.

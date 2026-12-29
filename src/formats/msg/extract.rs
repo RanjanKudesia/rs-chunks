@@ -301,7 +301,7 @@ fn read_recipients(cfb: &mut Cfb<'_>, parent: &str, codepage: u32, doc: &mut Msg
     for st in storages {
         let prefix = format!("{parent}/{st}");
         let name = read_string(cfb, &prefix, PID_RECIP_NAME, codepage);
-        // Same rule as the sender: an Exchange DN is not an address. (#47)
+        // Same rule as the sender: an Exchange DN is not an address.
         let addr_type = read_string(cfb, &prefix, PID_RECIP_ADDRTYPE, codepage);
         let email = usable_email(None, read_string(cfb, &prefix, PID_RECIP_SMTP, codepage))
             .or_else(|| {
@@ -424,7 +424,7 @@ fn read_attachments(
         }
         // Non-embedded attachments: read the bytes so image attachments can be
         // returned by `list_images`, which was a no-op for .msg while .eml has
-        // always supported it. tika_test-outlook2003.msg carries 11 JPEGs. (#48)
+        // always supported it. tika_test-outlook2003.msg carries 11 JPEGs.
         if method != 5 {
             if let Some(bytes) = read_binary(cfb, &prefix, PID_ATTACH_DATA) {
                 if !bytes.is_empty() {
@@ -636,7 +636,7 @@ fn extract_message(
     // From (name + best-available email).
     let from_name = read_string(cfb, prefix, PID_SENDER_NAME, codepage);
     // PidTagSenderSmtpAddress is SMTP by definition; PidTagSenderEmailAddress
-    // is only an address when the addr-type says so. (#47)
+    // is only an address when the addr-type says so.
     let sender_addr_type = read_string(cfb, prefix, PID_SENDER_ADDRTYPE, codepage);
     let from_email = usable_email(None, read_string(cfb, prefix, PID_SENDER_SMTP, codepage))
         .or_else(|| {

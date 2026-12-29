@@ -477,7 +477,7 @@ pub fn build_semantic_chunks(
     // not broken: return an empty list rather than an error. Raising here
     // conflated "nothing to chunk" with "could not read this file", and it was
     // inconsistent — docx/ppt/xlsx already returned `[]` for the same condition
-    // while txt/html/md raised (TECH_DEBT T6). Structural invalidity still
+    // while txt/html/md raised. Structural invalidity still
     // errors: a PPTX with no slides, or a PDF with no text layer, both raise a
     // typed error carrying a remedy.
     Ok(result)

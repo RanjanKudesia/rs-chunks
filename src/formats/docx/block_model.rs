@@ -155,7 +155,7 @@ pub(super) struct DocxBlock {
     /// `image_rid`/`image_alt` above hold only the FIRST, which silently
     /// dropped the rest: a paragraph whose first drawing is an unsupported
     /// `.wmf`/`.emf` returned no image at all, because the supported `.png`
-    /// beside it was never even captured (#13).
+    /// beside it was never even captured.
     pub images: Vec<(String, Option<String>)>,
     /// IDs of footnotes referenced by `<w:footnoteReference>` inside this
     /// paragraph, in document order. Resolved against `word/footnotes.xml`

@@ -1,10 +1,10 @@
-//! A 522,261-character single chunk is not a chunk (TECH_DEBT F5).
+//! A 522,261-character single chunk is not a chunk.
 //!
 //! Two unbounded sites in docx, both reachable only from pathological
 //! documents — the largest table in an ordinary corpus file is 1,737 chars and
 //! the largest window 3,552, against a 6,000 cap. The measurement gap between
 //! those and the smallest affected fixture (39,673) is empty, which is what
-//! makes this half of F5 safe to land without re-baselining ordinary output.
+//! makes this half of the fix safe to land without re-baselining ordinary output.
 //!
 //! Both bounds are hard since 0.7.0: a table is cut at its rows, each part with
 //! the header rows, and a single row over the cap is cut between words.

@@ -1,10 +1,10 @@
-//! An empty document is not an error — and every mode must agree (TECH_DEBT T6).
+//! An empty document is not an error — and every mode must agree.
 //!
 //! The contract is one sentence: a document that **parsed fine but has nothing
 //! to chunk** returns `[]`; only a structurally invalid document raises. That
 //! rule had landed for `default` and `structural` and nowhere else, so whether
 //! a caller saw an exception depended on which mode they happened to ask for —
-//! the same defect T6 was opened for, still live in five modes out of seven.
+//! the same defect, still live in five modes out of seven.
 //!
 //! `.csv` and `.tsv` were worse than inconsistent, they disagreed with *each
 //! other* on identical bytes: `.csv` raised "CSV file is empty" while `.tsv`

@@ -19,8 +19,8 @@ fn is_prose(content_type: ContentType) -> bool {
 
 /// Absorbs a short prose chunk into the one before it.
 ///
-/// This was a post-pass over the finished `Vec`, and [#87](TECH_DEBT.md) listed
-/// it as one of the things stopping a builder resuming. It never was: it only
+/// This was a post-pass over the finished `Vec`, and it was listed
+/// as one of the things stopping a builder resuming. It never was: it only
 /// ever looked at `result.last_mut()`, so **one chunk of lookback** is all it
 /// needs. Holding a single chunk back until the next has declined to merge into
 /// it gives byte-identical output and lets everything before it stream.
@@ -88,7 +88,7 @@ fn md_metadata(section_heading: Option<String>, section_level: u8) -> Value {
 ///
 /// A state machine rather than a fold over a whole `Vec<MdBlock>`, so a caller
 /// holding only part of a document can still be handed the chunks that part
-/// completed ([#87](TECH_DEBT.md)). Everything that must survive a resume is a
+/// completed. Everything that must survive a resume is a
 /// field: the heading in force, its level, and the prose buffered so far.
 ///
 /// The batch entry point below is this fed every block at once, so there is one
@@ -237,7 +237,7 @@ pub fn build_chunks_from_md_bytes(
     // not broken: return an empty list rather than an error. Raising here
     // conflated "nothing to chunk" with "could not read this file", and it was
     // inconsistent — docx/ppt/xlsx already returned `[]` for the same condition
-    // while txt/html/md raised (TECH_DEBT T6). Structural invalidity still
+    // while txt/html/md raised. Structural invalidity still
     // errors: a PPTX with no slides, or a PDF with no text layer, both raise a
     // typed error carrying a remedy.
     Ok(chunks)

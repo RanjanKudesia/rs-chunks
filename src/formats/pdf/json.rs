@@ -3,7 +3,7 @@
 //! Built from the reader's own blocks (`parse::Reader::next_page_items`), the
 //! same input the markdown is rendered from — never from that markdown.
 //! Heading levels are ranked across the whole document (`Headings::Ranked`),
-//! as `get_markdown` and every mode but `default` rank them (TECH_DEBT G38).
+//! as `get_markdown` and every mode but `default` rank them.
 //!
 //! Spans are kept exactly as the parser produced them, not merged: the
 //! markdown wraps a bold *span* only when it has three or more letters, so

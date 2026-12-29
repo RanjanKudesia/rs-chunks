@@ -24,7 +24,7 @@ fn fixture(dir: &str, name: &str) -> PathBuf {
     p
 }
 
-/// #16: a text-free deck is empty, not an error — and every mode must agree.
+/// A text-free deck is empty, not an error — and every mode must agree.
 ///
 /// `section` and `semantic` returned `Err` on zero output while the other five
 /// returned `[]`, so whether a caller saw an exception depended on which mode
@@ -50,7 +50,7 @@ fn a_text_free_deck_returns_empty_from_every_mode() {
     }
 }
 
-/// #17: a slide background image is an image.
+/// A slide background image is an image.
 ///
 /// `poi_02_bug59273.potx` is a single slide whose only content is a 555 KB PNG
 /// drawn as the background — `<p:bg><p:bgPr><a:blipFill>`, never inside a
@@ -82,7 +82,7 @@ fn slide_background_images_are_extracted() {
     );
 }
 
-/// #19: image→slide attribution must not be all-or-nothing.
+/// Image→slide attribution must not be all-or-nothing.
 ///
 /// Attribution was cross-checked against `extract_slides().len()` and every
 /// image dropped to `page_number: null` unless the counts matched. But
@@ -114,7 +114,7 @@ fn ppt_images_keep_their_slide_number() {
     }
 }
 
-/// #18: a `.ppt` chunk describes itself in presentation vocabulary.
+/// A `.ppt` chunk describes itself in presentation vocabulary.
 ///
 /// `.ppt` runs `.doc`'s builders, and borrowed `.doc`'s metadata shape with
 /// them — so a deck reported `paragraph_type` and a null `page_number` and

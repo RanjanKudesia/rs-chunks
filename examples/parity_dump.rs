@@ -4,7 +4,7 @@
 //! or, once per file,
 //!   {"path": <abs>, "ext": <ext>, "mode": "__markdown__", "ok": bool, "markdown": <str>}
 //!
-//! `get_markdown` is dumped because chunks alone were not enough: TECH_DEBT #75
+//! `get_markdown` is dumped because chunks alone were not enough: there
 //! was a whole public API corrupting text while this harness stayed at 0
 //! mismatches, because it never looked at markdown.
 
@@ -87,7 +87,7 @@ fn main() {
             continue;
         }
         let p = path.to_str().unwrap();
-        // One markdown record per file — the surface #75 hid in.
+        // One markdown record per file — a surface of its own.
         let line = match get_markdown(p) {
             Ok(md) => serde_json::json!({
                 "path": p, "ext": ext, "mode": "__markdown__", "ok": true, "markdown": md,

@@ -93,7 +93,7 @@ fn stream_matches_batch_for_every_mode() {
     );
 }
 
-/// [#55](TECH_DEBT.md): construction used to do the entire parse. On a
+/// Construction used to do the entire parse. On a
 /// 5,000-page document that was over a second before the caller got anything
 /// back, and the whole point of a stream is that it does not.
 #[test]

@@ -1,8 +1,8 @@
 //! Fixture-driven RTF tests over the real corpus in `../test_files/rtf`.
 //!
-//! Each assertion below pins a defect that was real: emphasis discarded (#59),
-//! body headings never detected (#60), symbol-font bullets leaking U+FFFD/PUA
-//! (#61), and `document_metadata.author` always null (#62).
+//! Each assertion below pins a defect that was real: emphasis discarded,
+//! body headings never detected, symbol-font bullets leaking U+FFFD/PUA,
+//! and `document_metadata.author` always null.
 
 use std::path::{Path, PathBuf};
 
@@ -58,7 +58,7 @@ fn doc(name: &str) -> rtf::extract::RtfDoc {
     rtf::extract::extract(&std::fs::read(fixture(name)).expect("read fixture"))
 }
 
-// ── #59 — bold/italic survive as markdown emphasis ──────────────────────────
+// ── bold/italic survive as markdown emphasis ──────────────────────────
 
 #[test]
 fn bold_and_italic_become_markdown_emphasis() {
@@ -131,7 +131,7 @@ fn emphasis_markers_never_wrap_whitespace_or_stand_empty() {
     }
 }
 
-// ── #60 — body headings from paragraph styles ───────────────────────────────
+// ── body headings from paragraph styles ───────────────────────────────
 
 #[test]
 fn heading_styles_become_headings() {
@@ -164,7 +164,7 @@ fn a_document_without_styles_gets_no_headings() {
     assert!(!md.contains('#'), "{md}");
 }
 
-// ── #61 — symbol-font bullets ───────────────────────────────────────────────
+// ── symbol-font bullets ───────────────────────────────────────────────
 
 #[test]
 fn list_markers_are_markdown_not_symbol_glyphs() {
@@ -197,7 +197,7 @@ fn no_replacement_or_private_use_characters_reach_the_text() {
     }
 }
 
-// ── #62 — document_metadata.author ──────────────────────────────────────────
+// ── document_metadata.author ──────────────────────────────────────────
 
 #[test]
 fn author_is_recovered_from_the_info_group() {

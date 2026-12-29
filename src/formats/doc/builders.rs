@@ -20,7 +20,7 @@ pub(crate) struct ChunkRecord {
     pub(crate) heading_level: Option<u8>,
     pub(crate) paragraph_type: &'static str,
     /// Where in the document this chunk starts — page/slide, section
-    /// breadcrumb, list depth and table shape (TECH_DEBT #11, #18, #12).
+    /// breadcrumb, list depth and table shape.
     pub(crate) context: ChunkContext,
     /// Structured-document ids of the blocks whose text is in the chunk,
     /// ascending.
@@ -674,7 +674,7 @@ mod page_provenance_tests {
         records.iter().map(|r| r.context.page_number).collect()
     }
 
-    /// TECH_DEBT #11: every builder must carry page provenance through, not
+    /// Every builder must carry page provenance through, not
     /// just `page_aware`. `records_to_chunks` used to hardcode null for all of
     /// them, so `.doc` and `.ppt` had no page or slide number anywhere.
     #[test]
@@ -775,7 +775,7 @@ mod breadcrumb_tests {
         }
     }
 
-    /// TECH_DEBT #12: every mode must carry the section trail, not just the
+    /// Every mode must carry the section trail, not just the
     /// mode that happens to track headings for its own purposes.
     #[test]
     fn every_builder_carries_the_section_breadcrumb() {

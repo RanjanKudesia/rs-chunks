@@ -7,7 +7,7 @@
 //!
 //! `epub` is **not** one of them despite what this comment used to say — it
 //! reuses `html`'s builder family, as `txt` does. That is eight formats on this
-//! module, not ten ([#87](TECH_DEBT.md)).
+//! module, not ten.
 
 pub(crate) mod block_stream;
 pub mod common;
@@ -112,8 +112,7 @@ pub(crate) fn records_from_text(
     ids: &origins::BlockIds,
     loose_lists: bool,
 ) -> Result<Vec<SpannedRecord>> {
-    // Empty input is not a failure: a blank document has nothing to chunk
-    // (TECH_DEBT T6).
+    // Empty input is not a failure: a blank document has nothing to chunk.
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
@@ -274,7 +273,7 @@ pub fn markdown_from_document(doc: &crate::document::Document) -> String {
 
 pub fn to_markdown_from_bytes(bytes: &[u8]) -> Result<String> {
     // Decoded, not validated. `get_markdown` and `get_chunks` must decode a
-    // document identically (TECH_DEBT #75, #89, C7) and they did not: this
+    // document identically and they did not: this
     // hard-errored with "MD not valid UTF-8" on cp1252 bytes while the six
     // chunk strategies decoded them lossily into U+FFFD. One document, two
     // answers, neither of them the text.

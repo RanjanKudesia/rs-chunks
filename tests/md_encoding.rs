@@ -3,7 +3,7 @@
 //! They did not. On the same cp1252 bytes `md::to_markdown` returned a hard
 //! error — "MD not valid UTF-8" — while the six chunk strategies decoded
 //! lossily and returned U+FFFD. One document, two answers, and neither of them
-//! the text. The identical bytes through `.html` came back clean, because C7
+//! the text. The identical bytes through `.html` came back clean, because it
 //! had been fixed there and never propagated next door.
 //!
 //! Markdown carries no in-band encoding declaration, so unlike HTML there is
@@ -16,7 +16,7 @@ use chunks_rs::formats::md;
 /// Panics rather than skipping. `tests/html_encoding.rs` guards every case with
 /// `let Some(corpus) = corpus() else { return }` and per-file `continue`s, so
 /// deleting its fixtures leaves all four tests passing — it pins nothing while
-/// appearing to pin C7. This must fail loudly instead.
+/// appearing to pin it. This must fail loudly instead.
 fn fixture(name: &str) -> PathBuf {
     let p = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()

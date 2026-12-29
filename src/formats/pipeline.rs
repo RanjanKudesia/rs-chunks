@@ -37,8 +37,8 @@ pub(crate) struct Loaded {
     pub metadata: serde_json::Value,
     /// For a format whose source is a sequence of records — `.json`, `.jsonl`,
     /// `.ndjson` — the markdown block each record starts at, in order. This is
-    /// what turns a chunk's block span into the records it was built from
-    /// ([#46](TECH_DEBT.md)). `None` for a format that has no records, and then
+    /// what turns a chunk's block span into the records it was built from.
+    /// `None` for a format that has no records, and then
     /// no chunk gains a `record_range`.
     pub records: Option<Vec<usize>>,
     /// The structured document's ids for `markdown`'s blocks.

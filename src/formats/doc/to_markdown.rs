@@ -53,13 +53,13 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
                 }
                 // Two spaces per level is the Markdown convention the shared
                 // list parser reads back, so nesting survives a round trip
-                // (TECH_DEBT #12, and #27 for the same rule in the md engine).
+                // (the md engine follows the same rule).
                 let indent = "  ".repeat(p.list_level.unwrap_or(0) as usize);
                 rendered.push(format!("{indent}- {}", escape_block_start(content)));
             }
             ParagraphType::Table => {
                 // The content is already a Markdown pipe table — the extractor
-                // assembles it from the cell and row marks (TECH_DEBT #12).
+                // assembles it from the cell and row marks.
                 let content = marked.trim();
                 if content.is_empty() {
                     continue;
@@ -135,7 +135,7 @@ pub(super) fn to_markdown_with_images_bytes(
     // Footnotes, headers/footers, comments, endnotes and text boxes go last,
     // exactly where `to_markdown` puts them — so stripping every `![](…)` line
     // from this output yields `to_markdown` byte for byte. Omitting them is
-    // what made asking for images return less text than not asking (L5).
+    // what made asking for images return less text than not asking.
     paragraphs.extend(side_stories);
 
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
