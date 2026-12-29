@@ -97,7 +97,6 @@ fn parse_sheets_for_streaming(
 
     let mut result = Vec::new();
     let mut budget = super::grid::GridBudget::default();
-    let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     // Streaming must report the same skipped sheets the batch path does, or the
     // two disagree about the same workbook. (#66)
@@ -111,10 +110,7 @@ fn parse_sheets_for_streaming(
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
         let range = match read_worksheet_range(&mut workbook, &sheet_name, &mut budget) {
-            Ok(range) => {
-                readable_sheets += 1;
-                range
-            }
+            Ok(range) => range,
             Err(e) => {
                 first_sheet_error.get_or_insert(e);
                 skipped_sheets.push(sheet_name.clone());
@@ -168,10 +164,10 @@ fn parse_sheets_for_streaming(
         });
     }
 
-    // Every selected sheet failed to read: this is not an empty workbook,
+    // Nothing came out and a sheet failed to read: not an empty workbook,
     // it is an unreadable one — surface the first failure rather than
     // returning success with no chunks.
-    if readable_sheets == 0 {
+    if result.is_empty() {
         if let Some(e) = first_sheet_error {
             return Err(e);
         }

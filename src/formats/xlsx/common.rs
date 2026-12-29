@@ -1133,7 +1133,6 @@ pub(crate) fn build_row_chunks(
     skip_empty_rows: bool,
 ) -> Result<Vec<XlsxChunkRecord>, String> {
     let mut chunks = Vec::new();
-    let mut readable_sheets = 0usize;
     let mut first_sheet_error: Option<String> = None;
     let mut skipped_sheets: Vec<String> = Vec::new();
     for sheet in book.select(&sheet_names)? {
@@ -1143,10 +1142,7 @@ pub(crate) fn build_row_chunks(
         // A sheet calamine cannot read (chart sheets, XLM macro sheets) must not
         // take the whole workbook down with it — skip it and keep going.
         let range = match sheet.range() {
-            Ok(range) => {
-                readable_sheets += 1;
-                range
-            }
+            Ok(range) => range,
             Err(e) => {
                 first_sheet_error.get_or_insert(e);
                 skipped_sheets.push(sheet_name.clone());
@@ -1236,10 +1232,10 @@ pub(crate) fn build_row_chunks(
             stamp_last(&mut chunks, sheet, shown, base_col, col_count);
         }
     }
-    // Every selected sheet failed to read: this is not an empty workbook,
+    // Nothing came out and a sheet failed to read: not an empty workbook,
     // it is an unreadable one — surface the first failure rather than
     // returning success with no chunks.
-    if readable_sheets == 0 {
+    if chunks.is_empty() {
         if let Some(e) = first_sheet_error {
             return Err(e);
         }

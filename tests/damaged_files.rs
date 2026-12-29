@@ -38,7 +38,9 @@ fn run(data: &[u8], name: &str, label: &str) -> Vec<String> {
         if only.is_some() {
             println!("{what}: {secs:.2}s {}", error.as_deref().unwrap_or("ok"));
         }
-        if error.as_ref().is_some_and(|e| e.contains("panic")) {
+        // "(parser panic)" is the clean error for a panic caught in calamine.
+        let panicked = |e: &String| e.replace("(parser panic)", "").contains("panic");
+        if error.as_ref().is_some_and(panicked) {
             found.push(format!("{label} {what}: {}", error.unwrap()));
         }
         if secs > 10.0 {

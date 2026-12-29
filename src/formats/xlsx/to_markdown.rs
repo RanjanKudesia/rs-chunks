@@ -82,7 +82,7 @@ pub(super) fn markdown_from_book(book: &super::book::Book) -> Result<String, Str
             parts.push(rendered);
         }
     }
-    // Every selected sheet failed to read: this is not an empty workbook,
+    // Nothing came out and a sheet failed to read: not an empty workbook,
     // it is an unreadable one — surface the first failure rather than
     // returning success with no chunks.
     if readable_sheets == 0 {
@@ -155,7 +155,7 @@ pub(super) fn to_markdown_with_images(
         }
         parts.push(section);
     }
-    // Every selected sheet failed to read: this is not an empty workbook,
+    // Nothing came out and a sheet failed to read: not an empty workbook,
     // it is an unreadable one — surface the first failure rather than
     // returning success with no chunks.
     if readable_sheets == 0 {

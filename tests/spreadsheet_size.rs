@@ -1,6 +1,6 @@
 //! A few cells far apart must not cost the memory of the grid between them.
 
-use std::io::{Cursor, Write};
+use std::io::{Cursor, Read, Write};
 use std::time::Instant;
 
 use zip::write::SimpleFileOptions;
@@ -205,4 +205,31 @@ fn ordinary_gaps_are_read() {
         r#"<table:table table:name="S"><table:table-row>{ODS_CELL}<table:table-cell table:number-columns-repeated="16383"/></table:table-row><table:table-row table:number-rows-repeated="1048575"><table:table-cell table:number-columns-repeated="16384"/></table:table-row></table:table>"#
     );
     assert!(!ok(&ods(&styled), "ods").is_empty());
+}
+
+/// One damaged byte made a sheet of four rows 131,000 columns wide. calamine
+/// refuses such a cell in an `.xlsx`, not in an `.xlsb`.
+#[test]
+fn a_cell_past_the_edge_of_a_sheet_is_refused() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../test_files/xlsb/calamine_any_sheets.xlsb"
+    );
+    let mut zip = zip::ZipArchive::new(Cursor::new(std::fs::read(file).unwrap())).unwrap();
+    let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for i in 0..zip.len() {
+        let mut part = zip.by_index(i).unwrap();
+        let name = part.name().unwrap().into_owned();
+        let mut body = Vec::new();
+        part.read_to_end(&mut body).unwrap();
+        if name.ends_with("worksheets/sheet1.bin") {
+            // BrtCellRk: type 2, 12 bytes, of which the first four are the column.
+            let cell = body.windows(2).rposition(|w| w == [2, 12]).unwrap();
+            body[cell + 4] = 2;
+        }
+        out.start_file(name, SimpleFileOptions::default()).unwrap();
+        out.write_all(&body).unwrap();
+    }
+    let error = refused(&out.finish().unwrap().into_inner(), "xlsb");
+    assert!(error.contains("a sheet ends at"), "{error}");
 }

@@ -118,6 +118,16 @@ impl GridBudget {
                 _ => 0,
             };
             let (r, c) = cell.get_position();
+            // A damaged column number makes a sheet hundreds of thousands of
+            // columns wide, and every chunk of it repeats their headers.
+            if c as usize >= MAX_SHEET_COLS || r as usize >= MAX_SHEET_ROWS {
+                return Err(format!(
+                    "a cell is in row {}, column {}; a sheet ends at row {MAX_SHEET_ROWS}, \
+                     column {MAX_SHEET_COLS}",
+                    u64::from(r) + 1,
+                    u64::from(c) + 1
+                ));
+            }
             first = (first.0.min(r), first.1.min(c));
             last = (last.0.max(r), last.1.max(c));
             self.listed += 1;
