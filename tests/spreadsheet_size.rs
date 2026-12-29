@@ -369,3 +369,48 @@ fn a_part_with_shortened_column_names_says_so() {
         .chain(&uncut)
         .all(|c| c.metadata.get("metadata_truncated").is_none()));
 }
+
+/// One long formula shared by 65,536 cells would be written out for each.
+#[test]
+fn a_long_shared_formula_in_many_cells_is_refused() {
+    let record = |typ: u16, data: &[u8]| {
+        let mut r = typ.to_le_bytes().to_vec();
+        r.extend((data.len() as u16).to_le_bytes());
+        r.extend(data);
+        r
+    };
+    let bof = |kind: u8| record(0x0809, &[0, 6, kind, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    // The cell above, plus itself 1,300 times.
+    let mut tokens = vec![0x2C, 0, 0, 0, 0xC0];
+    for _ in 0..1300 {
+        tokens.extend([0x2C, 0, 0, 0, 0xC0, 0x03]);
+    }
+    let mut sheet = bof(0x10);
+    for row in 0..=u16::MAX {
+        let mut cell = [row.to_le_bytes(), [0, 0], [0, 0]].concat();
+        cell.extend(7.0f64.to_le_bytes());
+        cell.extend([8, 0, 0, 0, 0, 0, 5, 0, 1, 0, 0, 0, 0]);
+        sheet.extend(record(0x0006, &cell));
+        if row == 0 {
+            let mut shared = vec![0, 0, 0xFF, 0xFF, 0, 0, 0, 255];
+            shared.extend((tokens.len() as u16).to_le_bytes());
+            shared.extend(&tokens);
+            sheet.extend(record(0x04BC, &shared));
+        }
+    }
+    sheet.extend(record(0x0A, &[]));
+    let entry = |at: usize| {
+        let mut d = (at as u32).to_le_bytes().to_vec();
+        d.extend([0, 0, 1, 0, b'S']);
+        record(0x85, &d)
+    };
+    let globals = bof(5).len() + entry(0).len() + 4;
+    let stream = [bof(5), entry(globals), record(0x0A, &[]), sheet].concat();
+    let mut file = cfb::CompoundFile::create(Cursor::new(Vec::new())).unwrap();
+    file.create_stream("/Workbook")
+        .unwrap()
+        .write_all(&stream)
+        .unwrap();
+    let data = file.into_inner().into_inner();
+    assert!(refused(&data, "xls").contains("shared formulas"));
+}
