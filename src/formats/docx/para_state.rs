@@ -43,6 +43,9 @@ pub(super) struct ParaState {
     pub in_hyperlink: bool,
     pub hyperlink_rid: String,
     pub hyperlink_text: String,
+    /// Where the open hyperlink's spans start, and its runs so far.
+    pub link_from: usize,
+    pub link_runs: usize,
     pub hyperlinks: Vec<(String, String)>,
     /// Depth inside `<w:drawing>`, so alt text is only harvested from a real
     /// drawing (the same local names occur in shape XML elsewhere).

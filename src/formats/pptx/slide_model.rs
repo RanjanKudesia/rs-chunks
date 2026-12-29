@@ -119,8 +119,8 @@ pub fn pptx_metadata(
     json!({
         "slide_number":     slide_number,
         "slide_range":      [slide_number, slide_number],
-        "slide_title":      slide_title,
-        "section_heading":  section_heading,
+        "slide_title":      slide_title.as_deref().map(crate::shared::label),
+        "section_heading":  section_heading.as_deref().map(crate::shared::label),
         "document_metadata": {
             "source_type":  "pptx",
             "total_slides": total_slides,

@@ -1,5 +1,6 @@
 //! The canonical streaming walker over `word/document.xml`.
 
+use std::collections::HashMap;
 use std::io::{BufReader, Read};
 
 use quick_xml::events::Event;
@@ -108,6 +109,7 @@ impl Hide {
 pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     reader_src: R,
     styles: &Styles,
+    links: &HashMap<String, String>,
 ) -> Result<(Vec<DocxBlock>, Pager, Vec<super::sections::SectionRefs>), String> {
     let mut reader = Reader::from_reader(BufReader::new(reader_src));
     // Page estimate (rich::Pager): fed in every mode — chunk page numbers
@@ -140,6 +142,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     // What open comments and controls may copy onto the paragraphs in them.
     let mut copies = crate::shared::MAX_REPEATED_BYTES;
     let mut sdt_stack: Vec<RichControl> = Vec::new();
+    // What the targets of links may copy onto their runs: by relationship (the
+    // JSON and markdown drop the same ones), and by anchor or field (JSON).
+    let mut link_copies = crate::shared::MAX_REPEATED_BYTES;
+    let mut target_copies = crate::shared::MAX_REPEATED_BYTES;
     let mut sdt_pr_depth: usize = 0;
     // Open fields, innermost last: (instruction text, displaying result yet).
     let mut fields: Vec<(String, bool)> = Vec::new();
@@ -675,6 +681,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"hyperlink") && in_paragraph {
                     ps.in_hyperlink = true;
+                    ps.link_from = ps.spans.len();
+                    ps.link_runs = 0;
                     ps.hyperlink_text.clear();
                     ps.link_anchor = e.attributes().flatten().find_map(|a| {
                         qname_eq(a.key, b"anchor").then(|| crate::entities::decode_attr(&a))
@@ -1191,9 +1199,22 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     superscript: false,
                                     subscript: false,
                                     link_rid: linked.then(|| ps.hyperlink_rid.clone()),
-                                    link_anchor: ps.link_anchor.clone().filter(|_| ps.in_hyperlink),
+                                    link_anchor: ps
+                                        .link_anchor
+                                        .as_ref()
+                                        .filter(|a| {
+                                            ps.in_hyperlink
+                                                && crate::shared::link_fits(
+                                                    a.len(),
+                                                    1,
+                                                    &mut target_copies,
+                                                )
+                                        })
+                                        .cloned(),
                                     field: field_type(&fields),
-                                    link_url: field_link(&fields),
+                                    link_url: field_link(&fields).filter(|u| {
+                                        crate::shared::link_fits(u.len(), 1, &mut target_copies)
+                                    }),
                                     ruby: None,
                                     hidden: false,
                                 });
@@ -1201,6 +1222,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         }
                         if ps.in_hyperlink {
                             ps.hyperlink_text.push_str(&txt);
+                            // An equation is a run of the link too.
+                            ps.link_runs += usize::from(!ps.in_run);
                         }
                     }
                 } else if RICH && (qname_eq(name, b"ins") || qname_eq(name, b"moveTo")) {
@@ -1245,6 +1268,18 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                 } else if qname_eq(name, b"hyperlink") && in_paragraph {
                     let anchor = ps.hyperlink_text.trim().to_string();
+                    // Every run of the link gets its target: past the budget
+                    // the runs keep their text and there is no link.
+                    let copies = ps.link_runs.max(1);
+                    let fits = links.get(&ps.hyperlink_rid).is_none_or(|u| {
+                        crate::shared::link_fits(u.len(), copies, &mut link_copies)
+                    });
+                    if !fits {
+                        for s in ps.spans.iter_mut().skip(ps.link_from) {
+                            s.link_rid = None;
+                        }
+                        ps.hyperlink_rid.clear();
+                    }
                     if !anchor.is_empty() && !ps.hyperlink_rid.is_empty() {
                         ps.hyperlinks.push((anchor, ps.hyperlink_rid.clone()));
                     }
@@ -1255,14 +1290,18 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else if qname_eq(name, b"rPr") {
                     ps.in_rpr = false;
                 } else if qname_eq(name, b"r") && in_paragraph {
+                    ps.link_runs += usize::from(ps.in_hyperlink);
                     if RICH && !ps.run_raw.is_empty() {
                         let link_rid = (ps.in_hyperlink && !ps.hyperlink_rid.is_empty())
                             .then(|| ps.hyperlink_rid.clone());
-                        let link_anchor = if ps.in_hyperlink {
-                            ps.link_anchor.clone()
-                        } else {
-                            None
-                        };
+                        let link_anchor = ps
+                            .link_anchor
+                            .as_ref()
+                            .filter(|a| {
+                                ps.in_hyperlink
+                                    && crate::shared::link_fits(a.len(), 1, &mut target_copies)
+                            })
+                            .cloned();
                         ps.spans.push(RichSpan {
                             text: std::mem::take(&mut ps.run_raw),
                             bold: ps.bold,
@@ -1274,7 +1313,9 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             link_rid,
                             link_anchor,
                             field: field_type(&fields),
-                            link_url: field_link(&fields),
+                            link_url: field_link(&fields).filter(|u| {
+                                crate::shared::link_fits(u.len(), 1, &mut target_copies)
+                            }),
                             ruby: None,
                             hidden: hide.run_hidden,
                         });

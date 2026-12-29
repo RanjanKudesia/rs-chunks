@@ -65,8 +65,17 @@ impl Numbering {
                             }
                         }
                         b"lvlText" => {
-                            if let Some((_, l)) = lvl.as_mut() {
+                            if let Some((ilvl, l)) = lvl.as_mut() {
                                 l.text = v().unwrap_or_default();
+                                // Every item repeats it, and Word's own limit
+                                // is shorter: a longer one gives the plain
+                                // marker of its level.
+                                if l.text.len() > 255 {
+                                    l.text = match l.fmt.as_str() {
+                                        "bullet" => String::new(),
+                                        _ => format!("%{}.", ilvl.saturating_add(1)),
+                                    };
+                                }
                             }
                         }
                         b"start" => {

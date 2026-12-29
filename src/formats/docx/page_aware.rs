@@ -69,7 +69,7 @@ fn page_chunks(
     let headings: Vec<Value> = page
         .iter()
         .filter(|e| e.is_heading)
-        .map(|e| json!({ "level": e.heading_level, "text": e.text }))
+        .map(|e| json!({ "level": e.heading_level, "text": crate::shared::label(&e.text) }))
         .collect();
     let section_heading_level = page
         .iter()

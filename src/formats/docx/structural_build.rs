@@ -52,7 +52,7 @@ pub(super) fn build_chunks_from_elements(
                     footnote_map,
                     endnote_map,
                 );
-                section_heading = Some(element.text.clone());
+                section_heading = Some(crate::shared::label(&element.text));
                 section_parts.push(element.clone());
             }
             ContentType::BulletNumberedList => {

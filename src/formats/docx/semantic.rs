@@ -261,7 +261,7 @@ fn merge_heading_singletons(chunks: Vec<SemanticChunk>) -> Vec<SemanticChunk> {
             if has_actual_body_content(&chunk) {
                 let heading = held.paragraphs.into_iter().next().unwrap_or_default();
                 if chunk.section_heading.is_none() {
-                    chunk.section_heading = Some(heading.clone());
+                    chunk.section_heading = Some(crate::shared::label(&heading));
                 }
                 if chunk.section_heading_level.is_none() {
                     chunk.section_heading_level = held.section_heading_level;
@@ -407,7 +407,7 @@ fn group_semantic_chunks(paragraphs: Vec<SemanticParagraph>) -> Vec<SemanticChun
                 && current.merge_reason == "docx_heading"
                 && current.section_heading.is_none()
             {
-                current.section_heading = Some(current.paragraphs[0].clone());
+                current.section_heading = Some(crate::shared::label(&current.paragraphs[0]));
             }
             let merged_len = chunk_content_len(&current.paragraphs) + 2 + para.len();
             if merged_len > MAX_CHUNK_CHARS {

@@ -43,13 +43,23 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
         pictures: Pictures::default(),
     };
     let mut slides = Vec::with_capacity(src.slides.len());
+    // The section of the slide before: a long name is whole on a section's
+    // first slide only.
+    let mut last_section = None;
     for (s, (_, content)) in src.slides.iter().zip(contents) {
         b.slide(s, Some(&mut archive));
         slides.push(SlideRecord {
             number: s.number as u32,
             title: content.title,
             hidden: s.walked.hidden,
-            section: section_of.get(&s.number).map(|n| n.to_string()),
+            section: {
+                let name = section_of.get(&s.number).copied();
+                let again = name == std::mem::replace(&mut last_section, name);
+                name.map(|n| match again {
+                    true => crate::shared::label(n),
+                    false => n.to_string(),
+                })
+            },
             notes: content.notes_text,
         });
     }

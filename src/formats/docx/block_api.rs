@@ -297,14 +297,26 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     let main_part = &parts.main;
     crate::formats::zip_limits::check_xml_name(main_part)?;
     let styles = super::styles::read(archive, &parts);
+    // Link targets, for the walk to count what it copies: only the JSON and
+    // markdown write links.
+    let links = match rich || numbered {
+        true => {
+            let (_, rels) = super::images_rels::rels_path(main_part);
+            super::docx_aux::read_zip_entry(archive, &rels, MAX_NUMBERING_BYTES)?
+                .as_deref()
+                .map(super::to_markdown::parse_rels_xml)
+                .unwrap_or_default()
+        }
+        false => Default::default(),
+    };
     let mut document_xml_file = archive
         .by_name(main_part)
         .map_err(|_| format!("main document part '{main_part}' not found in DOCX"))?;
 
     let (blocks, pager, sections) = if rich {
-        parse_document_xml_blocks_streaming::<_, true>(&mut document_xml_file, &styles)?
+        parse_document_xml_blocks_streaming::<_, true>(&mut document_xml_file, &styles, &links)?
     } else {
-        parse_document_xml_blocks_streaming::<_, false>(&mut document_xml_file, &styles)?
+        parse_document_xml_blocks_streaming::<_, false>(&mut document_xml_file, &styles, &links)?
     };
     drop(document_xml_file);
     let blocks = resolve_alt_chunks(archive, main_part, blocks);

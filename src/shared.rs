@@ -620,6 +620,103 @@ const MAX_HEADER_BYTES: usize = 4 << 10;
 /// Column names in `header_row` of a part of a cut chunk.
 const MAX_PART_NAMES: usize = 256;
 
+/// Bytes of one name (a heading, a slide or section title) a chunk's metadata
+/// carries: it is in every chunk under it.
+pub(crate) const MAX_LABEL_BYTES: usize = MAX_HEADER_BYTES;
+/// What one list (a contents list, addresses) may take in all the chunks that
+/// copy it together, and what each may always have of it.
+const LIST_BYTES: usize = 128 << 20;
+const MIN_LIST_BYTES: usize = 16 << 10;
+/// What ends a name that was cut.
+const CUT: &str = " [\u{2026}]";
+
+/// `text` as chunk metadata names it: cut past [`MAX_LABEL_BYTES`].
+pub(crate) fn label(text: &str) -> String {
+    if text.len() <= MAX_LABEL_BYTES {
+        return text.to_string();
+    }
+    let mut end = MAX_LABEL_BYTES;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{CUT}", &text[..end])
+}
+
+/// Metadata that `copies` chunks each get their own copy of, with each name
+/// cut as [`label`] cuts it and each list at its share of [`LIST_BYTES`];
+/// whether any was.
+pub(crate) fn cut_copied(value: &serde_json::Value, copies: usize) -> (serde_json::Value, bool) {
+    use serde_json::Value;
+    fn walk(v: &Value, max: usize, cut: &mut bool) -> (Value, usize) {
+        match v {
+            Value::String(s) => {
+                *cut |= s.len() > MAX_LABEL_BYTES;
+                let s = label(s);
+                let n = s.len();
+                (s.into(), n)
+            }
+            Value::Array(all) => {
+                let mut out = Vec::new();
+                let mut size = 0;
+                for item in all {
+                    let (item, n) = walk(item, max, cut);
+                    // With what a value costs beyond its text.
+                    size += n + 64;
+                    if size > max {
+                        *cut = true;
+                        break;
+                    }
+                    out.push(item);
+                }
+                (out.into(), size)
+            }
+            Value::Object(map) => {
+                let mut size = 0;
+                let out = map.iter().map(|(k, v)| {
+                    let (v, n) = walk(v, max, cut);
+                    size += k.len() + n;
+                    (k.clone(), v)
+                });
+                let out = out.collect();
+                (Value::Object(out), size)
+            }
+            other => (other.clone(), 8),
+        }
+    }
+    let mut cut = false;
+    let max = (LIST_BYTES / copies.max(1)).max(MIN_LIST_BYTES);
+    (walk(value, max, &mut cut).0, cut)
+}
+
+/// Set `metadata_truncated` on each chunk that names something by a cut name.
+pub(crate) fn flag_cut_names(chunks: &mut [crate::chunk::Chunk]) {
+    let cut = |v: &serde_json::Value| {
+        v.as_str()
+            .is_some_and(|s| s.len() >= MAX_LABEL_BYTES && s.contains(CUT))
+    };
+    for c in chunks {
+        let m = &c.metadata;
+        let named = ["section_heading", "slide_title", "heading_path"]
+            .iter()
+            .any(|key| m.get(*key).is_some_and(cut))
+            || m.get("headings")
+                .and_then(|h| h.as_array())
+                .is_some_and(|all| all.iter().any(|h| h.get("text").is_some_and(cut)));
+        if named {
+            c.metadata["metadata_truncated"] = true.into();
+        }
+    }
+}
+
+/// Whether the target of a link, `len` bytes, may be copied to `copies` more
+/// runs: free when short, else out of `budget`.
+pub(crate) fn link_fits(len: usize, copies: usize, budget: &mut usize) -> bool {
+    let cost = len.saturating_sub(MAX_FREE_NAME).saturating_mul(copies);
+    let left = budget.checked_sub(cost);
+    *budget = left.unwrap_or(*budget);
+    left.is_some()
+}
+
 /// Every part of a cut chunk gets its own copy of the metadata, so cell text
 /// too long for that is shortened: a 65,000 letter "header" would else be held
 /// once for every 6,000 characters of every row. For the same reason they keep

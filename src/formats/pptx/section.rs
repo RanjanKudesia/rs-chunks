@@ -75,7 +75,7 @@ fn flush_section_body(
             content_type: ContentType::Section,
             content: content.clone(),
             metadata: json!({
-                "section_heading":  section_name,
+                "section_heading":  section_name.map(crate::shared::label),
                 "slide_range":      [first_slide, last_slide],
                 "slide_count":      slide_texts.len(),
                 "split_part":       if part_count > 1 { json!(i+1) } else { serde_json::Value::Null },
@@ -136,7 +136,7 @@ fn build_from_named_sections(
             content_type: ContentType::HeadingSection,
             content: section_name.clone(),
             metadata: json!({
-                "section_heading":  section_name,
+                "section_heading":  crate::shared::label(&section_name),
                 "slide_range":      [section_slides.first().map(|(n,_,_)| *n).unwrap_or(0),
                                      section_slides.last().map(|(n,_,_)| *n).unwrap_or(0)],
                 "slide_count":      section_slides.len(),
@@ -189,12 +189,12 @@ fn build_from_divider_heuristic(
                 total_slides,
             );
             let heading = slide.title.clone().unwrap_or_default();
-            current_section = Some(heading.clone());
+            current_section = Some(crate::shared::label(&heading));
             result.push(ChunkRecordInput {
                 content_type: ContentType::HeadingSection,
                 content: heading.clone(),
                 metadata: json!({
-                    "section_heading":   heading,
+                    "section_heading":   crate::shared::label(&heading),
                     "slide_range":       [slide_num, slide_num],
                     "slide_count":       0,
                     "document_metadata": { "source_type": "pptx", "total_slides": total_slides }
@@ -231,7 +231,7 @@ fn build_from_divider_heuristic(
                     content_type: classify_chunk(&content),
                     content: content.clone(),
                     metadata: json!({
-                        "section_heading":   slide.title,
+                        "section_heading":   slide.title.as_deref().map(crate::shared::label),
                         "slide_range":       [slide_num, slide_num],
                         "slide_count":       1,
                         "document_metadata": { "source_type": "pptx", "total_slides": total_slides }

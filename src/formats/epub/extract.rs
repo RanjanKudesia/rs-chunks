@@ -115,7 +115,8 @@ pub(crate) fn chunk_chapters(
         .map_err(|e| format!("spine item {spine_index} ({}): {e}", chapter.href))?;
         for rec in &mut records {
             if let serde_json::Value::Object(map) = &mut rec.metadata {
-                map.insert("document_metadata".to_string(), meta.clone());
+                // Its place among the keys; the book's is put in below.
+                map.insert("document_metadata".to_string(), serde_json::Value::Null);
                 map.insert("spine_index".to_string(), json!(spine_index));
                 map.insert("href".to_string(), json!(chapter.href));
                 // A TOC's link list reads exactly like prose once chunked.
@@ -124,6 +125,16 @@ pub(crate) fn chunk_chapters(
             }
         }
         out.append(&mut records);
+    }
+    // Every chunk carries the book's metadata, the contents list with it.
+    let (meta, cut) = crate::shared::cut_copied(meta, out.len());
+    for rec in &mut out {
+        if let serde_json::Value::Object(map) = &mut rec.metadata {
+            map.insert("document_metadata".to_string(), meta.clone());
+            if cut {
+                map.insert("metadata_truncated".to_string(), json!(true));
+            }
+        }
     }
     Ok(out)
 }

@@ -200,6 +200,7 @@ fn chunk_source(
     if let Some(pages) = pages {
         pages.put(&mut chunks);
     }
+    crate::shared::flag_cut_names(&mut chunks);
     chunks
 }
 
