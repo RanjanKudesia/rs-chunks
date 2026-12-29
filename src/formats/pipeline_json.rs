@@ -167,3 +167,25 @@ pub(crate) fn loaded(doc: &Document) -> (Loaded, Vec<MboxMessageInfo>) {
         messages,
     )
 }
+
+/// Say which page each block starts on, from where in the markdown the file
+/// puts its page breaks (`breaks` and the body's `end`, in non-whitespace
+/// characters). A file that says nothing gets no page.
+pub(crate) fn set_pages(doc: &mut Document, markdown: &str, breaks: &[usize], end: usize) {
+    if breaks.is_empty() {
+        return;
+    }
+    let pages: std::collections::HashMap<usize, u32> =
+        crate::formats::md::origins::own_origins(markdown)
+            .iter()
+            .filter(|o| o.start < end)
+            .map(|o| {
+                let before = breaks.partition_point(|&b| b <= o.start);
+                (o.id, before as u32 + 1)
+            })
+            .collect();
+    for b in &mut doc.blocks {
+        let common = b.common_mut();
+        common.location.page = pages.get(&common.id).copied();
+    }
+}

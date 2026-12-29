@@ -125,3 +125,37 @@ fn every_docx_mode_says_which_pages() {
     assert_eq!(chunks("sentence")[1].metadata["page_number"], 2);
     assert!(chunks("sentence")[1].metadata.get("page_start").is_none());
 }
+
+/// An `.rtf` file says where its pages break; one that does not gets no page.
+#[test]
+fn rtf_chunks_say_which_pages() {
+    let chunks = |body: &str| {
+        let rtf = format!("{{\\rtf1 {body}}}");
+        chunks_rs::get_chunks_from_bytes(rtf.as_bytes(), "a.rtf", "sentence", 3, 1, 1, 15).unwrap()
+    };
+    let pages = |body: &str| -> Vec<_> {
+        chunks(body)
+            .iter()
+            .map(|c| c.metadata["page_start"].as_u64())
+            .collect()
+    };
+    let two = "First one.\\par\\page Second one.\\par";
+    assert_eq!(pages(two), [Some(1), Some(2)]);
+    assert_eq!(
+        pages("First one.\\par\\sect\\sectd Second one.\\par"),
+        [Some(1), Some(2)]
+    );
+    assert_eq!(
+        pages("First one.\\par\\sect\\sectd\\sbknone Second one.\\par"),
+        [None, None]
+    );
+    assert_eq!(pages("First one.\\par Second one.\\par"), [None]);
+    let titled = format!("{{\\rtf1{{\\info{{\\title Name}}}} {two}}}");
+    let data = titled.as_bytes();
+    let json = chunks_rs::get_json_from_bytes(data, "a.rtf").unwrap();
+    let from_file =
+        chunks_rs::get_chunks_from_bytes(data, "a.rtf", "sentence", 3, 1, 1, 15).unwrap();
+    let from_json = chunks_rs::chunk_document(&json, "sentence", 3, 1, 1, 15).unwrap();
+    assert_eq!(format!("{from_json:?}"), format!("{from_file:?}"));
+    assert_eq!(from_file.last().unwrap().metadata["page_start"], 2);
+}

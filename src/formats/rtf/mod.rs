@@ -25,10 +25,10 @@ fn ensure_rtf(file_path: &str) -> Result<()> {
     }
 }
 
-fn load(file_path: &str) -> Result<Loaded> {
+fn load(file_path: &str) -> Result<(Loaded, Vec<usize>, usize)> {
     ensure_rtf(file_path)?;
     let bytes = std::fs::read(file_path).map_err(ChunkError::Io)?;
-    load_bytes(&bytes)
+    load_paged(&bytes)
 }
 
 /// No-filesystem entry (wasm/browser).
@@ -40,8 +40,8 @@ pub fn chunk_from_bytes(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    pipeline::chunk(
-        &load_bytes(data)?,
+    chunk_loaded(
+        load_paged(data)?,
         mode,
         window_size,
         overlap,
@@ -74,6 +74,11 @@ fn has_rtf_magic(bytes: &[u8]) -> bool {
 }
 
 fn load_bytes(bytes: &[u8]) -> Result<Loaded> {
+    Ok(load_paged(bytes)?.0)
+}
+
+/// The text to chunk, and where its page breaks fall ([`extract::RtfDoc`]).
+fn load_paged(bytes: &[u8]) -> Result<(Loaded, Vec<usize>, usize)> {
     if !has_rtf_magic(bytes) {
         return Err(ChunkError::Parse(
             r"Not an RTF document: the file does not begin with '{\rtf'".to_string(),
@@ -86,13 +91,49 @@ fn load_bytes(bytes: &[u8]) -> Result<Loaded> {
         "title": doc.title,
         "author": doc.author,
     });
-    Ok(Loaded {
+    let (breaks, end) = doc.page_breaks();
+    let loaded = Loaded {
         markdown,
         images: Vec::new(),
         metadata,
         records: None,
         ids: Default::default(),
-    })
+    };
+    Ok((loaded, breaks, end))
+}
+
+fn chunk_loaded(
+    (loaded, breaks, end): (Loaded, Vec<usize>, usize),
+    mode: &str,
+    window_size: usize,
+    overlap: usize,
+    sentences_per_chunk: usize,
+    paragraphs_per_page: usize,
+) -> Result<Vec<Chunk>> {
+    let chunks = pipeline::chunk(
+        &loaded,
+        mode,
+        window_size,
+        overlap,
+        sentences_per_chunk,
+        paragraphs_per_page,
+    )?;
+    Ok(paged(chunks, &loaded, &breaks, end))
+}
+
+/// Name each chunk's pages, as a PDF's chunks do, where the file has breaks.
+fn paged(chunks: Vec<Chunk>, loaded: &Loaded, breaks: &[usize], end: usize) -> Vec<Chunk> {
+    if breaks.is_empty() {
+        return chunks;
+    }
+    let doc = document(loaded, breaks, end);
+    crate::formats::pdf::paged(chunks, &crate::formats::pdf::lower::pages(&doc))
+}
+
+fn document(loaded: &Loaded, breaks: &[usize], end: usize) -> crate::document::Document {
+    let mut doc = crate::formats::pipeline_json::document("rtf", loaded, &[]);
+    crate::formats::pipeline_json::set_pages(&mut doc, &loaded.markdown, breaks, end);
+    doc
 }
 
 pub fn chunk(
@@ -103,8 +144,8 @@ pub fn chunk(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    pipeline::chunk(
-        &load(file_path)?,
+    chunk_loaded(
+        load(file_path)?,
         mode,
         window_size,
         overlap,
@@ -114,11 +155,13 @@ pub fn chunk(
 }
 
 pub fn chunk_with_options(file_path: &str, opts: &ChunkOptions) -> Result<Vec<Chunk>> {
-    pipeline::chunk_opts(&load(file_path)?, opts)
+    let (loaded, breaks, end) = load(file_path)?;
+    let chunks = pipeline::chunk_opts(&loaded, opts)?;
+    Ok(paged(chunks, &loaded, &breaks, end))
 }
 
 pub fn to_markdown(file_path: &str) -> Result<String> {
-    Ok(load(file_path)?.markdown)
+    Ok(load(file_path)?.0.markdown)
 }
 
 pub fn stream(
@@ -143,11 +186,8 @@ pub fn stream(
 
 /// The structured document (`get_json`): see `formats::pipeline_json`.
 pub fn to_document_from_bytes(data: &[u8]) -> Result<crate::document::Document> {
-    Ok(crate::formats::pipeline_json::document(
-        "rtf",
-        &load_bytes(data)?,
-        &[],
-    ))
+    let (loaded, breaks, end) = load_paged(data)?;
+    Ok(document(&loaded, &breaks, end))
 }
 
 /// Chunk a structured document as the file it came from is chunked.
@@ -159,12 +199,14 @@ pub fn chunk_document(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Result<Vec<Chunk>> {
-    pipeline::chunk(
+    let chunks = pipeline::chunk(
         &crate::formats::pipeline_json::loaded(doc).0,
         mode,
         window_size,
         overlap,
         sentences_per_chunk,
         paragraphs_per_page,
-    )
+    )?;
+    let pages = crate::formats::pdf::lower::pages(doc);
+    Ok(crate::formats::pdf::paged(chunks, &pages))
 }

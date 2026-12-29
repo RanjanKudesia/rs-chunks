@@ -127,7 +127,7 @@ pub(crate) fn ids_at<'a>(
 
 /// `raw`'s own blocks as origins, for when what is chunked is not `raw`
 /// itself but its decoded body.
-fn own_origins(raw: &str) -> Vec<Origin> {
+pub(crate) fn own_origins(raw: &str) -> Vec<Origin> {
     let blocks = super::common::parse_markdown_blocks_unbounded(raw);
     let contents: Vec<&str> = blocks.iter().map(|b| b.content.as_str()).collect();
     places(raw, &contents)

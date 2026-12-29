@@ -86,7 +86,7 @@ pub(crate) fn put_pages(
 
 /// Say which pages each chunk holds: a text chunk by its `blocks`, an image
 /// chunk by its `image_name`.
-fn paged(mut chunks: Vec<Chunk>, pages: &Pages) -> Vec<Chunk> {
+pub(crate) fn paged(mut chunks: Vec<Chunk>, pages: &Pages) -> Vec<Chunk> {
     for chunk in &mut chunks {
         let m = &chunk.metadata;
         let spans: Vec<PageSpan> = match (m["blocks"].as_array(), m["image_name"].as_str()) {
