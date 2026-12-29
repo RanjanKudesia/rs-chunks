@@ -130,8 +130,6 @@ pub(super) fn inline_image(base64: &str) -> Option<(String, Vec<u8>)> {
         [0xff, 0xd8, ..] => "jpg",
         b"GIF8" => "gif",
         b"RIFF" if bytes.get(8..12) == Some(b"WEBP") => "webp",
-        [b'B', b'M', ..] => "bmp",
-        [b'I', b'I', b'*', 0] | [b'M', b'M', 0, b'*'] => "tiff",
         _ => return None,
     };
     let name = crate::image_naming::name_for_path(&bytes, &format!("image.{ext}"))?;
