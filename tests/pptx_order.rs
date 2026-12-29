@@ -138,9 +138,7 @@ fn text_of_a_hidden_shape_is_marked() {
         r#"<p:grpSp><p:cxnSp><p:nvCxnSpPr><p:cNvPr id="4" name="c" hidden="1"/></p:nvCxnSpPr></p:cxnSp>{}</p:grpSp>"#,
         shape("Grouped")
     );
-    let table = format!(
-        r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="g" hidden="1"/></p:nvGrpSpPr><p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>Cell</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:grpSp>"#
-    );
+    let table = r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="g" hidden="1"/></p:nvGrpSpPr><p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>Cell</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:grpSp>"#;
     let data = deck(&format!("{}{secret}{group}{table}", shape("Plain")));
     let md = markdown(&data);
     assert!(md.contains("Secret"), "{md}");
