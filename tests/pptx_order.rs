@@ -94,3 +94,25 @@ fn smartart_cdata_is_read() {
         markdown(&data)
     );
 }
+
+#[test]
+fn a_slide_in_no_section_takes_no_section_name() {
+    let presentation = r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/></p:sldIdLst>
+        <p:extLst><p14:sectionLst xmlns:p14="p14"><p14:section name="Opening"><p14:sldIdLst><p14:sldId id="256"/></p14:sldIdLst></p14:section></p14:sectionLst></p:extLst></p:presentation>"#;
+    let rels = r#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>"#;
+    let data = zip(&[
+        ("ppt/presentation.xml", presentation.to_string()),
+        ("ppt/_rels/presentation.xml.rels", rels.to_string()),
+        ("ppt/slides/slide1.xml", slide(&shape("In the section"))),
+        ("ppt/slides/slide2.xml", slide(&shape("In none"))),
+    ]);
+    let chunks = pptx::chunk_from_bytes(&data, "semantic", 3, 1, 5, 3).unwrap();
+    let got: Vec<_> = chunks
+        .iter()
+        .map(|c| (c.content.as_str(), c.metadata["section_heading"].as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [("In the section", Some("Opening")), ("In none", None)]
+    );
+}
