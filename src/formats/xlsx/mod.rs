@@ -9,6 +9,8 @@ mod hidden;
 pub mod images;
 mod json;
 mod lower;
+#[allow(dead_code)]
+mod numfmt;
 mod page_aware;
 pub mod repair;
 mod semantic;
