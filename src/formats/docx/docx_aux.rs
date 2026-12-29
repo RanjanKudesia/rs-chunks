@@ -50,11 +50,20 @@ pub(super) fn extract_text_from_xml(xml: &str) -> Result<String, String> {
     // Where the last text ended: what separates it from the next one follows.
     let mut written = 0usize;
 
+    // Each search runs on only once the cursor has passed what it found.
+    let mut wt = find_next_wt_tag_start(xml, 0);
+    let mut math = find_next_equation(xml, 0);
+
     loop {
-        let wt = find_next_wt_tag_start(xml, cursor);
+        if wt.is_some_and(|i| i < cursor) {
+            wt = find_next_wt_tag_start(xml, cursor);
+        }
+        if math.is_some_and(|i| i < cursor) {
+            math = find_next_equation(xml, cursor);
+        }
         // An equation is read whole, its `w:t` runs included.
-        let math = find_next_equation(&xml[..wt.unwrap_or(xml.len())], cursor);
-        let Some(start) = math.or(wt) else {
+        let is_math = math.is_some_and(|m| wt.is_none_or(|w| m < w));
+        let Some(start) = (if is_math { math } else { wt }) else {
             break;
         };
         let open_end = xml[start..]
@@ -62,12 +71,12 @@ pub(super) fn extract_text_from_xml(xml: &str) -> Result<String, String> {
             .map(|i| start + i + 1)
             .ok_or_else(|| "Malformed text tag in DOCX XML".to_string())?;
 
-        if open_end >= 2 && xml[open_end - 2..open_end].starts_with("/>") {
+        if xml.as_bytes()[..open_end].ends_with(b"/>") {
             cursor = open_end;
             continue;
         }
 
-        let (decoded, end) = if math.is_some() {
+        let (decoded, end) = if is_math {
             let mut reader = quick_xml::Reader::from_str(&xml[open_end..]);
             // The equation's own end tag has no start in this slice.
             reader.config_mut().check_end_names = false;
@@ -277,5 +286,18 @@ mod tests {
     fn equations_read_as_in_the_body() {
         let xml = r#"<w:p><w:r><w:t xml:space="preserve">Area </w:t></w:r><m:oMathPara><m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></m:oMathPara></w:p><w:p><m:oMath/><m:oMath><m:r><w:t>x</w:t></m:r></m:oMath><w:r><w:t>.</w:t></w:r></w:p>"#;
         assert_eq!(super::extract_text_from_xml(xml).unwrap(), "Area a/2 x.");
+    }
+
+    #[test]
+    fn many_text_elements_and_equations_read_in_linear_time() {
+        let equation = "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>";
+        for unit in ["<m:oMath/>", equation, "<w:t/>"] {
+            let xml = unit.repeat(5_000_000 / unit.len());
+            let started = std::time::Instant::now();
+            let text = super::extract_text_from_xml(&xml).unwrap();
+            assert_eq!(text.is_empty(), unit != equation);
+            let took = started.elapsed();
+            assert!(took.as_secs() < 5, "{unit}: {took:?}");
+        }
     }
 }
