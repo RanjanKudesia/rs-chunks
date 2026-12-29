@@ -61,13 +61,20 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                     .iter()
                     .enumerate()
                     .map(|(r, cells)| {
-                        let used = cells
-                            .iter()
-                            .rposition(|c| !matches!(c, Data::Empty))
+                        // The grid as the file has it: no copies of merged
+                        // cells, which `merged_cells` lets a reader make.
+                        let in_file = |c: usize| {
+                            let at = (r0 + r as u32, c0 + c as u32);
+                            s.repeated.binary_search(&at).is_err()
+                        };
+                        let used = (0..cells.len())
+                            .rposition(|c| !matches!(cells[c], Data::Empty) && in_file(c))
                             .map_or(0, |p| p + 1);
                         Row {
                             before: 0,
-                            cells: cells[..used].iter().map(cell).collect(),
+                            cells: (0..used)
+                                .map(|c| cell(if in_file(c) { &cells[c] } else { &Data::Empty }))
+                                .collect(),
                             header: header == Some(r),
                         }
                     })
@@ -89,6 +96,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
             hidden: s.hidden.sheet.clone(),
             hidden_rows: s.hidden.row_names(),
             hidden_columns: s.hidden.column_names(),
+            merged_cells: super::merged::names(&s.hidden.merged),
             error: s.range.as_ref().err().cloned(),
             tables: s
                 .tables

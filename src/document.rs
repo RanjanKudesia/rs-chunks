@@ -588,6 +588,10 @@ pub struct Sheet {
     /// Hidden columns by letter: `"B"`, `"D:F"`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_columns: Vec<String>,
+    /// Merged ranges ("A2:A5"). The grid holds a merge's value in its first
+    /// cell only, as the file does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merged_cells: Vec<String>,
 }
 
 /// A slide's own facts: what belongs to the slide rather than to a block.

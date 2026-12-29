@@ -50,6 +50,8 @@ pub(crate) struct BookSheet {
     /// `_xlnm.Print_Area`, when the sheet has one.
     pub print_areas: Option<Vec<(usize, usize, usize, usize)>>,
     pub hidden: Hidden,
+    /// Cells of `range` that repeat a merged cell's value, sorted.
+    pub repeated: Vec<(u32, u32)>,
 }
 
 pub(crate) struct Book {
@@ -81,29 +83,34 @@ impl Book {
         let sheets = names
             .iter()
             .enumerate()
-            .map(|(i, name)| BookSheet {
-                index: i,
-                name: name.clone(),
-                table_id: i,
-                range: read_worksheet_range(&mut workbook, name, &mut budget),
-                tables: match (&mut archive, ext == "ods") {
-                    (Some(a), false) => {
-                        super::table_region::read_named_tables_for_sheet(a, i + 1, name)
-                    }
-                    _ => Ok(Vec::new()),
-                },
-                ods_ranges: match &content {
-                    Ok(Some(c)) => Ok(get_ods_named_ranges_for_sheet(c, name)),
-                    Ok(None) => Ok(Vec::new()),
-                    Err(e) => Err(e.clone()),
-                },
-                table_names: if needs.table_names {
-                    get_named_table_names_for_sheet(data, ext, i + 1, name)
-                } else {
-                    Ok(Vec::new())
-                },
-                print_areas: print_areas.remove(&i),
-                hidden: hidden.next().unwrap_or_default(),
+            .map(|(i, name)| {
+                let mut sheet = BookSheet {
+                    index: i,
+                    name: name.clone(),
+                    table_id: i,
+                    range: read_worksheet_range(&mut workbook, name, &mut budget),
+                    tables: match (&mut archive, ext == "ods") {
+                        (Some(a), false) => {
+                            super::table_region::read_named_tables_for_sheet(a, i + 1, name)
+                        }
+                        _ => Ok(Vec::new()),
+                    },
+                    ods_ranges: match &content {
+                        Ok(Some(c)) => Ok(get_ods_named_ranges_for_sheet(c, name)),
+                        Ok(None) => Ok(Vec::new()),
+                        Err(e) => Err(e.clone()),
+                    },
+                    table_names: if needs.table_names {
+                        get_named_table_names_for_sheet(data, ext, i + 1, name)
+                    } else {
+                        Ok(Vec::new())
+                    },
+                    print_areas: print_areas.remove(&i),
+                    hidden: hidden.next().unwrap_or_default(),
+                    repeated: Vec::new(),
+                };
+                sheet.repeat_merged(&mut budget);
+                sheet
             })
             .collect();
         Ok(Book {
@@ -134,6 +141,13 @@ impl Book {
 }
 
 impl BookSheet {
+    /// Put each merged cell's value where it reads (`merged`).
+    pub fn repeat_merged(&mut self, budget: &mut super::grid::GridBudget) {
+        if let Ok(range) = &mut self.range {
+            self.repeated = super::merged::fill(range, &self.hidden.merged, budget);
+        }
+    }
+
     pub fn range(&self) -> Result<&Range<Data>, String> {
         self.range.as_ref().map_err(Clone::clone)
     }

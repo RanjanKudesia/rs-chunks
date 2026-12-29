@@ -2,15 +2,17 @@
 //! only how they are marked.
 //!
 //! calamine reports a sheet's visibility. Hidden rows and columns are read
-//! here from the same parts, by looking at those elements only.
+//! here from the same parts, by looking at those elements only; so are the
+//! merged ranges, to spare a second pass over each sheet.
 
 use std::io::{BufReader, Read};
 
 use quick_xml::events::Event;
 use serde_json::{json, Value};
 
-use super::common::{resolve_sheet_part, MAX_SHEET_COLS, MAX_SHEET_ROWS};
+use super::common::{parse_range_ref, resolve_sheet_part, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::grid::CFB_MAGIC;
+use super::merged::{self, Rect};
 use super::page_aware::col_index_to_letter;
 
 /// Separate runs kept per sheet and axis; a hostile file gets no more.
@@ -25,6 +27,8 @@ pub(crate) struct Hidden {
     pub sheet: Option<String>,
     pub rows: Ranges,
     pub columns: Ranges,
+    /// The merged ranges, sorted.
+    pub merged: Vec<Rect>,
 }
 
 impl Hidden {
@@ -108,6 +112,7 @@ impl Hidden {
             sheet,
             rows: runs(rows, row),
             columns: runs(columns, column),
+            merged: Vec::new(),
         }
     }
 }
@@ -170,6 +175,8 @@ pub(super) fn read(data: &[u8], ext: &str, sheets: &[calamine::Sheet]) -> Vec<Hi
     for hidden in &mut out {
         tidy(&mut hidden.rows);
         tidy(&mut hidden.columns);
+        hidden.merged.sort_unstable();
+        hidden.merged.dedup();
     }
     out
 }
@@ -269,7 +276,37 @@ fn value<'a>(attributes: &'a [(Vec<u8>, String)], key: &str) -> Option<&'a str> 
 // ponytail: a hidden `<row>` without its optional `r` is not marked; count the
 // rows if a writer that omits it turns up.
 fn ooxml(part: impl Read, hidden: &mut Hidden) {
-    windows(part, |xml| ooxml_tags(xml, hidden));
+    windows(part, |xml| {
+        ooxml_tags(xml, hidden);
+        ooxml_merges(xml, hidden);
+    });
+}
+
+/// `<mergeCell ref="A1:B2"/>`. A sheet may list tens of thousands, so the
+/// reference is taken straight from the tag.
+fn ooxml_merges(xml: &[u8], hidden: &mut Hidden) {
+    const NAME: &[u8] = b"mergeCell ";
+    for at in find(xml, NAME) {
+        if merged::full(&hidden.merged) {
+            return;
+        }
+        // `<` or a prefix before the name, so not the text of a cell.
+        if !matches!(xml[..at].last(), Some(b'<' | b':')) {
+            continue;
+        }
+        let rest = &xml[at + NAME.len()..];
+        let rest = &rest[..tag_end(rest)];
+        let Some(value) = find(rest, b"ref=").next().map(|i| &rest[i + 4..]) else {
+            continue;
+        };
+        let Some((quote, value)) = value.split_first() else {
+            continue;
+        };
+        let value = value.split(|b| b == quote).next().unwrap_or_default();
+        if let Some(rect) = std::str::from_utf8(value).ok().and_then(parse_range_ref) {
+            merged::push(&mut hidden.merged, rect);
+        }
+    }
 }
 
 fn ooxml_tags(xml: &[u8], hidden: &mut Hidden) {
@@ -338,6 +375,9 @@ struct OdsAt {
     depth: usize,
     row: usize,
     column: usize,
+    /// The first sheet row of the row being read, and its next cell's column.
+    cell_row: usize,
+    cell_column: usize,
 }
 
 impl OdsAt {
@@ -352,6 +392,10 @@ impl OdsAt {
                 rest.strip_prefix(name)
                     .is_some_and(|r| r.first().is_some_and(|b| b" \t\r\n/>".contains(b)))
             };
+            if is(b"table:table-cell") || is(b"table:covered-table-cell") {
+                self.cell(&xml[at..], out);
+                continue;
+            }
             let (table, is_row) = (is(b"table:table"), is(b"table:table-row"));
             if !(table || is_row || is(b"table:table-column")) {
                 continue;
@@ -365,6 +409,7 @@ impl OdsAt {
                     let name = value(&attributes, "table:name");
                     self.sheet = names.iter().position(|n| Some(n.as_str()) == name);
                     (self.row, self.column) = (0, 0);
+                    (self.cell_row, self.cell_column) = (0, 0);
                 }
                 continue;
             }
@@ -398,9 +443,59 @@ impl OdsAt {
                 };
                 push(ranges, *index, last);
             }
+            if is_row {
+                (self.cell_row, self.cell_column) = (*index, 0);
+            }
             *index = index.saturating_add(count);
         }
     }
+
+    /// One cell of the row: how many columns it takes, and the merge it
+    /// starts. Parsed only if it says either, so most cost a short look.
+    fn cell(&mut self, xml: &[u8], out: &mut [Hidden]) {
+        let (1, Some(sheet)) = (self.depth, self.sheet) else {
+            return;
+        };
+        let head = &xml[..tag_end(xml)];
+        let says = |what: &[u8]| find(head, what).next().is_some();
+        let spans = says(b"-spanned");
+        let attributes = match spans || says(b"-repeated") {
+            true => tag(xml, 0).map(|t| t.1).unwrap_or_default(),
+            false => Vec::new(),
+        };
+        let number = |key, limit| {
+            value(&attributes, key)
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(1)
+                .clamp(1, limit)
+        };
+        let column = self.cell_column;
+        if spans && self.cell_row < MAX_SHEET_ROWS && column < MAX_SHEET_COLS {
+            let rows = number("table:number-rows-spanned", MAX_SHEET_ROWS);
+            let columns = number("table:number-columns-spanned", MAX_SHEET_COLS);
+            let last = (self.cell_row + rows - 1, column + columns - 1);
+            merged::push(
+                &mut out[sheet].merged,
+                (self.cell_row, column, last.0, last.1),
+            );
+        }
+        let repeated = number("table:number-columns-repeated", MAX_SHEET_COLS);
+        self.cell_column = column.saturating_add(repeated);
+    }
+}
+
+/// The length of the tag at the start of `xml`: a quoted `>` does not end it.
+fn tag_end(xml: &[u8]) -> usize {
+    let mut quote = 0;
+    let end = xml.iter().position(|&b| {
+        if quote == 0 && (b == b'"' || b == b'\'') {
+            quote = b;
+        } else if b == quote {
+            quote = 0;
+        }
+        quote == 0 && b == b'>'
+    });
+    end.unwrap_or(xml.len())
 }
 
 pub(super) fn le16(b: &[u8], at: usize) -> Option<usize> {
@@ -445,6 +540,15 @@ fn xlsb(mut part: impl Read, hidden: &mut Hidden) {
             0 if record.get(11).is_some_and(|f| f & 0x10 != 0) => {
                 if let Some(r) = le32(&record, 0).filter(|&r| r < MAX_SHEET_ROWS) {
                     push(&mut hidden.rows, r, r);
+                }
+            }
+            // BrtMergeCell: the rows, then the columns.
+            176 => {
+                let at = |i| le32(&record, i);
+                if let (Some(r0), Some(r1), Some(c0), Some(c1)) = (at(0), at(4), at(8), at(12)) {
+                    if r0 <= r1 && c0 <= c1 && r1 < MAX_SHEET_ROWS && c1 < MAX_SHEET_COLS {
+                        merged::push(&mut hidden.merged, (r0, c0, r1, c1));
+                    }
                 }
             }
             60 if record.get(16).is_some_and(|f| f & 1 != 0) => {
@@ -508,6 +612,22 @@ fn xls(data: &[u8], out: &mut [Hidden]) {
                         push(&mut hidden.rows, r, r);
                     }
                 }
+                // MergeCells: a count, then first and last row and column.
+                0x00E5 if depth == 1 => {
+                    let count = le16(body, 0).unwrap_or(0);
+                    for r in body
+                        .get(2..)
+                        .unwrap_or_default()
+                        .chunks_exact(8)
+                        .take(count)
+                    {
+                        let at = |i| le16(r, i).unwrap_or(0);
+                        let (r0, r1, c0, c1) = (at(0), at(2), at(4), at(6));
+                        if r0 <= r1 && c0 <= c1 && c1 < MAX_SHEET_COLS {
+                            merged::push(&mut hidden.merged, (r0, c0, r1, c1));
+                        }
+                    }
+                }
                 0x007D if depth == 1 && body.get(8).is_some_and(|f| f & 1 != 0) => {
                     if let (Some(a), Some(b)) = (le16(body, 0), le16(body, 2)) {
                         let b = b.min(MAX_SHEET_COLS - 1);
@@ -535,6 +655,16 @@ mod tests {
         xlsb(&bin[..], &mut hidden);
         assert_eq!(hidden.rows, [(2, 2)]);
         assert_eq!(hidden.column_names(), ["B:C"]);
+    }
+
+    #[test]
+    fn binary_records_mark_merges() {
+        // BrtMergeCell: rows 1..=2, columns 0..=3.
+        let mut bin = vec![0xB0, 0x01, 16];
+        bin.extend([1u32, 2, 0, 3].iter().flat_map(|n| n.to_le_bytes()));
+        let mut hidden = Hidden::default();
+        xlsb(&bin[..], &mut hidden);
+        assert_eq!(hidden.merged, [(1, 0, 2, 3)]);
     }
 
     #[test]

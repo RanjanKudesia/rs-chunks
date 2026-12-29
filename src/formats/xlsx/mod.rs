@@ -9,6 +9,7 @@ mod hidden;
 pub mod images;
 mod json;
 mod lower;
+mod merged;
 mod page_aware;
 pub mod repair;
 mod semantic;

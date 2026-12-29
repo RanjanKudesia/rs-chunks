@@ -52,7 +52,11 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
             index,
             name: s.name.clone(),
             table_id: 0,
-            hidden: Hidden::from_names(s.hidden.clone(), &s.hidden_rows, &s.hidden_columns),
+            hidden: Hidden {
+                merged: super::merged::from_names(&s.merged_cells),
+                ..Hidden::from_names(s.hidden.clone(), &s.hidden_rows, &s.hidden_columns)
+            },
+            repeated: Vec::new(),
             range: s.error.clone().map_or_else(|| Ok(Range::empty()), Err),
             tables: Ok(s
                 .tables
@@ -98,6 +102,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
             }),
         })
         .collect();
+    let mut budget_of_copies = super::grid::GridBudget::default();
     let mut grids: Vec<Vec<Grid>> = sheets.iter().map(|_| Vec::new()).collect();
     let listed: usize = doc
         .blocks
@@ -166,6 +171,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
                     table_names: Ok(Vec::new()),
                     print_areas: None,
                     hidden: Hidden::default(),
+                    repeated: Vec::new(),
                 });
                 grids.push(Vec::new());
                 sheets.len() - 1
@@ -181,6 +187,10 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
         .into_iter()
         .zip(grids)
         .flat_map(|(sheet, grids)| tables_of(sheet, grids, &mut fact_cells))
+        .map(|mut sheet| {
+            sheet.repeat_merged(&mut budget_of_copies);
+            sheet
+        })
         .collect();
     Ok(Book { ext, sheets })
 }

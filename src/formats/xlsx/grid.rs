@@ -62,9 +62,25 @@ pub struct GridBudget {
     listed: usize,
     used: usize,
     text: usize,
+    /// Text of the copies made of merged cells.
+    repeated: usize,
 }
 
 impl GridBudget {
+    /// Whether there is room for one more copy of a merged cell's value. The
+    /// copies never fail a sheet: they only stop.
+    pub(super) fn repeat(&mut self, bytes: usize) -> bool {
+        let total = self
+            .text
+            .saturating_add(self.repeated)
+            .saturating_add(bytes);
+        let fits = total <= text_budget(self.listed);
+        if fits {
+            self.repeated += bytes;
+        }
+        fits
+    }
+
     fn check(&self, more: usize) -> Result<(), String> {
         let used = self.used.saturating_add(more);
         if used > grid_budget(self.listed) {
