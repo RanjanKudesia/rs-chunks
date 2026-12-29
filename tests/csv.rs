@@ -323,3 +323,73 @@ fn a_cell_newline_or_an_empty_header_keeps_the_markdown_table() {
         "|  | name | qty |\n| --- | --- | --- |\n| 1 | two lines | 5 |\n| 2 | pear | 7 |"
     );
 }
+
+#[test]
+fn a_stray_quote_in_a_csv_keeps_every_later_row() {
+    // The rows of a file, the same from the whole-file and the streaming path.
+    let rows = |name: &str, content: &str| -> Vec<String> {
+        let p = temp(name, content);
+        let text = |cs: Vec<chunks_rs::Chunk>| cs.into_iter().map(|c| c.content).collect();
+        let batch: Vec<String> =
+            text(csv::chunk(&p, "row", 1, 5, 1, false, None, "auto", true).unwrap());
+        let streamed: Vec<String> = text(
+            csv::stream(&p, "row", 1, 5, 1, false, None, "auto", true)
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap(),
+        );
+        assert_eq!(batch, streamed);
+        batch
+    };
+    assert_eq!(
+        rows(
+            "stray.csv",
+            "number,fruit_name\n1,apple\n2,\"opens\n3,plum\n4,\"kiwi\"\n5,fig\n"
+        ),
+        [
+            "1 | apple",
+            "2 | \"opens",
+            "3 | plum",
+            "4 | kiwi",
+            "5 | fig"
+        ]
+    );
+    assert_eq!(
+        rows(
+            "real.csv",
+            "number,fruit_name\r\n\"two\r\nlines, and \"\"quotes\"\"\",\"\"\r\n\"3\",4"
+        ),
+        ["two\r\nlines, and \"quotes\" | ", "3 | 4"]
+    );
+    assert_eq!(
+        rows(
+            "semi.csv",
+            "number;fruit_name\n\"1;0\";\"pear\n\"2, not closed;fig\n3;4\n"
+        ),
+        ["1;0 | \"pear", "\"2, not closed | fig", "3 | 4"]
+    );
+    let p = temp("stray_md.csv", "a|b\n1|\"opens\n2|y\n");
+    assert_eq!(
+        csv::to_markdown(&p, None, "utf-8").unwrap(),
+        "| a | b |\n| --- | --- |\n| 1 | \"opens |\n| 2 | y |"
+    );
+    let json = csv::to_document_from_bytes(b"a,b\n1,\"opens\n2,y\n", None).unwrap();
+    let json = serde_json::to_string(&json).unwrap();
+    assert!(
+        json.contains("\\\"opens\"") && json.contains("\"y\""),
+        "{json}"
+    );
+
+    // Hostile: a megabyte of lone quotes, however they are laid out.
+    let start = std::time::Instant::now();
+    for (i, unit) in ["\"", "\"x\n", "\"x,y\n", "x\"\"\",\n"].iter().enumerate() {
+        let body = unit.repeat(1_000_000 / unit.len());
+        let p = temp(&format!("hostile{i}.csv"), &format!("a,b\n{body}"));
+        let n = csv::stream(&p, "row", 1, 5, 1, false, None, "auto", true)
+            .unwrap()
+            .map(Result::unwrap)
+            .count();
+        assert!(n > 0, "{unit:?}");
+    }
+    assert!(start.elapsed().as_secs() < 60);
+}

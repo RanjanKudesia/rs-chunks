@@ -4,7 +4,7 @@
 //! path minus the `#[pyclass]` boundary.
 
 use super::chunker::{prefix_title, read_header_with_lookahead};
-use super::tsv_quotes::TsvQuotes;
+use super::tsv_quotes::StrayQuotes;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
@@ -241,10 +241,10 @@ fn open_csv_reader(
         Some(byte) => byte,
         None => detect_delimiter_from_file(file_path, encoding)?,
     };
-    let mut boxed = open_decoded(file_path, encoding)?;
-    if delimiter == b'\t' {
-        boxed = Box::new(TsvQuotes::new(boxed));
-    }
+    let boxed: Box<dyn Read + Send> = Box::new(StrayQuotes::new(
+        open_decoded(file_path, encoding)?,
+        delimiter,
+    ));
     let reader = ReaderBuilder::new()
         .delimiter(delimiter)
         .flexible(true)
