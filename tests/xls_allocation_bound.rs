@@ -88,7 +88,7 @@ fn hostile_xls_fails_cleanly_without_exhausting_memory() {
         assert!(
             elapsed < BUDGET,
             "{name}: took {elapsed:?} (budget {BUDGET:?}) — a blow-up like this \
-             is how T12 presented before it was bounded"
+             is how it presented before it was bounded"
         );
         checked += 1;
     }

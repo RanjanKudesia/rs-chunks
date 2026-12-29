@@ -349,7 +349,7 @@ mod tests {
         assert!(p.f_tt_p, "sprmPFTtp");
         assert!(p.page_break_before, "sprmPFPageBreakBefore");
         assert_eq!(p.ilfo, 3, "sprmPIlfo");
-        assert_eq!(p.ilvl, 2, "sprmPIlvl — the list nesting level (#12)");
+        assert_eq!(p.ilvl, 2, "sprmPIlvl — the list nesting level");
     }
 
     /// A grpprl only reaches the sprm parser if the record length is right:
