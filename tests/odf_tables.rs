@@ -198,3 +198,45 @@ fn a_frame_name_is_not_alt_text() {
     let md = chunks_rs::get_markdown_from_bytes(&odt, "a.odt").unwrap();
     assert_eq!(md, "![](a.png)\n\n![A red door](a.png)");
 }
+
+/// Repeated rows are written out, merged cells repeated where they reach, and
+/// the JSON says what is merged.
+#[test]
+fn repeated_rows_and_merged_cells() {
+    let cell = |t: &str| format!("<table:table-cell><text:p>{t}</text:p></table:table-cell>");
+    let spanned = |t: &str, at: &str| {
+        format!("<table:table-cell {at}><text:p>{t}</text:p></table:table-cell>")
+    };
+    let covered = "<table:covered-table-cell/>";
+    let row = |c: String| format!("<table:table-row>{c}</table:table-row>");
+    let empty = "<table:table-row table:number-rows-repeated=\"5\"><table:table-cell table:number-columns-repeated=\"3\"/></table:table-row>";
+    let odt = build_odt(&format!(
+        "<office:document-content xmlns:office=\"o\" xmlns:text=\"t\" xmlns:table=\"a\"><office:body><office:text><table:table>{}{}<table:table-row table:number-rows-repeated=\"2\">{}{covered}{}</table:table-row>{empty}</table:table></office:text></office:body></office:document-content>",
+        row(spanned("Head", "table:number-columns-spanned=\"2\"") + covered + &cell("C")),
+        row(spanned("Down", "table:number-rows-spanned=\"3\"") + &cell("b") + &cell("c")),
+        covered,
+        cell("z"),
+    ));
+    let md = chunks_rs::get_markdown_from_bytes(&odt, "a.odt").unwrap();
+    assert_eq!(
+        md,
+        "| Head | Head | C |\n| --- | --- | --- |\n| Down | b | c |\n| Down |  | z |\n\
+         | Down |  | z |\n|  |  |  |"
+    );
+    let json = chunks_rs::get_json_from_bytes(&odt, "a.odt").unwrap();
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), md);
+    let mut doc: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let rows = &doc["blocks"][0]["rows"];
+    assert_eq!(rows[0]["cells"][0]["colspan"], 2);
+    assert_eq!(rows[0]["cells"].as_array().unwrap().len(), 2);
+    assert_eq!(rows[1]["cells"][0]["rowspan"], 3);
+    assert_eq!(rows[2]["cells"].as_array().unwrap().len(), 2);
+    // Rendered from its fields, the table reads the same.
+    doc["blocks"][0].as_object_mut().unwrap().remove("source");
+    assert_eq!(
+        chunks_rs::render_markdown(&doc.to_string())
+            .unwrap()
+            .trim_end(),
+        md
+    );
+}

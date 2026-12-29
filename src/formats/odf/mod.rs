@@ -3,6 +3,7 @@
 mod changes;
 pub mod container;
 mod extras;
+mod table;
 pub mod text;
 
 use crate::chunk::Chunk;
@@ -252,6 +253,7 @@ struct File {
     loaded: Loaded,
     changes: At<crate::document::Revision>,
     comments: At<Comment>,
+    merges: At<Vec<table::Merge>>,
     /// Headers, footers and comments.
     annotations: Annotations,
 }
@@ -310,6 +312,7 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
         loaded,
         changes,
         comments: found.comments,
+        merges: found.merges,
         annotations,
     })
 }
@@ -432,6 +435,7 @@ pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::docu
         loaded,
         changes,
         comments,
+        merges,
         annotations,
     } = load_tracked(data, filename)?;
     let mut doc = crate::formats::pipeline_json::document("odt", &loaded, &[]);
@@ -452,6 +456,12 @@ pub fn to_document_from_bytes(data: &[u8], filename: &str) -> Result<crate::docu
         let i = ends.partition_point(|&(end, _)| end <= at);
         ends.get(i).map(|&(_, id)| id)
     };
+    for (merges, at) in merges {
+        let id = block_at(at);
+        if let Some(b) = doc.blocks.iter_mut().find(|b| Some(b.common().id) == id) {
+            table::apply(b, &merges);
+        }
+    }
     doc.annotations.revisions = changes
         .into_iter()
         .map(|(r, at)| crate::document::Revision {

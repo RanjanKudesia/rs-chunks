@@ -47,6 +47,11 @@ pub(super) fn chart_text(alt: Option<&str>, title: Option<&str>, rows: &[Row]) -
     }
 }
 
+/// [`grid`]'s cells alone, for the other formats' Markdown.
+pub(crate) fn merged_rows(rows: &[Row]) -> Vec<Vec<String>> {
+    grid(rows, &mut { MAX_REPEATED_BYTES }).rows
+}
+
 /// The walker's markdown grid: a spanned cell repeated into every column it
 /// covers, a vertically merged cell repeated down its rows, nested tables
 /// flattened inline into their cell.

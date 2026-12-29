@@ -10,11 +10,12 @@ use quick_xml::Reader as XmlReader;
 use super::changes::Changes;
 use super::container::OdfKind;
 use super::extras::{inline_image, read_element};
+use super::table::{cell_repeat, cell_span, row_repeat, Merge, TableState};
 use crate::document::{Comment, Revision};
 use crate::formats::md::common::is_list_item_line;
 use crate::formats::md::inline::{escape_block_start, mark, settle};
 use crate::formats::md::list::MdList;
-use crate::shared::{repeated, row_width, MAX_REPEATED_BYTES};
+use crate::shared::{row_width, MAX_REPEATED_BYTES};
 
 /// Collapse runs of whitespace to a single space and trim. ODF flow text treats
 /// inter-element indentation whitespace (from pretty-printed content.xml) as
@@ -44,83 +45,6 @@ pub fn decode_entities(s: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
         .replace("&amp;", "&")
-}
-
-/// ODF's grid ceiling for a repeated cell, borrowed from the spreadsheet side
-/// so one attacker-controlled count cannot allocate without bound.
-const MAX_TABLE_COLS: usize = crate::formats::xlsx::common::MAX_SHEET_COLS;
-/// Trailing empty cells past this are grid padding, not authored columns.
-/// A row may legitimately declare `number-columns-repeated="16384"` on its last
-/// empty cell purely to fill the sheet; materialising that is pointless.
-const MAX_TRAILING_EMPTY_COLS: usize = 64;
-
-#[derive(Default)]
-struct TableState {
-    rows: Vec<Vec<String>>,
-    current_row: Vec<String>,
-    in_cell: bool,
-    cell_text: String,
-    /// `table:number-columns-repeated` on the cell being read.
-    cell_repeat: usize,
-    /// Empty cells seen but not yet materialised — see `push_cell`.
-    pending_empty: usize,
-}
-
-impl TableState {
-    /// Add a cell, honouring `table:number-columns-repeated`.
-    ///
-    /// Empty cells are deferred rather than pushed: a run of them at the end of
-    /// a row is grid padding, and a declared repeat of 16,384 would otherwise
-    /// build a row no document actually has.
-    fn push_cell(&mut self, cell: String, repeat: usize, budget: &mut usize) {
-        let repeat = repeat.max(1);
-        if cell.is_empty() {
-            self.pending_empty = self.pending_empty.saturating_add(repeat);
-            return;
-        }
-        let pending = std::mem::take(&mut self.pending_empty);
-        self.pad(pending, budget);
-        if self.current_row.len() >= MAX_TABLE_COLS {
-            return;
-        }
-        let room = MAX_TABLE_COLS - self.current_row.len() - 1;
-        let copies = (1..repeat)
-            .take(room)
-            .map_while(|_| repeated(&cell, budget));
-        let copies: Vec<String> = copies.collect();
-        self.current_row.push(cell);
-        self.current_row.extend(copies);
-    }
-
-    /// `count` empty cells: repeats too.
-    fn pad(&mut self, count: usize, budget: &mut usize) {
-        let room = MAX_TABLE_COLS.saturating_sub(self.current_row.len());
-        let empty = (0..count.min(room)).map_while(|_| repeated("", budget));
-        self.current_row.extend(empty);
-    }
-
-    /// Close a row, keeping authored trailing columns and dropping padding.
-    ///
-    /// `pending_empty > 0` means the row HAD cells, they were merely empty — so
-    /// they are materialised even when nothing non-empty followed. Dropping the
-    /// row in that case made a table of entirely empty cells disappear:
-    /// caught on `odftoolkit_simple-table.odt`, one row, one empty cell,
-    /// n 1 -> 0.
-    fn end_row(&mut self, budget: &mut usize) {
-        let pad = std::mem::take(&mut self.pending_empty).min(MAX_TRAILING_EMPTY_COLS);
-        self.pad(pad, budget);
-        if !self.current_row.is_empty() {
-            self.rows.push(std::mem::take(&mut self.current_row));
-        }
-    }
-}
-
-/// `table:number-columns-repeated` on a cell element, clamped.
-fn cell_repeat(e: &quick_xml::events::BytesStart) -> usize {
-    attr(e, b"table:number-columns-repeated")
-        .and_then(|s| s.trim().parse::<usize>().ok())
-        .unwrap_or(1)
-        .clamp(1, MAX_TABLE_COLS)
 }
 
 struct Walker {
@@ -179,6 +103,8 @@ struct Walker {
 pub(super) struct Extras {
     /// Each comment with the block (then byte) it sits at.
     pub comments: Vec<(Comment, Option<usize>)>,
+    /// Each top-level table's merged cells, with the block (then byte) it is.
+    pub merges: Vec<(Vec<Merge>, Option<usize>)>,
     /// Pictures stored inline in `content.xml`.
     pub images: crate::chunk::ExtractedImages,
     /// The header and footer declarations of a presentation.
@@ -317,15 +243,15 @@ impl Walker {
             return;
         };
         t.end_row(&mut self.repeat_budget);
-        if t.rows.is_empty() {
+        let (rows, merges) = t.expand(&mut self.repeat_budget);
+        if rows.is_empty() {
             return;
         }
         // A nested table belongs INSIDE its parent's cell, flattened, which is
         // the rule docx already applies (`render_table_inline`). Replacing the
         // parent lost its rows and leaked the remainder into body text.
         if let Some(parent) = self.tables.last_mut() {
-            let inline = t
-                .rows
+            let inline = rows
                 .iter()
                 .map(|r| r.join(" | "))
                 .collect::<Vec<_>>()
@@ -338,14 +264,14 @@ impl Walker {
             }
             return;
         }
-        let cols = t.rows.iter().map(|r| r.len()).max().unwrap_or(0);
+        let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
         if cols == 0 {
             return;
         }
         let mut md = String::new();
-        for (i, row) in t.rows.iter().enumerate() {
+        for (i, row) in rows.iter().enumerate() {
             md.push('|');
-            for c in 0..row_width(row.len(), t.rows.len(), cols) {
+            for c in 0..row_width(row.len(), rows.len(), cols) {
                 let cell = row.get(c).map(String::as_str).unwrap_or("");
                 md.push(' ');
                 md.push_str(&cell.replace('|', "\\|").replace('\n', " "));
@@ -361,6 +287,9 @@ impl Walker {
             }
         }
         self.changes.close_block(Some(self.blocks.len()));
+        if !merges.is_empty() {
+            self.extras.merges.push((merges, Some(self.blocks.len())));
+        }
         self.blocks.push(md.trim_end().to_string());
     }
 
@@ -632,7 +561,7 @@ pub(super) fn walk(
                     }
                     b"table-row" => {
                         if let Some(t) = w.tables.last_mut() {
-                            t.current_row = Vec::new();
+                            t.start_row(row_repeat(&e));
                         }
                     }
                     b"table-cell" | b"covered-table-cell" => {
@@ -640,6 +569,7 @@ pub(super) fn walk(
                             t.in_cell = true;
                             t.cell_text.clear();
                             t.cell_repeat = cell_repeat(&e);
+                            t.cell_span = cell_span(&e);
                         }
                     }
                     b"note" => {
@@ -704,11 +634,12 @@ pub(super) fn walk(
                     b"table-cell" | b"covered-table-cell" => {
                         if let Some(t) = w.tables.last_mut() {
                             let cell = collapse_ws(&t.cell_text);
-                            let rep = t.cell_repeat;
-                            t.push_cell(cell, rep, &mut w.repeat_budget);
+                            let (rep, span) = (t.cell_repeat, t.cell_span);
+                            t.push_cell(cell, rep, span, &mut w.repeat_budget);
                             t.in_cell = false;
                             t.cell_text.clear();
                             t.cell_repeat = 1;
+                            t.cell_span = (1, 1);
                         }
                     }
                     b"table-row" => {
@@ -738,8 +669,8 @@ pub(super) fn walk(
                 // 3-column table rendered as one column.
                 b"table-cell" | b"covered-table-cell" => {
                     if let Some(t) = w.tables.last_mut() {
-                        let rep = cell_repeat(&e);
-                        t.push_cell(String::new(), rep, &mut w.repeat_budget);
+                        let (rep, span) = (cell_repeat(&e), cell_span(&e));
+                        t.push_cell(String::new(), rep, span, &mut w.repeat_budget);
                     }
                 }
                 _ => {}
@@ -775,6 +706,7 @@ pub(super) fn walk(
     let changes = offsets(&w.blocks, std::mem::take(&mut w.changes).finish());
     let mut extras = w.extras;
     extras.comments = offsets(&w.blocks, extras.comments);
+    extras.merges = offsets(&w.blocks, extras.merges);
     Ok((
         (
             settle(&join_blocks(&w.blocks)).trim().to_string(),
