@@ -23,12 +23,32 @@ pub(super) const CFB_MAGIC: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
 pub(super) const MAX_CELLS: usize = 50_331_648;
 /// Further cells allowed for each filled one, for a large workbook.
 const CELLS_PER_LISTED: usize = 8;
-/// Text is charged as the cells whose room it takes.
-const CELL_BYTES: usize = std::mem::size_of::<Data>();
+/// Text the cells of a workbook may hold however little is filled. Every mode
+/// copies it several times over, so it is bounded apart from the grid.
+const MAX_TEXT: usize = 256 << 20;
+/// Further text allowed for each filled cell.
+const TEXT_PER_LISTED: usize = 256;
 
 /// Cells the grids over `listed` filled ones may cover.
 pub(super) fn grid_budget(listed: usize) -> usize {
     MAX_CELLS.saturating_add(listed.saturating_mul(CELLS_PER_LISTED))
+}
+
+/// Bytes of text `listed` filled cells may hold.
+fn text_budget(listed: usize) -> usize {
+    MAX_TEXT.saturating_add(listed.saturating_mul(TEXT_PER_LISTED))
+}
+
+fn check_text(text: usize, listed: usize) -> Result<(), String> {
+    let limit = text_budget(listed);
+    if text > limit {
+        return Err(format!(
+            "Refused: the cells' text comes to {}; the limit is {}",
+            bytes(text as u64),
+            bytes(limit as u64)
+        ));
+    }
+    Ok(())
 }
 
 /// What the sheets read so far have used.
@@ -36,6 +56,7 @@ pub(super) fn grid_budget(listed: usize) -> usize {
 pub struct GridBudget {
     listed: usize,
     used: usize,
+    text: usize,
 }
 
 impl GridBudget {
@@ -80,7 +101,9 @@ impl GridBudget {
     ) -> Result<Range<Data>, String> {
         let mut cells = Vec::new();
         let (mut first, mut last) = ((u32::MAX, u32::MAX), (0, 0));
-        let (used, mut text) = (self.used, 0usize);
+        let mut text = self.text;
+        // The filled cells there were when the text went over.
+        let mut over = None;
         while let Some(cell) = next_cell().map_err(|e| e.into().to_string())? {
             text += match cell.get_value() {
                 DataRef::Empty | DataRef::SharedString("") => continue,
@@ -93,15 +116,26 @@ impl GridBudget {
             first = (first.0.min(r), first.1.min(c));
             last = (last.0.max(r), last.1.max(c));
             self.listed += 1;
-            self.check(text / CELL_BYTES)?;
+            self.check(0)?;
+            // Once over, the rest is only counted, so that the message gives
+            // the size.
+            if over.is_some() || text > text_budget(self.listed) {
+                over.get_or_insert(self.listed);
+                cells = Vec::new();
+                continue;
+            }
             cells.push(Cell::new((r, c), Data::from(cell.get_value().clone())));
         }
+        if let Some(listed) = over {
+            check_text(text, listed)?;
+        }
+        self.text = text;
         if cells.is_empty() {
             return Ok(Range::empty());
         }
         let size = (last.0 - first.0 + 1) as usize * (last.1 - first.1 + 1) as usize;
-        self.check(size.saturating_add(text / CELL_BYTES))?;
-        self.used = used + size + text / CELL_BYTES;
+        self.check(size)?;
+        self.used += size;
         Range::from_sparse(cells).map_err(|e| e.to_string())
     }
 }
@@ -173,16 +207,11 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
                 0x0204 | 0x00D6 | 0x0207 => text += body.len(),
                 _ => {}
             }
-            let limit = grid_budget(listed).saturating_mul(CELL_BYTES);
-            if text > limit {
+            if text > text_budget(listed) {
                 // Counted to the end, so that the message gives the size.
                 let cells = biff(&stream, at).filter(|&(id, _)| id == 0x00FD);
                 let whole: usize = cells.filter_map(|(_, b)| lengths.get(le32(b, 6)?)).sum();
-                return Err(format!(
-                    "Refused: the cells' shared text comes to {}; the limit is {}",
-                    bytes(whole.max(text) as u64),
-                    bytes(limit as u64)
-                ));
+                check_text(whole.max(text), listed)?;
             }
         }
     }
@@ -317,9 +346,11 @@ pub(super) fn check_ods(data: &[u8]) -> Result<(), String> {
                     sheet.end_row();
                     budget.listed += std::mem::take(&mut sheet.listed);
                     budget.check(sheet.size())?;
+                    check_text(budget.text.saturating_add(sheet.total_text), budget.listed)?;
                 }
                 b"table:table" => {
                     budget.used += sheet.size();
+                    budget.text = budget.text.saturating_add(sheet.total_text);
                     sheet = OdsSheet::default();
                 }
                 _ => {}
@@ -394,9 +425,6 @@ impl OdsSheet {
     }
 
     fn size(&self) -> usize {
-        self.rows
-            .saturating_mul(self.max_width)
-            .max(self.written)
-            .saturating_add(self.total_text / CELL_BYTES)
+        self.rows.saturating_mul(self.max_width).max(self.written)
     }
 }

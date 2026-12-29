@@ -6,12 +6,6 @@ use super::common::{
     serialize_row_values_public, stamp_last, Title, XlsxChunkRecord, CT_SLIDING_WINDOW,
 };
 
-fn row_slice_with_fill(row: &[Data], col_count: usize) -> Vec<Data> {
-    (0..col_count)
-        .map(|idx| row.get(idx).cloned().unwrap_or(Data::Empty))
-        .collect()
-}
-
 fn build_headers(
     rows: &[&[Data]],
     header_row_index: Option<usize>,
@@ -93,13 +87,13 @@ pub fn build_sliding_window_chunks(
         let data_start_row =
             super::common::data_start_with_header_fallback(rows, header_row_index, skip_empty_rows);
 
-        let mut data_rows: Vec<(usize, Vec<Data>)> = Vec::new();
+        // Borrowed: a copy would hold every cell's text a second time.
+        let mut data_rows: Vec<(usize, &[Data])> = Vec::new();
         for (row_index, row) in rows.iter().enumerate().skip(data_start_row) {
-            let values = row_slice_with_fill(row, col_count);
-            if skip_empty_rows && row_is_empty_public(&values) {
+            if skip_empty_rows && row_is_empty_public(row) {
                 continue;
             }
-            data_rows.push((base_row_index + row_index, values));
+            data_rows.push((base_row_index + row_index, row));
         }
 
         if data_rows.is_empty() {

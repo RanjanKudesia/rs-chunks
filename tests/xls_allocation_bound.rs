@@ -167,7 +167,7 @@ fn a_shared_string_named_by_many_cells_is_counted_before_opening() {
     ] {
         assert_eq!(
             result.unwrap_err().to_string(),
-            "parse error: Refused: the cells' shared text comes to 13 GB; the limit is 1.6 GB"
+            "parse error: Refused: the cells' text comes to 13 GB; the limit is 269.5 MB"
         );
     }
 }
