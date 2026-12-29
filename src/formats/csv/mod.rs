@@ -6,7 +6,7 @@
 //! - [`stream`] — a native streaming [`CsvStreamIterator`].
 //! - [`to_markdown`] — CSV → Markdown pipe table.
 
-mod chunker;
+pub(crate) mod chunker;
 pub mod common;
 mod json;
 mod lower;

@@ -8,6 +8,7 @@ pub(crate) mod ooxml_runs;
 pub(crate) mod opc_props;
 pub(crate) mod pipeline;
 pub(crate) mod pipeline_json;
+pub(crate) mod two_column;
 pub(crate) mod zip_limits;
 
 pub mod csv;

@@ -17,7 +17,7 @@ pub(crate) fn normalize_headers(mut headers: Vec<String>, width: usize) -> Vec<S
 /// How many data rows the header heuristic looks at.
 pub(crate) const HEADER_SNIFF_ROWS: usize = 20;
 
-fn looks_numeric(value: &str) -> bool {
+pub(crate) fn looks_numeric(value: &str) -> bool {
     let v = value.trim().trim_start_matches(['+', '-', '$', '£', '€']);
     let v = v.replace(',', "");
     !v.is_empty() && v.trim_end_matches('%').parse::<f64>().is_ok()
@@ -54,6 +54,10 @@ pub(crate) fn first_row_is_header(first: &[String], data_rows: &[Vec<String>]) -
     }
 
     let sample: &[Vec<String>] = &data_rows[..data_rows.len().min(HEADER_SNIFF_ROWS)];
+    let rows = std::iter::once(first).chain(sample.iter().map(Vec::as_slice));
+    if crate::formats::two_column::is_form(rows.map(|r| r.iter().cloned())) {
+        return false;
+    }
     let mut votes: i32 = 0;
 
     for (col, head) in first.iter().enumerate() {

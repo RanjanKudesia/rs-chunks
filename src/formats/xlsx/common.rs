@@ -333,6 +333,13 @@ pub fn cell_to_string(cell: &Data) -> String {
 }
 
 pub fn detect_header_row(rows: &[&[Data]]) -> Option<usize> {
+    let header = header_shaped_row(rows)?;
+    let table = rows[header..].iter();
+    let form = crate::formats::two_column::is_form(table.map(|r| r.iter().map(cell_to_string)));
+    (!form).then_some(header)
+}
+
+fn header_shaped_row(rows: &[&[Data]]) -> Option<usize> {
     // A header can only sit at the TOP of the data — above it there can be
     // nothing but blank rows. This used to keep scanning until it found
     // something header-shaped anywhere in the sheet, and every caller treats
