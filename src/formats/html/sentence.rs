@@ -26,6 +26,8 @@ pub fn build_sentence_chunks(
     let mut heading_stack: Vec<(u8, String)> = Vec::new();
     let mut sentences: Vec<IndexedSentence> = Vec::new();
     let mut para_index = 0usize;
+    // The block last read as prose: a long one arrives as several parts.
+    let mut prose: Option<usize> = None;
     let mut chunk_index = 0usize;
 
     let flush = |sentences: &mut Vec<IndexedSentence>,
@@ -40,9 +42,9 @@ pub fn build_sentence_chunks(
             let parts = crate::shared::join_sentences(
                 window
                     .iter()
-                    .map(|s| (s.block, s.block, s.text.as_str(), s.sep)),
+                    .map(|s| (s.block, s.para_index, s.text.as_str(), s.sep)),
             );
-            for (content, blocks) in crate::shared::cap_joined(&parts) {
+            for (content, at) in crate::shared::cap_joined(&parts) {
                 result.push(ChunkRecordInput {
                     content_type: ContentType::Sentence, content,
                     metadata: json!({
@@ -51,7 +53,7 @@ pub fn build_sentence_chunks(
                         "section_heading": window[0].section_heading, "heading_path": window[0].heading_path,
                         "document_metadata": { "source_type": "html", "total_input_blocks": total }
                     }),
-                    blocks,
+                    blocks: at.into_iter().map(|i| blocks[i].id).collect(),
                 });
                 *ci += 1;
             }
@@ -61,7 +63,7 @@ pub fn build_sentence_chunks(
     };
 
     let mut in_region = false;
-    for block in &blocks {
+    for (part, block) in blocks.iter().enumerate() {
         if block.region.is_some() != in_region {
             in_region = !in_region;
             flush(
@@ -121,21 +123,21 @@ pub fn build_sentence_chunks(
             HtmlBlockType::List => {
                 let sh = current_section_heading(&heading_stack);
                 let hp = heading_path_strings(&heading_stack);
-                let pi = para_index;
+                para_index += usize::from(prose.replace(block.id) != Some(block.id));
+                let pi = para_index - 1;
                 for line in block.content.lines() {
                     let t = line.trim().to_string();
                     if !t.is_empty() {
                         sentences.push(IndexedSentence {
                             text: t,
                             sep: "\n",
-                            block: block.id,
+                            block: part,
                             para_index: pi,
                             section_heading: sh.clone(),
                             heading_path: hp.clone(),
                         });
                     }
                 }
-                para_index += 1;
             }
             HtmlBlockType::Image => {}
             HtmlBlockType::Paragraph => {
@@ -145,18 +147,18 @@ pub fn build_sentence_chunks(
                 }
                 let sh = current_section_heading(&heading_stack);
                 let hp = heading_path_strings(&heading_stack);
-                let pi = para_index;
+                para_index += usize::from(prose.replace(block.id) != Some(block.id));
+                let pi = para_index - 1;
                 for s in crate::shared::sentences(&clean) {
                     sentences.push(IndexedSentence {
                         text: s.text.to_string(),
                         sep: s.sep,
-                        block: block.id,
+                        block: part,
                         para_index: pi,
                         section_heading: sh.clone(),
                         heading_path: hp.clone(),
                     });
                 }
-                para_index += 1;
             }
         }
     }

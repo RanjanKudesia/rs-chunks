@@ -118,7 +118,9 @@ pub(crate) fn records_from_blocks(
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> std::result::Result<Vec<ChunkRecordInput>, String> {
-    // Here, not in the parser: the markdown and the JSON keep a table whole.
+    // Here, not in the parser: the markdown and the JSON keep a block whole.
+    // A table or a code block is cut only over the limit on any chunk, prose
+    // over the usual one.
     let blocks = blocks
         .into_iter()
         .filter(|b| b.block_type != common::HtmlBlockType::Image)
@@ -127,7 +129,13 @@ pub(crate) fn records_from_blocks(
                 common::HtmlBlockType::Table | common::HtmlBlockType::Code => {
                     crate::shared::cap_block(&b.content)
                 }
-                _ => vec![b.content.clone()],
+                _ if b.content.chars().count() <= common::MAX_CHUNK_CHARS => {
+                    vec![b.content.clone()]
+                }
+                _ => crate::shared::split_block_on_lines_and_sentences(
+                    &b.content,
+                    common::MAX_CHUNK_CHARS,
+                ),
             };
             parts.into_iter().map(move |content| common::HtmlBlock {
                 content,

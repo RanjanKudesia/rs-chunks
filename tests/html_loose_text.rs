@@ -469,3 +469,17 @@ fn an_image_in_a_comment_is_not_collected() {
             .unwrap();
     assert!(images.is_empty());
 }
+
+#[test]
+fn a_long_paragraph_keeps_no_blank_line_in_sentence_chunks() {
+    let body: String = (0..40)
+        .map(|i| format!("Sentence number {i} is long enough to matter a bit, more or less so. "))
+        .collect();
+    let p = html_file("loose_long.html", &format!("<p>{body}</p>"));
+    let path = p.to_str().unwrap();
+    for c in chunks_rs::get_chunks(path, "sentence", 3, 1, 3, 15).unwrap() {
+        assert!(!c.content.contains('\n'), "{:?}", c.content);
+    }
+    // Nor does the markdown, which keeps the paragraph whole.
+    assert_eq!(chunks_rs::get_markdown(path).unwrap(), body.trim());
+}
