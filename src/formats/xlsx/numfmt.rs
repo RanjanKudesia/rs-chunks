@@ -146,8 +146,8 @@ impl NumFmt {
             return None;
         }
         if zero {
-            // Never "-0".
-            if let Some(rest) = out.strip_prefix('-') {
+            // Never "-0"; a lone dash is how accounting formats show zero.
+            if let Some(rest) = out.strip_prefix('-').filter(|r| !r.is_empty()) {
                 out = rest.to_string();
             }
         } else if minus {
