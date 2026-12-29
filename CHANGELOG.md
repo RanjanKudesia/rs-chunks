@@ -56,6 +56,18 @@ Page keys and chunk text change in some formats, so re-index your documents.
 - RTF titles and authors written as `\u` escapes are decoded.
 - Pictures of the same file name in one email are numbered, not dropped.
 - EPUB: the JSON names a picture as its image chunk does.
+- Unusually long values are shortened where they are repeated. A name in
+  chunk metadata (a heading, a `heading_path` part, a slide or section
+  title, a document title or subject, a message field) is cut at 4 KB and
+  ends in ` […]`. A contents list or address list copied into every chunk is
+  cut to its share of 128 MB over all chunks, never below 16 KB a chunk.
+  Such chunks say `metadata_truncated: true`. Chunk text is unchanged.
+- Link targets over 256 bytes that are repeated on many runs come out of a
+  16 MB budget for each document. Once it is spent, the text stays and the
+  link is left out, in the JSON and the Markdown.
+- A DOCX list marker over 255 bytes becomes the plain marker of its level, a
+  notebook language name over 64 bytes is ignored, and a heading style name
+  in the JSON is cut at 4 KB.
 
 ### Security and robustness
 
@@ -66,6 +78,8 @@ Page keys and chunk text change in some formats, so re-index your documents.
   the page.
 - CSV and TSV files are refused past the same text limit as workbooks. Legacy
   `.xls` files whose shared formulas come to more than 256 MB are refused.
+- Small files that repeat one long value many times could make the library
+  use several GB. This is now bounded.
 
 ### Fixed in py-chunks and js-chunks
 
