@@ -205,6 +205,7 @@ fn annotate(out: &mut [Block], p: &DocParagraph, annotations: &mut Annotations) 
             Some(n) => n,
             None => {
                 list.push(Note {
+                    hidden: false,
                     id: id.to_string(),
                     text: String::new(),
                     block: None,

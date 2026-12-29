@@ -108,28 +108,45 @@ pub(super) struct DocParseResult {
     pub(super) footnote_map: HashMap<String, String>,
     /// `w:id` → resolved endnote text.
     pub(super) endnote_map: HashMap<String, String>,
+    pub(super) flags: Flags,
+}
+
+/// What the chunks have to say about the header, footer and notes they carry.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Flags {
     /// The header or footer every chunk carries was cut.
-    pub(super) running_cut: bool,
+    running_cut: bool,
+    running_hidden: bool,
+    /// The ids of the footnotes and of the endnotes holding hidden text.
+    hidden_notes: [HashSet<String>; 2],
 }
 
 /// Before the id of a note whose text there is no more room to copy.
 const DROPPED: char = '\u{1}';
 
 /// Set `metadata_truncated` on each chunk whose metadata lacks some of a
-/// header, footer or note.
-pub(super) fn flag_truncated(chunks: &mut [crate::chunk::Chunk], running_cut: bool) {
+/// header, footer or note, and `has_hidden_text` on each that carries hidden
+/// text in one.
+pub(super) fn flag_carried(chunks: &mut [crate::chunk::Chunk], flags: &Flags) {
     for c in chunks {
-        let mut cut = running_cut;
-        for key in ["footnotes", "endnotes"] {
-            let Some(notes) = c.metadata.get_mut(key).and_then(Value::as_array_mut) else {
+        let mut cut = flags.running_cut;
+        let mut hidden = flags.running_hidden && c.content_type != "image";
+        for (key, hidden_ids) in ["footnotes", "endnotes"].iter().zip(&flags.hidden_notes) {
+            let Some(notes) = c.metadata.get_mut(*key).and_then(Value::as_array_mut) else {
                 continue;
             };
             let all = notes.len();
             notes.retain(|n| !n["id"].as_str().is_some_and(|id| id.starts_with(DROPPED)));
             cut |= notes.len() < all;
+            hidden |= notes
+                .iter()
+                .any(|n| n["id"].as_str().is_some_and(|id| hidden_ids.contains(id)));
         }
         if cut {
             c.metadata["metadata_truncated"] = true.into();
+        }
+        if hidden {
+            c.metadata["has_hidden_text"] = true.into();
         }
     }
 }
@@ -234,7 +251,11 @@ pub(super) fn document_from_source(src: super::source::Source) -> DocParseResult
         doc_metadata,
         footnote_map,
         endnote_map,
-        running_cut,
+        flags: Flags {
+            running_cut,
+            running_hidden: aux.running_hidden,
+            hidden_notes: [aux.hidden_footnotes, aux.hidden_endnotes],
+        },
     }
 }
 

@@ -84,11 +84,12 @@ struct Hide {
 }
 
 impl Hide {
-    fn run(&self, par_style: Option<&str>, styles: &Styles) -> bool {
+    fn run(&self, par_style: Option<&str>, table: Option<&str>, styles: &Styles) -> bool {
         self.own
             .or_else(|| styles.vanish(self.run_style.as_deref()?))
             .or_else(|| styles.vanish(par_style?))
-            .unwrap_or(false)
+            .or_else(|| styles.vanish(table?))
+            .unwrap_or_else(|| styles.default_vanish())
     }
 }
 
@@ -284,6 +285,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     hide.mark = (ps.runs.text().len(), cell);
                 }
                 b"rStyle" => hide.run_style = attr_val(e),
+                b"tblStyle" => {
+                    if let Some(top) = table_stack.last_mut() {
+                        top.style = attr_val(e);
+                    }
+                }
                 b"vanish" if ps.in_rpr || !in_paragraph => {
                     hide.own = Some(on_off(attr_val(e).as_deref()));
                 }
@@ -301,7 +307,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 } else {
                     hide.cell_style.as_deref()
                 };
-                hide.run_hidden = hide.run(style, styles);
+                let table = table_stack.last().and_then(|t| t.style.as_deref());
+                hide.run_hidden = hide.run(style, table, styles);
                 if hide.run_hidden {
                     ps.hidden |= in_text;
                     hide.table |= in_cell;

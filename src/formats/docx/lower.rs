@@ -13,7 +13,7 @@ use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumbe
 use super::lower_table::{chart_text, grid, table_images};
 use super::notes::{mark_cells, ordered, NoteRef, Noted};
 use super::runs::Runs;
-use super::source::{comment_lines, header_line, running, Aux, Source};
+use super::source::{comment_lines, header_line, running, running_hidden, Aux, Source};
 use super::table_render::render_table_markdown;
 
 /// Lower a document. Only the DOCX family is lowered: other formats will each
@@ -45,6 +45,9 @@ pub(super) fn source(doc: &Document) -> Result<Source, String> {
         endnotes: notes(&a.endnotes),
         header_text: running(&a.headers),
         footer_text: running(&a.footers),
+        running_hidden: running_hidden(&a.headers) || running_hidden(&a.footers),
+        hidden_footnotes: hidden_ids(&a.footnotes),
+        hidden_endnotes: hidden_ids(&a.endnotes),
         hyperlinks: l.links,
         md_header: header_line(&a.headers),
         md_footer: header_line(&a.footers),
@@ -416,6 +419,14 @@ fn text_chars(rows: &[Row]) -> usize {
             c.text.chars().count() + 1 + nested
         })
         .sum()
+}
+
+fn hidden_ids(notes: &[crate::document::Note]) -> std::collections::HashSet<String> {
+    notes
+        .iter()
+        .filter(|n| n.hidden)
+        .map(|n| n.id.clone())
+        .collect()
 }
 
 fn table_hidden(rows: &[Row]) -> bool {

@@ -298,6 +298,7 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
     }
     let (mut headers, mut footers) = extras::master_text(&styles);
     let declared = |text| HeaderFooter {
+        hidden: false,
         kind: "default".into(),
         section: None,
         text,

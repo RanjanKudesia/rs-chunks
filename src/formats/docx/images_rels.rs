@@ -313,3 +313,39 @@ pub(super) fn collect_image_chunks_from_items(
     }
     (entries, image_out)
 }
+
+/// The part the main part's relationships name under `.../kind`, else
+/// `fallback`, the name Word gives it.
+pub(super) fn related_part<R: std::io::Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    kind: &str,
+    fallback: &str,
+) -> String {
+    let main = resolve_main_part(archive).unwrap_or_else(|| "word/document.xml".into());
+    let (dir, rels) = rels_path(&main);
+    let mut xml = String::new();
+    if let Ok(f) = archive.by_name(&rels) {
+        let _ = std::io::Read::take(f, 10 << 20).read_to_string(&mut xml);
+    }
+    let mut reader = Reader::from_str(&xml);
+    while let Ok(event) = reader.read_event() {
+        let e = match &event {
+            Event::Start(e) | Event::Empty(e) => e,
+            Event::Eof => break,
+            _ => continue,
+        };
+        let attr = |key: &str| {
+            e.try_get_attribute(key)
+                .ok()
+                .flatten()
+                .map(|a| crate::entities::decode_attr(&a))
+        };
+        let is = |t: String| t.rsplit('/').next() == Some(kind);
+        if attr("Type").is_some_and(is) && attr("TargetMode").is_none() {
+            if let Some(target) = attr("Target") {
+                return join(&dir, &target);
+            }
+        }
+    }
+    fallback.to_string()
+}

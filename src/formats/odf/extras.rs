@@ -104,6 +104,7 @@ pub(super) fn master_text(styles_xml: &str) -> (Vec<HeaderFooter>, Vec<HeaderFoo
                 if !element.text.is_empty() {
                     let to = if header { &mut headers } else { &mut footers };
                     to.push(HeaderFooter {
+                        hidden: false,
                         kind: kind.into(),
                         section: None,
                         text: element.text,

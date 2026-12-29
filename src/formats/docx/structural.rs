@@ -8,7 +8,7 @@
 
 use super::structural_build::build_chunks_from_elements;
 use super::structural_build_images::build_chunks_from_elements_with_images;
-use super::structural_model::{document_from_source, flag_truncated};
+use super::structural_model::{document_from_source, flag_carried};
 
 /// Native entry: parse + structural/default chunking → public chunks.
 pub(super) fn chunk(src: super::source::Source) -> Vec<crate::chunk::Chunk> {
@@ -23,7 +23,7 @@ pub(super) fn chunk(src: super::source::Source) -> Vec<crate::chunk::Chunk> {
         .into_iter()
         .map(|c| crate::chunk::Chunk::new(c.content, c.content_type.as_str(), c.metadata))
         .collect();
-    flag_truncated(&mut chunks, parsed.running_cut);
+    flag_carried(&mut chunks, &parsed.flags);
     chunks
 }
 
@@ -49,6 +49,6 @@ pub(super) fn chunk_with_images(bytes: &[u8]) -> Result<crate::chunk::ChunksWith
         .collect();
     super::common::mark_hidden(&mut chunks, &hidden);
     pages.put(&mut chunks);
-    flag_truncated(&mut chunks, parsed.running_cut);
+    flag_carried(&mut chunks, &parsed.flags);
     Ok((chunks, image_out))
 }

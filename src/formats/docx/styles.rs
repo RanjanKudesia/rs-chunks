@@ -36,7 +36,11 @@ pub(super) struct StyleDef {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Styles(HashMap<String, StyleDef>);
+pub(super) struct Styles(
+    HashMap<String, StyleDef>,
+    /// The document's defaults hide text.
+    bool,
+);
 
 /// Cycle guard: `basedOn` chains are short in practice; a malformed package
 /// can make one circular.
@@ -93,11 +97,18 @@ impl Styles {
         let mut map = HashMap::new();
         let mut cur: Option<(String, StyleDef)> = None;
         let (mut num_id, mut ilvl) = (None::<u32>, 0u8);
+        // A table style's formatting for some rows only is not the style's.
+        let (mut in_default, mut in_part, mut default_vanish) = (false, false, false);
         loop {
             let ev = reader.read_event();
             let (e, is_end) = match &ev {
                 Ok(Event::Start(e)) | Ok(Event::Empty(e)) => (Some(e.clone()), false),
                 Ok(Event::End(e)) => {
+                    match e.local_name().as_ref() {
+                        b"rPrDefault" => in_default = false,
+                        b"tblStylePr" => in_part = false,
+                        _ => {}
+                    }
                     if e.local_name().as_ref() == b"style" {
                         if let Some((id, mut def)) = cur.take() {
                             // numId 0 is the spec's explicit "no numbering".
@@ -115,7 +126,12 @@ impl Styles {
             let (Some(e), false) = (e, is_end) else {
                 continue;
             };
+            let open = matches!(ev, Ok(Event::Start(_)));
             match e.local_name().as_ref() {
+                b"rPrDefault" => in_default = open,
+                b"tblStylePr" => in_part = open,
+                b"vanish" if in_default => default_vanish = on_off(val(&e).as_deref()),
+                b"vanish" if in_part => {}
                 b"style" => {
                     if let Some(id) = attr(&e, b"styleId") {
                         cur = Some((id, StyleDef::default()));
@@ -148,7 +164,7 @@ impl Styles {
                 _ => {}
             }
         }
-        Styles(map)
+        Styles(map, default_vanish)
     }
 
     pub(super) fn name(&self, id: &str) -> Option<&str> {
@@ -172,6 +188,15 @@ impl Styles {
         // Not inherited: only the style's own name can make it a title.
         let own = self.0.get(id)?.name.as_deref()?;
         own.trim().eq_ignore_ascii_case("title").then_some(1)
+    }
+
+    pub(super) fn default_vanish(&self) -> bool {
+        self.1
+    }
+
+    /// Whether anything here can hide text.
+    pub(super) fn hides_any(&self) -> bool {
+        self.1 || self.0.values().any(|d| d.vanish == Some(true))
     }
 
     /// Whether the style, or the one it is based on, hides its text.
@@ -201,7 +226,8 @@ impl Styles {
 }
 
 pub(super) fn read<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Styles {
-    let Ok(f) = archive.by_name("word/styles.xml") else {
+    let part = super::images_rels::related_part(archive, "styles", "word/styles.xml");
+    let Ok(f) = archive.by_name(&part) else {
         return Styles::default();
     };
     let mut xml = String::new();

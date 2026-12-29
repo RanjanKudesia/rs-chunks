@@ -461,6 +461,9 @@ pub struct Note {
     /// Where in that block's text the reference sits, in characters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<usize>,
+    /// Word only: some of `text` is formatted as hidden.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -482,6 +485,9 @@ pub struct Comment {
     pub parent: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub resolved: bool,
+    /// Word only: some of `text` is formatted as hidden.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
     /// Spreadsheets: the sheet, and the cell ("B7").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sheet: Option<String>,
@@ -519,6 +525,9 @@ pub struct HeaderFooter {
     /// flagged so it is not mistaken for something a reader sees.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unused: bool,
+    /// Word only: some of `text` is formatted as hidden.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
 }
 
 /// A named table in a sheet (an OOXML table part).
