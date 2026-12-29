@@ -304,3 +304,23 @@ fn xml_named_like_a_picture_is_refused() {
         assert!(error.unwrap_err().contains("named like a binary file"));
     }
 }
+
+/// A book may list a cover picture as a page: the rest of it is still read.
+#[test]
+fn a_picture_in_the_reading_order_does_not_lose_the_book() {
+    let data = zip_of(&[
+        (
+            "META-INF/container.xml",
+            br#"<container><rootfiles><rootfile full-path="c.opf"/></rootfiles></container>"#,
+        ),
+        (
+            "c.opf",
+            br#"<package><manifest><item id="p" href="cover.jpg" media-type="image/jpeg"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="p"/><itemref idref="a"/></spine></package>"#,
+        ),
+        ("cover.jpg", b"\xFF\xD8\xFF\xE0 not text"),
+        ("a.xhtml", b"<html><body><p>The first chapter.</p></body></html>"),
+    ]);
+    let md = engine::get_markdown_from_bytes(&data, "a.epub").unwrap();
+    assert!(md.contains("The first chapter."));
+    assert!(!md.contains("not text"));
+}

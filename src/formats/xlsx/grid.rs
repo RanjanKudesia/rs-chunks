@@ -28,6 +28,9 @@ const CELLS_PER_LISTED: usize = 8;
 const MAX_TEXT: usize = 256 << 20;
 /// Further text allowed for each filled cell.
 const TEXT_PER_LISTED: usize = 256;
+/// Text a workbook may hold however much is filled: what a whole file may
+/// unpack to.
+const TEXT_CEILING: usize = 1_000_000_000;
 
 /// Cells the grids over `listed` filled ones may cover.
 pub(super) fn grid_budget(listed: usize) -> usize {
@@ -36,7 +39,9 @@ pub(super) fn grid_budget(listed: usize) -> usize {
 
 /// Bytes of text `listed` filled cells may hold.
 fn text_budget(listed: usize) -> usize {
-    MAX_TEXT.saturating_add(listed.saturating_mul(TEXT_PER_LISTED))
+    MAX_TEXT
+        .saturating_add(listed.saturating_mul(TEXT_PER_LISTED))
+        .min(TEXT_CEILING)
 }
 
 fn check_text(text: usize, listed: usize) -> Result<(), String> {
