@@ -157,6 +157,12 @@ fn ods_spans_are_merges() {
         row(cell("Red", r#" table:number-rows-spanned="2""#) + &cell("1", "") + &cell("2", "")),
         // An empty repeated cell before the merge of the next columns.
         row(format!("{covered}{}{}", cell("3", ""), cell("4", ""))),
+        // Two rows written once, each with its own merge.
+        format!(
+            r#"<table:table-row table:number-rows-repeated="2">{}{}{covered}</table:table-row>"#,
+            cell("Blue", ""),
+            cell("5", r#" table:number-columns-spanned="2""#)
+        ),
     ]
     .concat();
     let data = zipped(&[
@@ -176,11 +182,16 @@ fn ods_spans_are_merges() {
         chunks(&data, "ods", "row"),
         [
             "Team: Red | Score: 1 | Score: 2",
-            "Team: Red | Score: 3 | Score: 4"
+            "Team: Red | Score: 3 | Score: 4",
+            "Team: Blue | Score: 5 | Score: ",
+            "Team: Blue | Score: 5 | Score: "
         ]
     );
     let doc = xlsx::to_document_from_bytes(&data, "ods").unwrap();
-    assert_eq!(doc.annotations.sheets[0].merged_cells, ["B1:C1", "A2:A3"]);
+    assert_eq!(
+        doc.annotations.sheets[0].merged_cells,
+        ["B1:C1", "A2:A3", "B4:C4", "B5:C5"]
+    );
     agrees_everywhere(&data, "ods");
 }
 

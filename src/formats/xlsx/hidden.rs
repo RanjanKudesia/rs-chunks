@@ -450,6 +450,8 @@ struct OdsAt {
     /// The first sheet row of the row being read, and its next cell's column.
     cell_row: usize,
     cell_column: usize,
+    /// How many sheet rows it stands for.
+    row_repeat: usize,
     /// Where the last cell started, the annotation being read, and those read,
     /// by sheet: `None` when nobody asks for them.
     note_column: usize,
@@ -540,6 +542,7 @@ impl OdsAt {
             }
             if is_row {
                 (self.cell_row, self.cell_column) = (*index, 0);
+                self.row_repeat = count;
             }
             *index = index.saturating_add(count);
         }
@@ -569,11 +572,15 @@ impl OdsAt {
         if spans && self.cell_row < MAX_SHEET_ROWS && column < MAX_SHEET_COLS {
             let rows = number("table:number-rows-spanned", MAX_SHEET_ROWS);
             let columns = number("table:number-columns-spanned", MAX_SHEET_COLS);
-            let last = (self.cell_row + rows - 1, column + columns - 1);
-            merged::push(
-                &mut out[sheet].merged,
-                (self.cell_row, column, last.0, last.1),
-            );
+            // A merge within the row is one in each repeat of the row.
+            let repeats = if rows == 1 { self.row_repeat } else { 1 };
+            for row in (self.cell_row..MAX_SHEET_ROWS).take(repeats) {
+                if merged::full(&out[sheet].merged) {
+                    break;
+                }
+                let last = (row + rows - 1, column + columns - 1);
+                merged::push(&mut out[sheet].merged, (row, column, last.0, last.1));
+            }
         }
         let repeated = number("table:number-columns-repeated", MAX_SHEET_COLS);
         self.cell_column = column.saturating_add(repeated);
