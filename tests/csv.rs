@@ -393,3 +393,13 @@ fn a_stray_quote_in_a_csv_keeps_every_later_row() {
     }
     assert!(start.elapsed().as_secs() < 60);
 }
+
+/// One `|` below a header with none is text; a table's lines all have it.
+#[test]
+fn one_line_does_not_decide_the_delimiter() {
+    let md =
+        |csv: &str| chunks_rs::dispatch::get_markdown_from_bytes(csv.as_bytes(), "a.csv").unwrap();
+    assert!(md("Col\na|b\n").contains("a\\|b"), "{}", md("Col\na|b\n"));
+    assert!(md("Report\nA;B\n1;2\n").contains("| A | B |"));
+    assert!(md("Report\nA,B\n").contains("A | B"));
+}
