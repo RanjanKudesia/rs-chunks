@@ -40,12 +40,41 @@ fn extract_field(bytes: &[u8], opener: &[u8], enc: &'static Encoding) -> Option<
         if bytes.get(from).is_some_and(|c| c.is_ascii_alphanumeric()) {
             continue;
         }
-        return read_field_value(bytes, from, enc);
+        return read_field_value(bytes, from, uc_at(bytes, pos), enc);
     }
 }
 
+/// The `\ucN` in effect at `end`: each group has its own, inherited from the one
+/// around it.
+fn uc_at(bytes: &[u8], end: usize) -> i32 {
+    let (mut uc, mut outer) = (1, Vec::new());
+    let mut i = 0;
+    while i < end {
+        match bytes[i] {
+            b'{' => outer.push(uc),
+            b'}' => uc = outer.pop().unwrap_or(uc),
+            b'\\' => {
+                if let Some(rest) = bytes[i..end].strip_prefix(b"\\uc") {
+                    let digits = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+                    let n = std::str::from_utf8(&rest[..digits]).unwrap_or("");
+                    uc = n.parse().unwrap_or(uc);
+                }
+                i += 1; // the next byte is no brace
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    uc
+}
+
 /// Decode a field value starting just past its control word, up to the group end.
-fn read_field_value(bytes: &[u8], start: usize, enc: &'static Encoding) -> Option<String> {
+fn read_field_value(
+    bytes: &[u8],
+    start: usize,
+    mut uc_skip: i32,
+    enc: &'static Encoding,
+) -> Option<String> {
     let mut i = start;
     if bytes.get(i) == Some(&b' ') {
         i += 1;
@@ -55,8 +84,9 @@ fn read_field_value(bytes: &[u8], start: usize, enc: &'static Encoding) -> Optio
     // Each `\uN` is followed by `\ucN` fallback characters for readers that
     // cannot handle Unicode. Skipping them is what stops a CJK value coming back
     // as `ゾ?ル?ゲ?`.
-    let mut uc_skip = 1i32;
     let mut uc_pending = 0i32;
+    // The first half of a character written as two `\uN`.
+    let mut high: Option<u32> = None;
     let flush = |raw: &mut Vec<u8>, out: &mut String| {
         if !raw.is_empty() {
             let (d, _, _) = enc.decode(raw);
@@ -100,11 +130,23 @@ fn read_field_value(bytes: &[u8], start: usize, enc: &'static Encoding) -> Optio
                         .parse()
                         .unwrap_or(0);
                     let code = if neg { (-v + 65536) as u32 } else { v as u32 };
-                    if let Some(ch) = char::from_u32(code) {
-                        out.push(ch);
+                    if (0xD800..=0xDBFF).contains(&code) {
+                        high = Some(code);
+                    } else {
+                        let code = match (high.take(), code) {
+                            (Some(h), 0xDC00..=0xDFFF) => {
+                                0x10000 + ((h - 0xD800) << 10) + (code - 0xDC00)
+                            }
+                            _ => code,
+                        };
+                        out.extend(char::from_u32(code));
                     }
                     uc_pending = uc_skip;
                     i = k;
+                    continue;
+                } else if uc_pending > 0 && !nx.is_ascii_alphabetic() {
+                    uc_pending -= 1; // a control symbol is one fallback character
+                    i += 2;
                     continue;
                 } else if matches!(nx, b'\\' | b'{' | b'}') {
                     flush(&mut raw, &mut out);
@@ -132,6 +174,7 @@ fn read_field_value(bytes: &[u8], start: usize, enc: &'static Encoding) -> Optio
                 if k < bytes.len() && bytes[k] == b' ' {
                     k += 1;
                 }
+                uc_pending = (uc_pending - 1).max(0); // and so is a control word
                 flush(&mut raw, &mut out);
                 i = k;
             }

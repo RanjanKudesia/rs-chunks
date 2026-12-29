@@ -501,3 +501,15 @@ fn a_link_without_a_result_is_not_given_to_the_next_field() {
     );
     assert_eq!(got, "x 7");
 }
+
+/// The title and author read `\u` and its fallback as the body does: with the
+/// `\uc` set outside `\info`, and a character written as a surrogate pair.
+#[test]
+fn info_text_reads_unicode_as_the_body_does() {
+    let rtf = r"{\rtf1\ansi\uc2{\info{\title \u26085\'93\'fa\u-10179??\u-8704??}{\author A\u246??x}}Body.\par}";
+    let chunks =
+        chunks_rs::get_chunks_from_bytes(rtf.as_bytes(), "a.rtf", "default", 3, 1, 3, 15).unwrap();
+    let meta = &chunks[0].metadata["document_metadata"];
+    assert_eq!(meta["title"], "\u{65E5}\u{1F600}");
+    assert_eq!(meta["author"], "A\u{F6}x");
+}
