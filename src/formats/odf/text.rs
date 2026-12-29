@@ -133,8 +133,9 @@ struct Walker {
     ordered_stack: Vec<bool>,
     /// Numbers and indents list items so nested ones stay nested.
     list: MdList,
-    /// The open frame's picture: its block and file name.
-    image: Option<(usize, String)>,
+    /// The open frame's picture: its block, file name, and whether that names
+    /// an extracted image.
+    image: Option<(usize, String, bool)>,
     /// The frame's `svg:title` / `svg:desc` text, and whether one is open.
     description: String,
     in_description: bool,
@@ -376,32 +377,36 @@ impl Walker {
         }
         let href = attr(e, b"xlink:href").unwrap_or_default();
         let base = href.rsplit('/').next().unwrap_or(&href);
-        // A part of the package that is no picture here has no name to give.
-        let name = match self.image_names.get(base) {
+        let known = self.image_names.get(base);
+        // A Markdown destination holds no space (`ObjectReplacements/Object 1`).
+        let name = match known {
             Some(name) => name.clone(),
-            None if href.contains("://") => base.to_string(),
-            None => String::new(),
+            None if base.contains(char::is_whitespace) => String::new(),
+            None => base.to_string(),
         };
-        match &self.image {
-            Some((at, old)) if old.is_empty() => self.blocks[*at] = format!("![]({name})"),
+        let known = known.is_some();
+        let at = match self.image {
+            Some((at, _, false)) if known => {
+                self.blocks[at] = format!("![]({name})");
+                at
+            }
             Some(_) => return,
-            None => self.blocks.push(format!("![]({name})")),
-        }
-        let at = self.image.as_ref().map_or(self.blocks.len() - 1, |i| i.0);
-        self.image = Some((at, name));
+            None => {
+                self.blocks.push(format!("![]({name})"));
+                self.blocks.len() - 1
+            }
+        };
+        self.image = Some((at, name, known));
     }
 
     /// The bytes of the open picture, written in place of a link.
     fn inline_picture(&mut self, base64: &str) {
-        let Some((at, ref old)) = self.image else {
+        let Some((at, _, false)) = self.image else {
             return;
         };
-        if !old.is_empty() {
-            return;
-        }
         if let Some((name, bytes)) = inline_image(base64) {
             self.blocks[at] = format!("![]({name})");
-            self.image = Some((at, name.clone()));
+            self.image = Some((at, name.clone(), true));
             self.extras.images.push((name, bytes));
         }
     }
@@ -668,7 +673,7 @@ pub(super) fn walk(
                         w.in_frame = false;
                         w.framed_table = false;
                         match w.image.take() {
-                            Some((at, name)) if !alt.is_empty() => {
+                            Some((at, name, _)) if !alt.is_empty() => {
                                 w.blocks[at] = format!("![{}]({name})", mark(&alt));
                             }
                             // No picture to carry it: it stays as words.

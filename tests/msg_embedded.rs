@@ -61,7 +61,7 @@ fn embedded_message_keeps_recipients_and_attachments() {
     let md = msg::to_markdown_from_bytes(&bytes).unwrap();
     for part in [
         "H\u{e9}llo",
-        "### Inner",
+        "**Subject:** Inner",
         "**Cc:** Carol",
         "Inner body.",
         "- notes.txt",

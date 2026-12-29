@@ -411,9 +411,9 @@ fn read_attachments(
         if method == 5 && depth < MAX_EMBEDDED_DEPTH {
             let embed = format!("{prefix}/__substg1.0_{PID_ATTACH_DATA:04X}000D");
             let sub = extract_message(cfb, &embed, 24, nameid, pages, depth + 1)?;
-            // Rendered as `.eml` renders a nested message: its subject a
-            // level-3 heading, so it stays below the attachment list.
-            let text = markdown_at(&sub, 3);
+            // With no headings: one under the attachment list would move
+            // `section` boundaries.
+            let text = markdown_of(&sub, true);
             if !text.is_empty() {
                 att.embedded_text = Some(text);
             }
@@ -681,18 +681,18 @@ fn extract_message(
 /// Assemble the extracted document into markdown for the Markdown chunker.
 /// Bodies are Markdown already (`read_body`); every other field is text.
 pub fn document_to_markdown(doc: &MsgDocument) -> String {
-    markdown_at(doc, 1)
+    markdown_of(doc, false)
 }
 
-/// [`document_to_markdown`] with the subject at `heading_level`.
-fn markdown_at(doc: &MsgDocument, heading_level: usize) -> String {
+/// An embedded message's subject and attachment list are labels, not headings.
+fn markdown_of(doc: &MsgDocument, embedded: bool) -> String {
     let mut out = String::new();
-    if let Some(subject) = &doc.subject {
-        let hashes = "#".repeat(heading_level);
-        out.push_str(&format!("{hashes} {}\n\n", literal(subject)));
-    }
-
     let mut hdr: Vec<String> = Vec::new();
+    match &doc.subject {
+        Some(s) if embedded => hdr.push(format!("**Subject:** {}", literal(s))),
+        Some(s) => out.push_str(&format!("# {}\n\n", literal(s))),
+        None => {}
+    }
     if let Some(from) = &doc.from {
         hdr.push(format!("**From:** {}", literal_address(from)));
     }
@@ -725,7 +725,11 @@ fn markdown_at(doc: &MsgDocument, heading_level: usize) -> String {
 
     let named: Vec<&Attachment> = doc.attachments.iter().collect();
     if !named.is_empty() {
-        out.push_str("## Attachments\n\n");
+        out.push_str(if embedded {
+            "**Attachments:**\n\n"
+        } else {
+            "## Attachments\n\n"
+        });
         for att in named {
             let name = att
                 .filename
