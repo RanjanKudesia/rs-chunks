@@ -309,8 +309,11 @@ pub fn cell_to_string(cell: &Data) -> String {
         // Without this they serialised to an empty string, silently dropping whole
         // date columns. `as_datetime()` (calamine `dates` feature) yields a chrono
         // NaiveDateTime whose Display is "YYYY-MM-DD HH:MM:SS".
-        Data::DateTime(dt) => dt
-            .as_datetime()
+        // calamine panics on a number too large to be any date, as a damaged
+        // cell can hold.
+        Data::DateTime(dt) => Some(dt)
+            .filter(|dt| dt.as_f64().abs() < 1e9)
+            .and_then(|dt| dt.as_datetime())
             .map(|d| d.to_string())
             .unwrap_or_else(|| dt.as_f64().to_string()),
         Data::DateTimeIso(s) => s.clone(),
@@ -1301,5 +1304,19 @@ mod cell_rendering_tests {
         assert_eq!(cell_to_string(&Data::Error(CellErrorType::Div0)), "#DIV/0!");
         assert_eq!(cell_to_string(&Data::Error(CellErrorType::Ref)), "#REF!");
         assert_ne!(cell_to_string(&Data::Error(CellErrorType::NA)), "");
+    }
+}
+
+#[cfg(test)]
+mod date_tests {
+    use calamine::{Data, ExcelDateTime, ExcelDateTimeType};
+
+    #[test]
+    fn a_number_too_large_to_be_a_date_is_written_as_a_number() {
+        let date = ExcelDateTime::new(1e300, ExcelDateTimeType::DateTime, false);
+        assert_eq!(
+            super::cell_to_string(&Data::DateTime(date)),
+            1e300.to_string()
+        );
     }
 }
