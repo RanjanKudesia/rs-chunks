@@ -14,9 +14,9 @@ use std::io::{Cursor, Read};
 
 use crate::document::{Annotations, Document, Revision, SCHEMA};
 
-use super::block_api::parse_docx_blocks_rich;
+use super::block_api::{parse_docx_blocks_rich, Walk};
 use super::docx_aux::read_zip_entry;
-use super::images_rels::{image_hash_name, join, parse_rels_targets, rels_path, resolve_main_part};
+use super::images_rels::{image_hash_name, join, parse_rels_targets, rels_path};
 use super::to_markdown::parse_rels_xml;
 
 const MAX_PART: u64 = 10 * 1024 * 1024;
@@ -24,14 +24,18 @@ const MAX_PART: u64 = 10 * 1024 * 1024;
 const MAX_IMAGE: u64 = 64 * 1024 * 1024;
 
 pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
-    let (mut blocks, pager, section_refs) = parse_docx_blocks_rich(bytes)?;
+    let Walk {
+        mut blocks,
+        pager,
+        sections: section_refs,
+        parts,
+        styles,
+    } = parse_docx_blocks_rich(bytes)?;
     let mut archive =
         crate::formats::zip_limits::open(Cursor::new(bytes), "DOCX is not a valid zip archive")?;
-    let main = resolve_main_part(&mut archive).unwrap_or_else(|| "word/document.xml".into());
-    let (dir, rels) = rels_path(&main);
+    let (dir, rels) = rels_path(&parts.main);
 
     let metadata = crate::formats::opc_props::read(&mut archive);
-    let styles = super::styles::read(&mut archive);
     let links = read_zip_entry(&mut archive, &rels, MAX_PART)
         .ok()
         .flatten()
@@ -71,9 +75,9 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     };
     let (out, anchors) = assemble::build(&blocks, &ctx);
 
-    let mut footnotes = annotations::read_notes(&mut archive, "footnotes");
-    let mut endnotes = annotations::read_notes(&mut archive, "endnotes");
-    let mut comments = annotations::read_comments(&mut archive);
+    let mut footnotes = annotations::read_notes(&mut archive, &parts, &styles, "footnotes");
+    let mut endnotes = annotations::read_notes(&mut archive, &parts, &styles, "endnotes");
+    let mut comments = annotations::read_comments(&mut archive, &parts, &styles);
     let revisions = blocks
         .iter()
         .enumerate()
@@ -127,7 +131,8 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
             }
         }
     }
-    let (headers, footers) = super::sections::resolve(&mut archive, &main, &section_refs);
+    let (headers, footers) =
+        super::sections::resolve(&mut archive, &parts.main, &styles, &section_refs);
 
     Ok(Document {
         schema: SCHEMA.into(),

@@ -294,7 +294,7 @@ fn emit_section_chunks(
 
     for (idx, (content, ids)) in splits.into_iter().zip(ids).enumerate() {
         let mut metadata = json!({
-            "section_heading": crate::shared::label(&heading),
+            "section_heading": crate::shared::label(heading),
             "section_level": level,
             "section_heading_level": level,
             "heading_path": path.join(" > "),

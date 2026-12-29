@@ -13,7 +13,8 @@ use super::super::docx_aux::{
     extract_notes_map, extract_text_from_xml, first_tag_attr, hidden_notes, holds_hidden,
     read_zip_entry,
 };
-use super::super::images_rels::related_part;
+use super::super::images_rels::Parts;
+use super::super::styles::Styles;
 
 const MAX_PART: u64 = 10 * 1024 * 1024;
 
@@ -24,17 +25,20 @@ fn part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<Strin
 /// Notes in numeric id order. Word's separator entries are already excluded
 /// by `extract_notes_map`, which the chunking modes use too — so JSON and
 /// chunks can never disagree about what a footnote says.
-pub(super) fn read_notes<R: Read + Seek>(archive: &mut ZipArchive<R>, which: &str) -> Vec<Note> {
+pub(super) fn read_notes<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    parts: &Parts,
+    styles: &Styles,
+    which: &str,
+) -> Vec<Note> {
     let (path, tag) = match which {
         "footnotes" => ("word/footnotes.xml", "footnote"),
         _ => ("word/endnotes.xml", "endnote"),
     };
-    let path = related_part(archive, which, path);
-    let Some(xml) = part(archive, &path) else {
+    let Some(xml) = part(archive, parts.get(which, path)) else {
         return Vec::new();
     };
-    let styles = super::super::styles::read(archive);
-    let hidden = hidden_notes(&xml, tag, &styles);
+    let hidden = hidden_notes(&xml, tag, styles);
     let mut notes: Vec<Note> = extract_notes_map(&xml, tag)
         .into_iter()
         .map(|(id, text)| Note {
@@ -93,14 +97,14 @@ fn thread_records(xml: &str) -> HashMap<String, (Option<String>, bool)> {
 
 pub(in crate::formats::docx) fn read_comments<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
+    parts: &Parts,
+    styles: &Styles,
 ) -> Vec<Comment> {
-    let path = related_part(archive, "comments", "word/comments.xml");
-    let Some(xml) = part(archive, &path) else {
+    let Some(xml) = part(archive, parts.get("comments", "word/comments.xml")) else {
         return Vec::new();
     };
-    let extended = related_part(archive, "commentsExtended", "word/commentsExtended.xml");
-    let styles = super::super::styles::read(archive);
-    let threads = part(archive, &extended)
+    let extended = parts.get("commentsExtended", "word/commentsExtended.xml");
+    let threads = part(archive, extended)
         .map(|x| thread_records(&x))
         .unwrap_or_default();
 
@@ -128,7 +132,7 @@ pub(in crate::formats::docx) fn read_comments<R: Read + Seek>(
                 initials: first_tag_attr(block, "w:initials").filter(|s| !s.is_empty()),
                 date: first_tag_attr(block, "w:date").filter(|s| !s.is_empty()),
                 text,
-                hidden: holds_hidden(block, &styles),
+                hidden: holds_hidden(block, styles),
                 ..Comment::default()
             },
         ));

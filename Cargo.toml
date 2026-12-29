@@ -67,6 +67,8 @@ mail-parser = { version = "0.11", default-features = false, features = ["full_en
 lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
 weezl = "0.2.1"
 flate2 = "1.1.9"
+# Already here through quick-xml, csv and zip.
+memchr = "2"
 
 [dev-dependencies]
 # For building crafted .msg specimens in tests (same crate the reader uses).

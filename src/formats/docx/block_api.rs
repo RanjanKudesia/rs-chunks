@@ -251,7 +251,7 @@ pub(super) fn indexed_items_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOrIma
 /// level, page/section breaks). No filtering or whitespace normalisation is
 /// applied — callers decide what to do.
 pub(super) fn parse_docx_blocks(bytes: &[u8]) -> Result<Vec<DocxBlock>, String> {
-    parse_docx_blocks_with(bytes, false).map(|(blocks, _, _)| blocks)
+    parse_docx_blocks_with(bytes, false).map(|walk| walk.blocks)
 }
 
 /// The same walk, also capturing the structure the JSON document needs.
@@ -260,13 +260,16 @@ pub(super) fn parse_docx_blocks_rich(bytes: &[u8]) -> Result<Walk, String> {
     parse_docx_blocks_with(bytes, true)
 }
 
-/// What one walk yields: the blocks, the page estimate, and every section's
-/// header/footer references.
-pub(super) type Walk = (
-    Vec<DocxBlock>,
-    super::rich::Pager,
-    Vec<super::sections::SectionRefs>,
-);
+/// What one walk yields, with what it read of the package to do so.
+pub(super) struct Walk {
+    pub blocks: Vec<DocxBlock>,
+    /// The page estimate.
+    pub pager: super::rich::Pager,
+    /// Every section's header/footer references.
+    pub sections: Vec<super::sections::SectionRefs>,
+    pub parts: super::images_rels::Parts,
+    pub styles: super::styles::Styles,
+}
 
 fn parse_docx_blocks_with(bytes: &[u8], rich: bool) -> Result<Walk, String> {
     let cursor = Cursor::new(bytes);
@@ -290,15 +293,15 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
     // guessing its name; `word/document.xml` is only Word's convention, and a
     // package that names it otherwise is still spec-legal (see
     // `resolve_main_part`).
-    let main_part = super::images_rels::resolve_main_part(archive)
-        .unwrap_or_else(|| "word/document.xml".to_string());
-    crate::formats::zip_limits::check_xml_name(&main_part)?;
-    let styles = super::styles::read(archive);
+    let parts = super::images_rels::Parts::read(archive);
+    let main_part = &parts.main;
+    crate::formats::zip_limits::check_xml_name(main_part)?;
+    let styles = super::styles::read(archive, &parts);
     // Link targets, for the walk to count what it copies: only the JSON and
     // markdown write links.
     let links = match rich || numbered {
         true => {
-            let (_, rels) = super::images_rels::rels_path(&main_part);
+            let (_, rels) = super::images_rels::rels_path(main_part);
             super::docx_aux::read_zip_entry(archive, &rels, MAX_NUMBERING_BYTES)?
                 .as_deref()
                 .map(super::to_markdown::parse_rels_xml)
@@ -307,7 +310,7 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
         false => Default::default(),
     };
     let mut document_xml_file = archive
-        .by_name(&main_part)
+        .by_name(main_part)
         .map_err(|_| format!("main document part '{main_part}' not found in DOCX"))?;
 
     let (blocks, pager, sections) = if rich {
@@ -316,21 +319,28 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
         parse_document_xml_blocks_streaming::<_, false>(&mut document_xml_file, &styles, &links)?
     };
     drop(document_xml_file);
-    let blocks = resolve_alt_chunks(archive, &main_part, blocks);
-    let blocks = resolve_charts(archive, &main_part, blocks);
+    let blocks = resolve_alt_chunks(archive, main_part, blocks);
+    let blocks = resolve_charts(archive, main_part, blocks);
     let mut blocks = join_heading_lines(apply_styles(blocks, &styles));
     if numbered {
-        let numbering = read_numbering(archive);
+        let numbering = read_numbering(archive, &parts);
         blocks = number_paragraphs(blocks, &numbering);
     }
-    Ok((blocks, pager, sections))
+    Ok(Walk {
+        blocks,
+        pager,
+        sections,
+        parts,
+        styles,
+    })
 }
 
 pub(super) fn read_numbering<R: std::io::Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
+    parts: &super::images_rels::Parts,
 ) -> super::numbering::Numbering {
-    let part = super::images_rels::related_part(archive, "numbering", "word/numbering.xml");
-    super::docx_aux::read_zip_entry(archive, &part, MAX_NUMBERING_BYTES)
+    let part = parts.get("numbering", "word/numbering.xml");
+    super::docx_aux::read_zip_entry(archive, part, MAX_NUMBERING_BYTES)
         .ok()
         .flatten()
         .map(|x| super::numbering::Numbering::parse(&x))
