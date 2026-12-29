@@ -1544,6 +1544,100 @@ fn decode_entity(s: &str) -> Option<(String, usize)> {
     })
 }
 
+/// A page's blocks. `<noscript>` text is read only when the page has no other,
+/// and of an inline `<svg>` only what its `<text>` elements say.
+pub fn parse_page(input: &str) -> Vec<HtmlBlock> {
+    let cleaned = remove_comments(input);
+    let blocks = parse_html_blocks(&unshown(&cleaned, false));
+    if blocks.iter().any(|b| b.block_type != HtmlBlockType::Image) {
+        return blocks;
+    }
+    let shown = unshown(&cleaned, true);
+    let fallback = parse_html_blocks(&shown);
+    if fallback.iter().any(|b| b.block_type != HtmlBlockType::Image) {
+        fallback
+    } else {
+        blocks
+    }
+}
+
+/// `html` (without comments) with each `<svg>` cut down to its text, and each
+/// `<noscript>` emptied, or with `noscript` unwrapped.
+fn unshown(html: &str, noscript: bool) -> std::borrow::Cow<'_, str> {
+    let mut out = String::new();
+    // `html[..from]` is dealt with.
+    let (mut from, mut i) = (0, 0);
+    while let Some(k) = html[i..].find('<') {
+        let at = i + k;
+        if let Some(after) = skip_non_element_markup(html, at) {
+            i = after;
+            continue;
+        }
+        let Some(tag) = parse_tag_at(html, at) else {
+            i = at + 1;
+            continue;
+        };
+        i = tag.end;
+        let is_noscript = tag.name == "noscript";
+        if noscript && is_noscript {
+            out.push_str(&html[from..at]);
+            from = i;
+        } else if tag.is_closing || tag.is_self_closing {
+            continue;
+        } else if is_rawtext_element(&tag.name) {
+            i = find_rawtext_end(html, tag.end, &tag.name).unwrap_or(html.len());
+        } else if is_noscript || tag.name == "svg" {
+            i = find_matching_tag_end(html, tag.end, &tag.name).unwrap_or(html.len());
+            out.push_str(&html[from..at]);
+            from = i;
+            let text = if is_noscript {
+                String::new()
+            } else {
+                svg_text(&html[tag.end..i])
+            };
+            if text.is_empty() {
+                // Empty, it still ends the loose text before it.
+                out.push_str(&format!("<{0}></{0}>", tag.name));
+            } else {
+                out.push_str(&text);
+            }
+        }
+    }
+    if from == 0 && out.is_empty() {
+        return html.into();
+    }
+    out.push_str(&html[from..]);
+    out.into()
+}
+
+/// The `<text>` elements inside an `<svg>`, a space around each; not those in
+/// `<defs>`, which are not drawn, nor a title or description within one.
+fn svg_text(svg: &str) -> String {
+    let without = |html: &str, names: &[&str]| {
+        let mut out = html.to_string();
+        for name in names {
+            for block in extract_tag_blocks(&out.clone(), name) {
+                out = out.replacen(block, "", 1);
+            }
+        }
+        out
+    };
+    let drawn = without(svg, &["defs"]);
+    let mut out = String::new();
+    for text in extract_tag_blocks(&drawn, "text") {
+        let inner = extract_inner_html(text, "text").unwrap_or_default();
+        let inner = without(&inner, &["title", "desc"]);
+        if !inner.trim().is_empty() {
+            out.push(' ');
+            out.push_str(&inner);
+        }
+    }
+    if !out.is_empty() {
+        out.push(' ');
+    }
+    out
+}
+
 /// `input` without its comments, and without what its scripts and styles hold:
 /// neither is text. A `<!--` inside those, a `<textarea>`, a title or a quoted
 /// attribute opens no comment.

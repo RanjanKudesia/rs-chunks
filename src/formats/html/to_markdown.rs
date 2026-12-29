@@ -1,4 +1,4 @@
-use super::common::{list_item, parse_html_blocks, remove_comments, HtmlBlockType};
+use super::common::{list_item, parse_page, HtmlBlockType};
 use crate::formats::md::common::fenced;
 use crate::formats::md::inline::{escape_block_start, literal};
 use crate::formats::md::list::MdList;
@@ -84,7 +84,5 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
 }
 
 pub(crate) fn html_to_markdown_str(html: &str) -> String {
-    let cleaned = remove_comments(html);
-    let blocks = parse_html_blocks(&cleaned);
-    blocks_to_markdown(&blocks)
+    blocks_to_markdown(&parse_page(html))
 }

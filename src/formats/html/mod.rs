@@ -87,7 +87,7 @@ pub(crate) fn blocks_of(bytes: &[u8]) -> Vec<common::HtmlBlock> {
     if text.trim().is_empty() {
         return Vec::new();
     }
-    let mut blocks = common::parse_html_blocks(&common::remove_comments(&text));
+    let mut blocks = common::parse_page(&text);
     number(&mut blocks, 0);
     blocks
 }

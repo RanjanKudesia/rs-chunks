@@ -107,6 +107,8 @@ pub fn collect_html_images(
             d
         }
     });
+    // An image inside a comment is not on the page.
+    let html = &super::common::remove_comments(html);
     let mut result = Vec::new();
     let mut i = 0usize;
 

@@ -445,3 +445,27 @@ fn marks_that_are_a_definition_or_code_are_text() {
     // A drawn line on its own still goes.
     assert!(!text.contains("-----"), "{text:?}");
 }
+
+#[test]
+fn inline_svg_gives_its_text_and_noscript_nothing() {
+    let text = text_of(
+        "loose_svg.html",
+        "<p>Before <svg><title>icon</title><style>.a{}</style><desc>d</desc>\
+         <defs><text>hidden</text></defs><text>La<tspan>bel</tspan></text></svg> after\
+         <noscript>enable scripts</noscript></p>\
+         <noscript><p>no scripts</p></noscript>",
+    );
+    assert_eq!(text, "Before Label after");
+    // With no other text, what `<noscript>` says is the page.
+    let only = "<body><noscript><p>Please read.</p></noscript></body>";
+    assert_eq!(text_of("loose_noscript.html", only), "Please read.");
+}
+
+#[test]
+fn an_image_in_a_comment_is_not_collected() {
+    let page = br#"<p>a</p><!-- <img src="data:image/png;base64,iVBORw0KGgo="> -->"#;
+    let (_, images) =
+        chunks_rs::get_chunks_with_images_from_bytes(page, "a.html", "default", 3, 1, 3, 15)
+            .unwrap();
+    assert!(images.is_empty());
+}

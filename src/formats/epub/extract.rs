@@ -5,7 +5,7 @@ use serde_json::json;
 
 use super::package::EpubPackage;
 use crate::formats::html::common::{
-    parse_html_blocks, remove_comments, ChunkRecordInput, HtmlBlock, HtmlBlockType,
+    parse_page, ChunkRecordInput, HtmlBlock, HtmlBlockType,
 };
 use crate::formats::html::to_markdown::blocks_to_markdown;
 use crate::formats::html::{blocks_of, number, records_from_blocks};
@@ -136,7 +136,7 @@ pub fn package_to_markdown(pkg: &EpubPackage) -> String {
         pkg.title.as_deref(),
         pkg.spine
             .iter()
-            .map(|doc| parse_html_blocks(&remove_comments(&String::from_utf8_lossy(&doc.bytes)))),
+            .map(|doc| parse_page(&String::from_utf8_lossy(&doc.bytes))),
     )
 }
 
@@ -174,6 +174,7 @@ pub(crate) fn book_markdown(
 #[cfg(test)]
 mod book_markdown_tests {
     use super::*;
+    use crate::formats::html::common::parse_html_blocks;
 
     #[test]
     fn chapter_headings_sit_under_the_book_title() {
