@@ -13,8 +13,8 @@
 //!      was an abort, because `catch_unwind` is dead code there.
 //!
 //! The input below is **well-formed ODF**, not a fuzz artifact:
-//! `office:annotation` legally contains its own `text:p`, and a comment inside
-//! a hyperlink is an ordinary thing for an author to write. The accented
+//! a text box legally contains its own `text:p`, and may sit inside a
+//! hyperlink. The accented
 //! characters that follow put the stale index inside a two-byte sequence.
 
 use std::io::{Cursor, Write};
@@ -62,7 +62,7 @@ fn odt_with_body(body: &str) -> Vec<u8> {
 fn a_link_open_across_a_paragraph_does_not_panic() {
     let body = concat!(
         "<text:p>A<text:a xlink:href=\"http://example.invalid\">B",
-        "<office:annotation><text:p>N</text:p></office:annotation>",
+        "<draw:frame><draw:text-box><text:p>N</text:p></draw:text-box></draw:frame>",
         "éé</text:a></text:p>"
     );
     let md = odf::to_markdown_from_bytes(&odt_with_body(body), "probe.odt")
@@ -80,14 +80,14 @@ fn a_link_open_across_a_paragraph_does_not_panic() {
 /// produces the wrong string.
 ///
 /// The text after the nested paragraph is what makes this bite. `start` is 2
-/// ("AA"); the annotation's `</text:p>` clears `text`; then "CCCC" accumulates,
+/// ("AA"); the text box's `</text:p>` clears `text`; then "CCCC" accumulates,
 /// so at `</text:a>` the guard `start <= text.len()` passes (2 <= 4) and the
 /// label becomes bytes 2.. of "CCCC" — text the link never covered.
 #[test]
 fn a_stale_link_does_not_steal_text_that_arrived_after_it() {
     let body = concat!(
         "<text:p>AA<text:a xlink:href=\"http://example.invalid\">BB",
-        "<office:annotation><text:p>NN</text:p></office:annotation>",
+        "<draw:frame><draw:text-box><text:p>NN</text:p></draw:text-box></draw:frame>",
         "CCCC</text:a></text:p>"
     );
     let md = odf::to_markdown_from_bytes(&odt_with_body(body), "probe.odt")
@@ -99,7 +99,7 @@ fn a_stale_link_does_not_steal_text_that_arrived_after_it() {
     );
     assert!(
         md.contains("CCCC"),
-        "the post-annotation text was mangled by the stale slice: {md:?}"
+        "the post-text-box text was mangled by the stale slice: {md:?}"
     );
 }
 
