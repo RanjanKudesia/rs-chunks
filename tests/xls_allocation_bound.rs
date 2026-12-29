@@ -171,3 +171,20 @@ fn a_shared_string_named_by_many_cells_is_counted_before_opening() {
         );
     }
 }
+
+/// A damaged column number: the sheet would be 65,000 columns wide.
+#[test]
+fn a_cell_past_the_last_column_of_the_format_is_refused() {
+    let mut data = one_string_many_cells(20, 500);
+    let cell = data
+        .windows(4)
+        .position(|w| w == [0xFD, 0x00, 0x0A, 0x00])
+        .unwrap();
+    data[cell + 6..cell + 8].copy_from_slice(&65_283u16.to_le_bytes());
+    let error = chunks_rs::dispatch::get_chunks_from_bytes(&data, "a.xls", "default", 3, 1, 5, 3)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "parse error: Refused: a cell is in column 65284; an .xls sheet ends at column 256"
+    );
+}

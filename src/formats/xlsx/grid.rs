@@ -150,6 +150,19 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
                 BOF => depth += 1,
                 EOF if depth <= 1 => break,
                 EOF => depth -= 1,
+                _ => {}
+            }
+            // A damaged column number makes a sheet tens of thousands of
+            // columns wide, and every chunk of it repeats their headers.
+            if depth == 1 {
+                if let Some(column) = last_column(id, body).filter(|&c| c >= XLS_COLUMNS) {
+                    return Err(format!(
+                        "Refused: a cell is in column {}; an .xls sheet ends at column {XLS_COLUMNS}",
+                        column + 1
+                    ));
+                }
+            }
+            match id {
                 // LabelSst: the cell, its style, then the string's index.
                 0x00FD => {
                     let index = le32(body, 6).unwrap_or(0) as usize;
@@ -176,6 +189,20 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
         }
     }
     Ok(true)
+}
+
+/// The columns of an `.xls` sheet.
+const XLS_COLUMNS: usize = 256;
+
+/// The rightmost column a cell record writes to.
+fn last_column(id: usize, body: &[u8]) -> Option<usize> {
+    let first = le16(body, 2);
+    match id {
+        0x0006 | 0x00D6 | 0x00FD | 0x0203 | 0x0204 | 0x0205 | 0x027E => first,
+        // MulRk: six bytes a cell, between the first column and the last.
+        0x00BD => Some(first? + (body.len().checked_sub(6)? / 6).checked_sub(1)?),
+        _ => None,
+    }
 }
 
 /// The length in characters of each string of the shared string table, which
