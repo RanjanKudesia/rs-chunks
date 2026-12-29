@@ -1,6 +1,6 @@
-//! Quotes in a tab-separated file. A `"` opens a quoted field only when the
-//! quote that closes it ends the field: a tab, a line end or the end of the file
-//! follows. Any other leading quote is text — read as an opening one, it took
+//! Quotes in a delimited file. A `"` opens a quoted field only when the quote
+//! that closes it ends the field: the delimiter, a line end or the end of the
+//! file follows. Any other leading quote is text — read as an opening one, it took
 //! every following line into one field.
 //!
 //! The CSV reader has no such rule, so a field whose quote is text is handed to
@@ -9,8 +9,9 @@
 use std::io::{self, Read};
 
 /// `R` with the quotes that are text written so the CSV reader keeps them.
-pub(super) struct TsvQuotes<R> {
+pub(super) struct StrayQuotes<R> {
     inner: R,
+    delimiter: u8,
     /// The input from offset `base` on.
     buf: Vec<u8>,
     base: usize,
@@ -25,10 +26,11 @@ pub(super) struct TsvQuotes<R> {
     out_at: usize,
 }
 
-impl<R: Read> TsvQuotes<R> {
-    pub(super) fn new(inner: R) -> Self {
+impl<R: Read> StrayQuotes<R> {
+    pub(super) fn new(inner: R, delimiter: u8) -> Self {
         Self {
             inner,
+            delimiter,
             buf: Vec::new(),
             base: 0,
             eof: false,
@@ -95,18 +97,23 @@ impl<R: Read> TsvQuotes<R> {
         if close == usize::MAX {
             return Ok(None);
         }
-        let ends = matches!(self.get(close + 1)?, None | Some(b'\t' | b'\r' | b'\n'));
-        Ok(ends.then_some(close))
+        let after = self.get(close + 1)?;
+        Ok(after.is_none_or(|b| self.ends(b)).then_some(close))
     }
 
-    /// Write out the field at `at`, and the tab or line end after it. False at
+    /// Whether `byte` ends a field.
+    fn ends(&self, byte: u8) -> bool {
+        byte == self.delimiter || matches!(byte, b'\r' | b'\n')
+    }
+
+    /// Write out the field at `at`, and the delimiter or line end after it. False at
     /// the end of the input.
     fn field(&mut self) -> io::Result<bool> {
         let Some(first) = self.get(self.at)? else {
             return Ok(false);
         };
         let mut literal = false;
-        if first == b'"' {
+        if first == b'"' && self.delimiter != b'"' {
             if let Some(close) = self.closing()? {
                 let (from, to) = (self.at - self.base, close + 1 - self.base);
                 self.out.extend_from_slice(&self.buf[from..to]);
@@ -118,7 +125,7 @@ impl<R: Read> TsvQuotes<R> {
         }
         while let Some(byte) = self.get(self.at)? {
             self.at += 1;
-            if matches!(byte, b'\t' | b'\r' | b'\n') {
+            if self.ends(byte) {
                 if std::mem::take(&mut literal) {
                     self.out.push(b'"');
                 }
@@ -137,7 +144,7 @@ impl<R: Read> TsvQuotes<R> {
     }
 }
 
-impl<R: Read> Read for TsvQuotes<R> {
+impl<R: Read> Read for StrayQuotes<R> {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
         if self.out_at == self.out.len() {
             self.out.clear();
