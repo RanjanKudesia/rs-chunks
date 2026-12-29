@@ -85,6 +85,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
                                 kind: None,
                                 colspan: 1,
                                 rowspan: 1,
+                                value: None,
                                 blocks: Vec::new(),
                             })
                             .collect(),

@@ -307,6 +307,10 @@ pub struct Cell {
     /// Word only: some of `text` is formatted as hidden.
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
+    /// Spreadsheets only: the plain number, where the sheet's format makes
+    /// `text` show it otherwise (`25%` for `0.25`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

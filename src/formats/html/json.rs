@@ -123,6 +123,7 @@ impl Builder {
                                     kind: None,
                                     colspan: 1,
                                     rowspan: 1,
+                                    value: None,
                                     blocks: Vec::new(),
                                 })
                                 .collect(),

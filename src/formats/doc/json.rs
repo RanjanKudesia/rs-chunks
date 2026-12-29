@@ -174,6 +174,7 @@ fn cell(t: &str) -> Cell {
         kind: None,
         colspan: 1,
         rowspan: 1,
+        value: None,
         blocks: Vec::new(),
     }
 }
@@ -215,6 +216,7 @@ fn rows_of(markdown: &str) -> Vec<Row> {
                         kind: None,
                         colspan: 1,
                         rowspan: 1,
+                        value: None,
                         blocks: Vec::new(),
                     })
                     .collect(),

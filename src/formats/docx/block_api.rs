@@ -502,6 +502,7 @@ fn resolve_charts<R: std::io::Read + std::io::Seek>(
                             kind: None,
                             colspan: 1,
                             rowspan: 1,
+                            value: None,
                             blocks: Vec::new(),
                         })
                         .collect(),

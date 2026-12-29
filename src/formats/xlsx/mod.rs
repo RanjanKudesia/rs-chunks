@@ -3,14 +3,15 @@
 //! sliding_window.
 
 mod book;
+mod cell_formats;
 pub mod common;
 mod grid;
 mod hidden;
 pub mod images;
 mod json;
 mod lower;
-#[allow(dead_code)]
 mod numfmt;
+mod ods_formats;
 mod page_aware;
 pub mod repair;
 mod semantic;
@@ -200,6 +201,7 @@ fn needs(mode: &str) -> book::Needs {
         tables: mode == "table",
         table_names: mode == "sheet",
         print_areas: mode == "page_aware",
+        numbers: false,
     }
 }
 

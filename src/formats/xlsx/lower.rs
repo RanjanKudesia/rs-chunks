@@ -19,7 +19,9 @@ use calamine::{CellErrorType, Data, Range};
 use crate::document::{Block, Document};
 
 use super::book::{Book, BookSheet};
-use super::common::{parse_range_ref, OdsNamedRange, MAX_SHEET_COLS, MAX_SHEET_ROWS};
+use super::common::{
+    cell_to_string, parse_range_ref, OdsNamedRange, MAX_SHEET_COLS, MAX_SHEET_ROWS,
+};
 use super::grid::grid_budget;
 use super::hidden::Hidden;
 use super::table_region::TableInfo;
@@ -53,6 +55,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
             name: s.name.clone(),
             table_id: 0,
             hidden: Hidden::from_names(s.hidden.clone(), &s.hidden_rows, &s.hidden_columns),
+            numbers: Default::default(),
             range: s.error.clone().map_or_else(|| Ok(Range::empty()), Err),
             tables: Ok(s
                 .tables
@@ -146,7 +149,12 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
         let mut range = Range::new((r0 as u32, c0 as u32), (end.0 as u32, end.1 as u32));
         for (r, row) in rows.iter().enumerate().take(end.0 - r0 + 1) {
             for (c, cell) in row.cells.iter().enumerate().take(end.1 - c0 + 1) {
-                let v = value(&cell.text, cell.kind.as_deref());
+                // A number kept apart from its text is shown, not read.
+                let kind = match cell.value {
+                    Some(_) => Some("duration"),
+                    None => cell.kind.as_deref(),
+                };
+                let v = value(&cell.text, kind);
                 if !matches!(v, Data::Empty) {
                     range.set_value(((r0 + r) as u32, (c0 + c) as u32), v);
                 }
@@ -160,6 +168,7 @@ pub(super) fn book(doc: &Document) -> Result<Book, String> {
                     index: sheets.len(),
                     name,
                     table_id: 0,
+                    numbers: Default::default(),
                     range: Ok(Range::empty()),
                     tables: Ok(Vec::new()),
                     ods_ranges: Ok(Vec::new()),
@@ -273,10 +282,17 @@ fn value(text: &str, kind: Option<&str>) -> Data {
     match kind {
         None if text.is_empty() => Data::Empty,
         None | Some("string") => Data::String(text.into()),
-        Some("number") => text
-            .parse::<i64>()
-            .map(Data::Int)
-            .unwrap_or_else(|_| Data::Float(text.parse().unwrap_or(f64::NAN))),
+        Some("number") => {
+            let n = text
+                .parse::<i64>()
+                .map(Data::Int)
+                .or_else(|_| text.parse().map(Data::Float));
+            // A text that no number writes (`00501`, `25%`) stays as typed.
+            match n {
+                Ok(n) if cell_to_string(&n) == text => n,
+                _ => Data::DurationIso(text.into()),
+            }
+        }
         Some("boolean") => Data::Bool(text == "true"),
         Some("duration") => Data::DurationIso(text.into()),
         Some("error") => match text {

@@ -411,24 +411,25 @@ pub(super) fn le32(b: &[u8], at: usize) -> Option<usize> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?) as usize)
 }
 
+/// A BIFF12 record's type or size: 7 bits a byte, high bit set on all but the
+/// last; at most 2 and 4 bytes.
+pub(super) fn biff12_number(part: &mut impl Read, max: usize) -> Option<usize> {
+    let mut n = 0;
+    for i in 0..max {
+        let mut byte = [0];
+        part.read_exact(&mut byte).ok()?;
+        n |= ((byte[0] & 0x7f) as usize) << (7 * i);
+        if byte[0] & 0x80 == 0 {
+            break;
+        }
+    }
+    Some(n)
+}
+
 /// BIFF12: `BrtRowHdr` (0, `fDyZero`) and `BrtColInfo` (60, `fHidden`).
 fn xlsb(mut part: impl Read, hidden: &mut Hidden) {
-    // A record's type and size are 7 bits a byte, high bit set on all but the
-    // last: at most 2 and 4 bytes.
-    fn number(part: &mut impl Read, max: usize) -> Option<usize> {
-        let mut n = 0;
-        for i in 0..max {
-            let mut byte = [0];
-            part.read_exact(&mut byte).ok()?;
-            n |= ((byte[0] & 0x7f) as usize) << (7 * i);
-            if byte[0] & 0x80 == 0 {
-                break;
-            }
-        }
-        Some(n)
-    }
     let mut record = Vec::new();
-    while let (Some(kind), Some(len)) = (number(&mut part, 2), number(&mut part, 4)) {
+    while let (Some(kind), Some(len)) = (biff12_number(&mut part, 2), biff12_number(&mut part, 4)) {
         // Both records say all that is read here in their first 20 bytes.
         record.clear();
         let head = len.min(20) as u64;

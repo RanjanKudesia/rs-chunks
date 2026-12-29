@@ -232,6 +232,10 @@
         "text": {
           "type": "string"
         },
+        "value": {
+          "type": "string",
+          "description": "Spreadsheets only: the plain number, where the cell's number format makes text show it otherwise."
+        },
         "type": {
           "enum": [
             "string",

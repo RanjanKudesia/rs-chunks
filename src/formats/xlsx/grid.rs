@@ -7,11 +7,13 @@
 //! every sheet of it is held at once.
 
 use std::io::{BufReader, Cursor, Read};
+use std::rc::Rc;
 
-use calamine::{Cell, Data, DataRef, Range, Reader, Sheets, XlsxError};
+use calamine::{Cell, Data, DataRef, Range, Reader, Sheets, XlsbError, XlsxError};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::QName;
 
+use super::cell_formats::{show, CellFormats, Raw, StyleFormats};
 use super::common::{Workbook, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::hidden::{biff, le16, le32, BOF, EOF};
 use crate::formats::zip_limits::bytes;
@@ -62,9 +64,23 @@ pub struct GridBudget {
     listed: usize,
     used: usize,
     text: usize,
+    /// The number formats calamine does not give with the cells.
+    formats: CellFormats,
+    /// An `.xlsx` workbook's cell formats, made at its first sheet.
+    styles: Option<Rc<StyleFormats>>,
+    /// Where the plain numbers behind formatted ones go, when wanted.
+    pub(super) raw: Option<Raw>,
 }
 
 impl GridBudget {
+    /// A budget that also shows numbers as `data`'s cell formats do.
+    pub(super) fn new(data: &[u8], workbook: &Workbook) -> GridBudget {
+        GridBudget {
+            formats: CellFormats::read(data, workbook),
+            ..GridBudget::default()
+        }
+    }
+
     fn check(&self, more: usize) -> Result<(), String> {
         let used = self.used.saturating_add(more);
         if used > grid_budget(self.listed) {
@@ -82,34 +98,59 @@ impl GridBudget {
         workbook: &mut Workbook,
         sheet: &str,
     ) -> Result<Range<Data>, String> {
-        match workbook {
+        // Where the sheet stands, for the formats kept apart from the cells.
+        let index = || workbook.sheet_names().iter().position(|n| n == sheet);
+        let index = match workbook {
+            Sheets::Xlsx(_) => None,
+            _ => index(),
+        };
+        let mut range = match workbook {
             Sheets::Xlsx(w) => match w.worksheet_cells_reader(sheet) {
-                Ok(mut cells) => self.grid_of(|| cells.next_cell()),
-                Err(XlsxError::NotAWorksheet(_)) => Ok(Range::default()),
-                Err(e) => Err(calamine::Error::Xlsx(e).to_string()),
+                Ok(mut cells) => {
+                    let formats = self
+                        .styles
+                        .get_or_insert_with(|| Rc::new(StyleFormats::of(cells.styles())))
+                        .clone();
+                    return self.grid_of(&formats, || cells.next_cell_with_style_id());
+                }
+                Err(XlsxError::NotAWorksheet(_)) => return Ok(Range::default()),
+                Err(e) => return Err(calamine::Error::Xlsx(e).to_string()),
             },
             Sheets::Xlsb(w) => match w.worksheet_cells_reader(sheet) {
-                Ok(mut cells) => self.grid_of(|| cells.next_cell()),
-                Err(e) => Err(calamine::Error::Xlsb(e).to_string()),
+                Ok(mut cells) => {
+                    let next = || Ok::<_, XlsbError>(cells.next_cell()?.map(|c| (c, 0)));
+                    self.grid_of(&StyleFormats::default(), next)?
+                }
+                Err(e) => return Err(calamine::Error::Xlsb(e).to_string()),
             },
             // Read whole at open, where the limit was applied.
             other => other
                 .worksheet_range(sheet)
                 .map(without_blank_strings)
-                .map_err(|e| e.to_string()),
+                .map_err(|e| e.to_string())?,
+        };
+        if let Some(index) = index {
+            let room = text_budget(self.listed).saturating_sub(self.text);
+            let added = self
+                .formats
+                .apply(index, sheet, &mut range, &mut self.raw, room);
+            self.text = self.text.saturating_add(added);
+            check_text(self.text, self.listed)?;
         }
+        Ok(range)
     }
 
     fn grid_of<'a, E: Into<calamine::Error>>(
         &mut self,
-        mut next_cell: impl FnMut() -> Result<Option<Cell<DataRef<'a>>>, E>,
+        formats: &StyleFormats,
+        mut next_cell: impl FnMut() -> Result<Option<(Cell<DataRef<'a>>, usize)>, E>,
     ) -> Result<Range<Data>, String> {
         let mut cells = Vec::new();
         let (mut first, mut last) = ((u32::MAX, u32::MAX), (0, 0));
         let mut text = self.text;
         // The filled cells there were when the text went over.
         let mut over = None;
-        while let Some(cell) = next_cell().map_err(|e| e.into().to_string())? {
+        while let Some((cell, style)) = next_cell().map_err(|e| e.into().to_string())? {
             text += match cell.get_value() {
                 DataRef::Empty | DataRef::SharedString("") => continue,
                 DataRef::String(s) if s.is_empty() => continue,
@@ -139,7 +180,11 @@ impl GridBudget {
                 cells = Vec::new();
                 continue;
             }
-            cells.push(Cell::new((r, c), Data::from(cell.get_value().clone())));
+            let mut value = Data::from(cell.get_value().clone());
+            if let Some(format) = formats.get(style) {
+                text += show(format, &mut value, (r, c), &mut self.raw).unwrap_or(0);
+            }
+            cells.push(Cell::new((r, c), value));
         }
         if let Some(listed) = over {
             check_text(text, listed)?;

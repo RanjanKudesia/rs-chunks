@@ -96,7 +96,7 @@ fn parse_sheets_for_streaming(
     };
 
     let mut result = Vec::new();
-    let mut budget = super::grid::GridBudget::default();
+    let mut budget = super::grid::GridBudget::new(data, &workbook);
     let mut first_sheet_error: Option<String> = None;
     // Streaming must report the same skipped sheets the batch path does, or the
     // two disagree about the same workbook. (#66)

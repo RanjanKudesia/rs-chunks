@@ -30,6 +30,7 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
             tables: true,
             table_names: false,
             print_areas: true,
+            numbers: true,
         },
     )?;
     let names = book.sheet_names();
@@ -67,7 +68,10 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
                             .map_or(0, |p| p + 1);
                         Row {
                             before: 0,
-                            cells: cells[..used].iter().map(cell).collect(),
+                            cells: (c0..)
+                                .zip(&cells[..used])
+                                .map(|(c, v)| cell(v, s.numbers.get(&(r0 + r as u32, c))))
+                                .collect(),
                             header: header == Some(r),
                         }
                     })
@@ -164,8 +168,10 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
 }
 
 /// A cell's display text, and its type where the text does not say it.
-fn cell(c: &Data) -> Cell {
+/// `number` is the plain one behind a formatted text.
+fn cell(c: &Data, number: Option<&String>) -> Cell {
     let kind = match c {
+        _ if number.is_some() => Some("number"),
         Data::String(s) if s.is_empty() => Some("string"),
         Data::String(_) | Data::Empty => None,
         Data::Float(_) | Data::Int(_) => Some("number"),
@@ -177,6 +183,7 @@ fn cell(c: &Data) -> Cell {
     Cell {
         hidden: false,
         text: cell_to_string(c),
+        value: number.cloned(),
         kind: kind.map(str::to_string),
         colspan: 1,
         rowspan: 1,
