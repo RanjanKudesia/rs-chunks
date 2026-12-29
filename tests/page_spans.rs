@@ -87,3 +87,41 @@ fn an_odp_chunk_over_two_slides_says_so() {
         .iter()
         .all(|c| c.metadata.get("slide_range").is_none()));
 }
+
+/// Every DOCX mode names the pages of a chunk, first and last when it runs on.
+#[test]
+fn every_docx_mode_says_which_pages() {
+    let p = |t: &str, at: &str| format!("<w:p><w:r>{at}<w:t>{t}</w:t></w:r></w:p>");
+    let body = p("The first page has this sentence.", "")
+        + &p(
+            "The second page has that sentence.",
+            "<w:lastRenderedPageBreak/>",
+        );
+    let mut zw = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zw.start_file("word/document.xml", SimpleFileOptions::default())
+        .unwrap();
+    write!(
+        zw,
+        "<w:document xmlns:w=\"w\"><w:body>{body}</w:body></w:document>"
+    )
+    .unwrap();
+    let data = zw.finish().unwrap().into_inner();
+    let chunks =
+        |mode: &str| chunks_rs::get_chunks_from_bytes(&data, "a.docx", mode, 3, 1, 1, 15).unwrap();
+    for mode in [
+        "default",
+        "section",
+        "semantic",
+        "sentence",
+        "sliding_window",
+    ] {
+        let all = chunks(mode);
+        let first = &all.first().unwrap().metadata;
+        assert_eq!(first["page_number"], 1, "{mode}");
+        let last = &all.last().unwrap().metadata;
+        let end = last.get("page_end").unwrap_or(&last["page_number"]);
+        assert_eq!(*end, json!(2), "{mode}: {all:?}");
+    }
+    assert_eq!(chunks("sentence")[1].metadata["page_number"], 2);
+    assert!(chunks("sentence")[1].metadata.get("page_start").is_none());
+}

@@ -16,6 +16,7 @@ mod notes;
 mod numbering;
 mod page_aware;
 mod page_estimate;
+mod page_keys;
 mod para_state;
 mod provenance;
 mod rich;
@@ -176,13 +177,16 @@ pub fn markdown_from_document(doc: &crate::document::Document) -> Result<String>
 /// from the file or built from a JSON document. `mode` and its parameters are
 /// already validated by the caller.
 fn chunk_source(
-    src: source::Source,
+    mut src: source::Source,
     mode: &str,
     window_size: usize,
     overlap: usize,
     sentences_per_chunk: usize,
     paragraphs_per_page: usize,
 ) -> Vec<Chunk> {
+    // `page_aware` cuts at pages and says which itself.
+    let pages =
+        (mode != "page_aware").then(|| page_keys::number(&mut src.blocks, src.estimate.clone()));
     let hidden = common::hidden_ids(&src.blocks);
     let mut chunks = match mode {
         "section" => section::chunk(src),
@@ -193,6 +197,9 @@ fn chunk_source(
         _ => structural::chunk(src),
     };
     common::mark_hidden(&mut chunks, &hidden);
+    if let Some(pages) = pages {
+        pages.put(&mut chunks);
+    }
     chunks
 }
 
