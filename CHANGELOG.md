@@ -14,7 +14,7 @@ Earlier history is in the git log.
 
 ## [Unreleased]
 
-Chunk text changes for every numbered list, so re-index your documents.
+Chunk text changes for every numbered list and heading, so re-index your documents.
 JSON saved by an earlier version has no list numbers for most formats, so make
 it again to get them in chunks.
 
@@ -29,8 +29,21 @@ it again to get them in chunks.
   A PDF item's `marker` is the label as printed (`a)`, `(4)`, `3)`), and a
   lettered PDF list is `ordered`.
 
+### Heading numbers
+
+- A heading numbered by Word, LibreOffice or another word processor (`.docx`
+  family, ODT, RTF) keeps its number: `2.1 Fees`, `Article II. Term`. It is in
+  the chunk text, in `heading_path`, `section_heading` and `headings`, and in
+  the Markdown. If you match headings by their exact text, allow for the number.
+- In the JSON, `numbering` holds it for ODT and RTF too, and `text` stays
+  without it. A heading's bullet is no longer given as its `numbering`.
+
 ### Fixed
 
+- Word numbering is counted as Word counts it for lists that start at 0, lists
+  that continue one another, lists restarted under a bullet, levels that never
+  restart, legal numbering (`Section 1.01` under `Article I`) and levels
+  changed for one list only.
 - Markdown lists from HTML, OpenDocument and PowerPoint start at the number the
   file says. A bullet inside a numbered HTML list, and bullet levels of an
   OpenDocument list, are no longer written as numbers, and a second paragraph
