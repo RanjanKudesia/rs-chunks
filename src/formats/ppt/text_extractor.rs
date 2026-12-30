@@ -21,7 +21,8 @@
 
 use crate::formats::doc::text_extractor::{DocParagraph, ParagraphType};
 
-use super::drawing::Drawing;
+use super::drawing::{style_after, Drawing, Text};
+use super::numbers::{self, Numbers};
 use super::records::{
     parse_header, read_txtype, REC_VER_CONTAINER, RT_MAIN_MASTER, RT_NOTES_CONTAINER,
     RT_SLIDE_CONTAINER, RT_SLIDE_LIST_WITH_TEXT, RT_SLIDE_PERSIST_ATOM, RT_TEXT_BYTES_ATOM,
@@ -67,21 +68,32 @@ pub(super) fn decode_ansi(body: &[u8]) -> String {
     encoding_rs::WINDOWS_1252.decode(body).0.into_owned()
 }
 
-/// Split a raw PowerPoint text run into clean paragraphs. `\r` (0x0D) ends a
-/// paragraph; `\x0B` (vertical tab, a soft line break) becomes a space; other
-/// control characters are dropped.
-fn split_runs(raw: &str) -> Vec<String> {
+/// Split a raw PowerPoint text run into clean paragraphs, each with what
+/// `numbers` says of it. `\r` (0x0D) ends a paragraph; `\x0B` (vertical tab, a
+/// soft line break) becomes a space; other control characters are dropped.
+fn split_numbered(raw: &str, numbers: &Numbers) -> Vec<(String, Option<String>, Option<u8>)> {
     raw.split('\r')
-        .map(|para| {
-            para.chars()
+        .enumerate()
+        .map(|(i, para)| {
+            let text = para
+                .chars()
                 .map(|c| if c == '\u{000B}' { ' ' } else { c })
                 .filter(|&c| c == '\t' || c == '\n' || !c.is_control())
                 .collect::<String>()
                 .trim()
-                .to_string()
+                .to_string();
+            match numbers.get(i) {
+                Some((number, level)) => (text, number.clone(), Some(*level)),
+                None => (text, None, None),
+            }
         })
-        .filter(|s| !s.is_empty())
+        .filter(|p| !p.0.is_empty())
         .collect()
+}
+
+fn split_runs(raw: &str) -> Vec<String> {
+    let paras = split_numbered(raw, &Vec::new()).into_iter();
+    paras.map(|p| p.0).collect()
 }
 
 /// Drop placeholder noise: unedited master prompts and runs with no alphanumeric
@@ -125,10 +137,15 @@ fn norm(text: &str) -> String {
         .to_ascii_lowercase()
 }
 
-struct Run {
+struct Run<'a> {
     text: String,
     txtype: Option<u32>,
     hidden: bool,
+    /// An outline text's number among its slide's `TextHeaderAtom`s.
+    header: Option<u32>,
+    /// Its `StyleTextPropAtom`.
+    style: Option<&'a [u8]>,
+    numbers: Numbers,
 }
 
 /// One entry of the slide list.
@@ -177,7 +194,8 @@ fn split_unplaced(
     stream: &[u8],
     live: &super::persist::LiveModel,
 ) -> (Vec<Vec<DocParagraph>>, Vec<DocParagraph>) {
-    let mut slides: Vec<Vec<DocParagraph>> = Vec::new();
+    let mut runs: Vec<Vec<Run>> = Vec::new();
+    let document;
     let mut unplaced: Vec<DocParagraph> = Vec::new();
     let mut escher: Vec<Drawing> = Vec::new();
     let mut notes: Vec<Option<usize>> = Vec::new();
@@ -188,13 +206,8 @@ fn split_unplaced(
             slide_offsets,
             notes_offsets,
         } => {
-            collect_slwt_slides(
-                stream,
-                document_body.0,
-                document_body.1,
-                &mut slides,
-                &mut listed,
-            );
+            document = *document_body;
+            collect_slwt_slides(stream, document.0, document.1, &mut runs, &mut listed);
             escher = slide_offsets
                 .iter()
                 .map(|off| off.map_or_else(Drawing::default, |off| container_text(stream, off)))
@@ -202,11 +215,26 @@ fn split_unplaced(
             notes.clone_from(notes_offsets);
         }
         super::persist::LiveModel::Fallback => {
-            collect_slwt_slides(stream, 0, stream.len(), &mut slides, &mut listed);
+            document = (0, stream.len());
+            collect_slwt_slides(stream, 0, stream.len(), &mut runs, &mut listed);
             let mut pages = Vec::new();
             collect_escher_slides(stream, 0, stream.len(), &mut escher, &mut pages);
             notes = match_notes(stream, &pages, &listed);
         }
+    }
+    let outline_pp9 = numbers::outline_pp9(stream, document.0, document.1);
+    let paired = escher.len() == runs.len();
+    let mut slides: Vec<Vec<DocParagraph>> = Vec::new();
+    for (i, mut slide) in runs.into_iter().enumerate() {
+        let id = listed.get(i).map(|l| l.id);
+        for run in &mut slide {
+            let Some(n) = run.header else { continue };
+            let pp9 = id.and_then(|id| outline_pp9.get(&(id, n)));
+            let shape = escher.get(i).filter(|_| paired);
+            let pp9 = pp9.or_else(|| shape.and_then(|d| d.ref_pp9.get(&n)));
+            run.numbers = numbers::numbers(&run.text, run.style, pp9.copied(), run.txtype);
+        }
+        slides.push(build_slide_from_runs(&slide));
     }
     if slides.iter().all(Vec::is_empty) && (slides.is_empty() || slides.len() == escher.len()) {
         slides = escher
@@ -235,7 +263,7 @@ fn split_unplaced(
             .map_or_else(Drawing::default, |off| container_text(stream, off))
             .texts
             .iter()
-            .flat_map(|(raw, _)| split_runs(raw))
+            .flat_map(|t| split_runs(&t.raw))
             .filter(|p| !is_noise_paragraph(p))
             .collect();
         if !lines.is_empty() {
@@ -266,10 +294,10 @@ fn match_notes(stream: &[u8], pages: &[usize], listed: &[Listed]) -> Vec<Option<
 }
 
 /// The text of the container at `off`.
-fn container_text(stream: &[u8], off: usize) -> Drawing {
+fn container_text(stream: &[u8], off: usize) -> Drawing<'_> {
     let mut out = Drawing::default();
     if let Some((h, _)) = parse_header(stream, off, stream.len()) {
-        super::drawing::collect(stream, h.body_start, h.body_end, false, &mut out, 0);
+        super::drawing::collect(stream, h.body_start, h.body_end, false, None, &mut out, 0);
     }
     out
 }
@@ -322,9 +350,9 @@ fn build_slide_from_runs(runs: &[Run]) -> Vec<DocParagraph> {
     let mut slide_has_heading = false;
 
     for run in runs {
-        let paras: Vec<String> = split_runs(&run.text)
+        let paras: Vec<_> = split_numbered(&run.text, &run.numbers)
             .into_iter()
-            .filter(|p| !is_noise_paragraph(p))
+            .filter(|p| !is_noise_paragraph(&p.0))
             .collect();
         if paras.is_empty() {
             continue;
@@ -333,11 +361,11 @@ fn build_slide_from_runs(runs: &[Run]) -> Vec<DocParagraph> {
         // A body placeholder with multiple lines is a bullet list.
         let bullet_run = !title_run && paras.len() > 1;
 
-        for (idx, content) in paras.into_iter().enumerate() {
+        for (idx, (content, number, level)) in paras.into_iter().enumerate() {
             let paragraph_type = if title_run && idx == 0 {
                 slide_has_heading = true;
                 ParagraphType::Heading(2)
-            } else if bullet_run {
+            } else if bullet_run || number.is_some() {
                 ParagraphType::ListItem
             } else if !slide_has_heading && out.is_empty() && looks_like_title(&content) {
                 slide_has_heading = true;
@@ -345,8 +373,11 @@ fn build_slide_from_runs(runs: &[Run]) -> Vec<DocParagraph> {
             } else {
                 ParagraphType::Normal
             };
+            let list_level = level.filter(|_| paragraph_type == ParagraphType::ListItem);
             out.push(DocParagraph {
                 hidden: run.hidden,
+                number,
+                list_level,
                 ..DocParagraph::plain(content, paragraph_type, None)
             });
         }
@@ -355,13 +386,16 @@ fn build_slide_from_runs(runs: &[Run]) -> Vec<DocParagraph> {
 }
 
 /// Build paragraphs from a flat list of raw slide text strings (Escher fallback).
-fn build_slide_paragraphs(raw: &[(String, bool)]) -> Vec<DocParagraph> {
-    let runs: Vec<Run> = raw
+fn build_slide_paragraphs(texts: &[Text]) -> Vec<DocParagraph> {
+    let runs: Vec<Run> = texts
         .iter()
-        .map(|(text, hidden)| Run {
-            text: text.clone(),
+        .map(|t| Run {
+            text: t.raw.clone(),
             txtype: None,
-            hidden: *hidden,
+            hidden: t.hidden,
+            header: None,
+            style: None,
+            numbers: t.numbers.clone(),
         })
         .collect();
     build_slide_from_runs(&runs)
@@ -390,34 +424,42 @@ fn hide_outline(slide: &mut [DocParagraph], outline: &[(u32, String)], refs: &[u
 /// Append the drawing's paragraphs that the slide does not already hold. Each
 /// one the slide holds accounts for one in the drawing, so two shapes with the
 /// same words both come out; a hidden one marks the paragraph it accounts for.
-fn merge_freeform(slide: &mut Vec<DocParagraph>, texts: &[(String, bool)]) {
+fn merge_freeform(slide: &mut Vec<DocParagraph>, texts: &[Text]) {
     let mut held: std::collections::HashMap<String, std::collections::VecDeque<usize>> =
         Default::default();
     for (i, p) in slide.iter().enumerate() {
         held.entry(norm(&p.content)).or_default().push_back(i);
     }
-    for (raw, hidden) in texts {
-        for para in split_runs(raw) {
+    for t in texts {
+        for (para, number, level) in split_numbered(&t.raw, &t.numbers) {
             if is_noise_paragraph(&para) {
                 continue;
             }
             match held.get_mut(&norm(&para)).and_then(|at| at.pop_front()) {
-                Some(i) => slide[i].hidden |= *hidden,
-                None => slide.push(DocParagraph {
-                    hidden: *hidden,
-                    ..DocParagraph::plain(para, ParagraphType::Normal, None)
-                }),
+                Some(i) => slide[i].hidden |= t.hidden,
+                None => {
+                    let paragraph_type = match number {
+                        Some(_) => ParagraphType::ListItem,
+                        None => ParagraphType::Normal,
+                    };
+                    slide.push(DocParagraph {
+                        hidden: t.hidden,
+                        list_level: level.filter(|_| number.is_some()),
+                        number,
+                        ..DocParagraph::plain(para, paragraph_type, None)
+                    });
+                }
             }
         }
     }
 }
 
 /// Find the slides SlideListWithText (recInstance 0) and collect its slides.
-fn collect_slwt_slides(
-    data: &[u8],
+fn collect_slwt_slides<'a>(
+    data: &'a [u8],
     start: usize,
     end: usize,
-    slides: &mut Vec<Vec<DocParagraph>>,
+    slides: &mut Vec<Vec<Run<'a>>>,
     listed: &mut Vec<Listed>,
 ) {
     collect_slwt_slides_at(data, start, end, slides, listed, 0)
@@ -426,11 +468,11 @@ fn collect_slwt_slides(
 /// Depth-capped worker. Container nesting costs 8 bytes a level, so an uncapped
 /// descent is a stack-overflow abort (SIGABRT) from a small file — see
 /// `odraw::MAX_RECORD_DEPTH`.
-fn collect_slwt_slides_at(
-    data: &[u8],
+fn collect_slwt_slides_at<'a>(
+    data: &'a [u8],
     start: usize,
     end: usize,
-    slides: &mut Vec<Vec<DocParagraph>>,
+    slides: &mut Vec<Vec<Run<'a>>>,
     listed: &mut Vec<Listed>,
     depth: usize,
 ) {
@@ -461,11 +503,11 @@ fn collect_slwt_slides_at(
 
 /// Iterate a SlideListWithText's children: SlidePersistAtom starts a slide,
 /// TextHeaderAtom sets the current txType, text atoms accumulate.
-fn parse_slwt_children(
-    data: &[u8],
+fn parse_slwt_children<'a>(
+    data: &'a [u8],
     start: usize,
     end: usize,
-    slides: &mut Vec<Vec<DocParagraph>>,
+    slides: &mut Vec<Vec<Run<'a>>>,
     listed: &mut Vec<Listed>,
 ) {
     let mut pos = start;
@@ -473,11 +515,6 @@ fn parse_slwt_children(
     let mut cur_txtype: Option<u32> = None;
     let mut started = false;
     let mut headers = 0u32;
-
-    let flush = |runs: &mut Vec<Run>, slides: &mut Vec<Vec<DocParagraph>>| {
-        slides.push(build_slide_from_runs(runs));
-        runs.clear();
-    };
 
     while let Some((hdr, next)) = parse_header(data, pos, end) {
         if next <= pos {
@@ -487,7 +524,7 @@ fn parse_slwt_children(
         match hdr.rec_type {
             RT_SLIDE_PERSIST_ATOM => {
                 if started {
-                    flush(&mut runs, slides);
+                    slides.push(std::mem::take(&mut runs));
                 }
                 started = true;
                 cur_txtype = None;
@@ -508,13 +545,17 @@ fn parse_slwt_children(
                 } else {
                     decode_ansi(body)
                 };
-                if let (Some(slide), Some(n)) = (listed.last_mut(), headers.checked_sub(1)) {
+                let header = headers.checked_sub(1).filter(|_| !listed.is_empty());
+                if let (Some(slide), Some(n)) = (listed.last_mut(), header) {
                     slide.outline.push((n, text.clone()));
                 }
                 runs.push(Run {
                     text,
                     txtype: cur_txtype,
                     hidden: false,
+                    header,
+                    style: style_after(data, next, end),
+                    numbers: Vec::new(),
                 });
             }
             _ => {}
@@ -522,16 +563,16 @@ fn parse_slwt_children(
         pos = next;
     }
     if started || !runs.is_empty() {
-        flush(&mut runs, slides);
+        slides.push(std::mem::take(&mut runs));
     }
 }
 
 /// Collect raw text per SlideContainer drawing (in document order).
-fn collect_escher_slides(
-    data: &[u8],
+fn collect_escher_slides<'a>(
+    data: &'a [u8],
     start: usize,
     end: usize,
-    out: &mut Vec<Drawing>,
+    out: &mut Vec<Drawing<'a>>,
     notes_pages: &mut Vec<usize>,
 ) {
     collect_escher_slides_at(data, start, end, out, notes_pages, 0)
@@ -540,11 +581,11 @@ fn collect_escher_slides(
 /// Depth-capped worker. Container nesting costs 8 bytes a level, so an uncapped
 /// descent is a stack-overflow abort (SIGABRT) from a small file — see
 /// `odraw::MAX_RECORD_DEPTH`.
-fn collect_escher_slides_at(
-    data: &[u8],
+fn collect_escher_slides_at<'a>(
+    data: &'a [u8],
     start: usize,
     end: usize,
-    out: &mut Vec<Drawing>,
+    out: &mut Vec<Drawing<'a>>,
     notes_pages: &mut Vec<usize>,
     depth: usize,
 ) {

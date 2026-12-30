@@ -30,26 +30,44 @@ fn written(scheme: &str, n: u32) -> String {
     }
 }
 
-/// Number one body's paragraphs (none of them empty). A list restarts where its
-/// type or start changes, or a paragraph without numbering comes between.
-pub(super) fn number(paras: &mut [Para]) {
-    // Per level: scheme, start, and the last number.
-    let mut open: [Option<(String, u32, u32)>; LEVELS] = Default::default();
-    for p in paras {
-        let level = usize::from(p.level).min(LEVELS - 1);
-        let Some((scheme, start)) = p.auto.take().filter(|_| p.numbered) else {
-            open[level..].fill(None);
-            continue;
+/// The count of one text body. A list restarts where its type or start
+/// changes, or a paragraph without numbering comes between.
+#[derive(Default)]
+pub(crate) struct Counter {
+    /// Per level: scheme, start, and the last number.
+    open: [Option<(String, u32, u32)>; LEVELS],
+}
+
+impl Counter {
+    /// The next (none of them empty) paragraph of the body: `auto` is its
+    /// scheme and start when it is numbered. Returns what it shows.
+    pub(crate) fn next(&mut self, level: u8, auto: Option<(String, u32)>) -> Option<(String, u32)> {
+        let level = usize::from(level).min(LEVELS - 1);
+        let Some((scheme, start)) = auto else {
+            self.open[level..].fill(None);
+            return None;
         };
-        let n = match &open[level] {
+        let n = match &self.open[level] {
             Some((s, from, last)) if *s == scheme && *from == start => last.saturating_add(1),
             _ => start,
         };
         // Deeper lists count afresh under each item.
-        open[level + 1..].fill(None);
-        p.marker = Some(written(&scheme, n));
-        p.number = Some(n);
-        open[level] = Some((scheme, start, n));
+        self.open[level + 1..].fill(None);
+        let shown = written(&scheme, n);
+        self.open[level] = Some((scheme, start, n));
+        Some((shown, n))
+    }
+}
+
+/// Number one body's paragraphs.
+pub(super) fn number(paras: &mut [Para]) {
+    let mut counter = Counter::default();
+    for p in paras {
+        let auto = p.auto.take().filter(|_| p.numbered);
+        if let Some((marker, n)) = counter.next(p.level, auto) {
+            p.marker = Some(marker);
+            p.number = Some(n);
+        }
     }
 }
 

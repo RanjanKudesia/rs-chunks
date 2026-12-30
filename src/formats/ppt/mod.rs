@@ -5,6 +5,7 @@
 pub mod cfb_reader;
 mod drawing;
 pub mod images;
+mod numbers;
 mod persist;
 pub mod records;
 pub mod structural;
