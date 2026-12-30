@@ -20,6 +20,7 @@ pub enum OdfKind {
 pub struct OdfContainer {
     pub content_xml: String,
     pub meta_xml: Option<String>,
+    pub styles_xml: Option<String>,
     /// (basename, bytes) for each `Pictures/` image, in archive order.
     pub images: crate::chunk::ExtractedImages,
     /// Original `Pictures/…` basename → hashed key, so `content.xml`'s
@@ -43,6 +44,11 @@ fn read_entry<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>, name: &str) 
     Some(buf)
 }
 
+/// The bytes as text, copied only when they are not UTF-8.
+fn text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
 /// Load and validate an ODF file for the expected extension.
 pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
     let mut archive =
@@ -58,7 +64,7 @@ pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
 
     let content_bytes = read_entry(&mut archive, "content.xml")
         .ok_or_else(|| "ODF file has no content.xml".to_string())?;
-    let content_xml = String::from_utf8_lossy(&content_bytes).into_owned();
+    let content_xml = text(content_bytes);
 
     // Verify the mimetype matches the expected kind when present (some files
     // omit the optional mimetype entry — fall back to the extension's expectation).
@@ -74,8 +80,8 @@ pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
         }
     }
 
-    let meta_xml =
-        read_entry(&mut archive, "meta.xml").map(|b| String::from_utf8_lossy(&b).into_owned());
+    let meta_xml = read_entry(&mut archive, "meta.xml").map(text);
+    let styles_xml = read_part(&mut archive, "styles.xml");
 
     // Collect Pictures/ images.
     let mut images: crate::chunk::ExtractedImages = Vec::new();
@@ -107,6 +113,7 @@ pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
     Ok(OdfContainer {
         content_xml,
         meta_xml,
+        styles_xml,
         images,
         image_names,
     })
@@ -197,14 +204,6 @@ fn without_fraction(date: &str) -> String {
         }
         None => date.to_string(),
     }
-}
-
-/// One XML part of an ODF package held in memory.
-pub(super) fn part(data: &[u8], name: &str) -> Option<String> {
-    read_part(
-        &mut crate::formats::zip_limits::open(Cursor::new(data), "").ok()?,
-        name,
-    )
 }
 
 /// `meta.xml` properties of an ODF package held in memory.

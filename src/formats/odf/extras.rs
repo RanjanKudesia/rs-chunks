@@ -62,7 +62,9 @@ pub(super) fn read_element(reader: &mut Reader<&[u8]>) -> Result<Element, String
 /// XML yields what was read: the body does not depend on this part.
 pub(super) fn master_text(styles_xml: &str) -> (Vec<HeaderFooter>, Vec<HeaderFooter>) {
     let (mut headers, mut footers) = (Vec::new(), Vec::new());
-    let mut reader = Reader::from_str(styles_xml);
+    // The master pages come last, after far more styles.
+    let start = styles_xml.find("<office:master-styles");
+    let mut reader = Reader::from_str(&styles_xml[start.unwrap_or(styles_xml.len())..]);
     let mut master = false;
     let mut buf = Vec::new();
     loop {

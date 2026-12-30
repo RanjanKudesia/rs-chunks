@@ -17,6 +17,9 @@ pub fn parse_presentation_sections(
     archive: &mut PptxArchive,
 ) -> Result<Vec<(String, Vec<usize>)>, String> {
     let xml_bytes = read_zip_entry(archive, "ppt/presentation.xml")?;
+    if memchr::memmem::find(&xml_bytes, b"sectionLst").is_none() {
+        return Ok(Vec::new());
+    }
     let mut reader = Reader::from_reader(xml_bytes.as_slice());
     let mut buf = Vec::new();
 

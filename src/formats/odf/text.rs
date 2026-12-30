@@ -42,6 +42,9 @@ pub(super) fn collapse_ws(s: &str) -> String {
 
 /// Minimal XML entity decoder for the few places we scan raw XML (meta.xml).
 pub fn decode_entities(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
     s.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")

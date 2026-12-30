@@ -309,7 +309,7 @@ impl File {
 fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
     let kind = kind_for(filename)?;
     let mut container = load_container(bytes, kind).map_err(ChunkError::Parse)?;
-    let styles = container::part(bytes, "styles.xml").unwrap_or_default();
+    let styles = container.styles_xml.take().unwrap_or_default();
     let ((markdown, slide_count, changes), found) = text::walk(
         &container.content_xml,
         kind,
