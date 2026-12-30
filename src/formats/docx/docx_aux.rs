@@ -8,13 +8,27 @@ use std::collections::HashMap;
 use std::io::Read;
 use zip::ZipArchive;
 
+/// The `<` of every tag of `xml` from `from` on, with the text that starts there.
+/// The fragments here are all tags a few bytes apart, where `str::find` costs
+/// more to set up than to run.
+fn tags_from(xml: &str, from: usize) -> impl Iterator<Item = (usize, &[u8])> {
+    let b = xml.as_bytes();
+    memchr::memchr_iter(b'<', &b[from..]).map(move |i| (from + i, &b[from + i..]))
+}
+
+/// Where `tag`, which starts with its only `<`, next is: `str::find`, quicker.
+pub(super) fn find_tag(xml: &str, from: usize, tag: &str) -> Option<usize> {
+    tags_from(xml, from)
+        .find(|(_, rest)| rest.starts_with(tag.as_bytes()))
+        .map(|(i, _)| i)
+}
+
 /// `xml` without its `<w:del>` and `<w:moveFrom>` elements: tracked text the
 /// document no longer has.
 fn without_removed(xml: &str) -> Cow<'_, str> {
     let mut out = String::new();
     let (mut kept, mut cursor) = (0, 0);
-    while let Some(rel) = xml[cursor..].find("<w:") {
-        let start = cursor + rel;
+    while let Some(start) = find_tag(xml, cursor, "<w:") {
         cursor = start + 3;
         let Some(name) = ["del", "moveFrom"].into_iter().find(|n| {
             xml[cursor..]
@@ -84,20 +98,17 @@ pub(super) fn extract_text_from_xml(xml: &str) -> Result<String, String> {
             let text = omml::linear(&mut reader)?;
             (text, open_end + reader.buffer_position() as usize)
         } else {
-            let close = xml[open_end..]
-                .find("</w:t>")
-                .map(|i| open_end + i)
-                .ok_or_else(|| {
-                    let mut from = start.saturating_sub(30);
-                    let mut to = (open_end + 60).min(xml.len());
-                    while !xml.is_char_boundary(from) {
-                        from -= 1;
-                    }
-                    while !xml.is_char_boundary(to) {
-                        to += 1;
-                    }
-                    format!("Unclosed text tag in DOCX XML near: {}", &xml[from..to])
-                })?;
+            let close = find_tag(xml, open_end, "</w:t>").ok_or_else(|| {
+                let mut from = start.saturating_sub(30);
+                let mut to = (open_end + 60).min(xml.len());
+                while !xml.is_char_boundary(from) {
+                    from -= 1;
+                }
+                while !xml.is_char_boundary(to) {
+                    to += 1;
+                }
+                format!("Unclosed text tag in DOCX XML near: {}", &xml[from..to])
+            })?;
             let text = unescape(&xml[open_end..close])
                 .map_err(|e| format!("Failed to decode XML entities: {e}"))?;
             (text.into_owned(), close + "</w:t>".len())
@@ -112,15 +123,17 @@ pub(super) fn extract_text_from_xml(xml: &str) -> Result<String, String> {
         // every `<w:t>`, splitting words that change formatting mid-word
         // (`Бет ўў ў` in poi_WordWithAttachments' header). Paragraphs are
         // separated by one space.
-        let between = &xml[written..start];
-        if between.contains("<w:noBreakHyphen") {
+        let (mut hyphen, mut gap) = (false, false);
+        for (_, tag) in tags_from(&xml[written..start], 0) {
+            hyphen |= tag.starts_with(b"<w:noBreakHyphen");
+            gap |= ["</w:p>", "<w:tab/>", "<w:ptab", "<w:br", "<w:cr"]
+                .iter()
+                .any(|g| tag.starts_with(g.as_bytes()));
+        }
+        if hyphen {
             out.push('\u{2011}');
         }
-        if !out.is_empty()
-            && ["</w:p>", "<w:tab/>", "<w:ptab", "<w:br", "<w:cr"]
-                .iter()
-                .any(|gap| between.contains(gap))
-        {
+        if !out.is_empty() && gap {
             out.push(' ');
         }
         out.push_str(&decoded);
@@ -142,8 +155,7 @@ fn find_next_equation(xml: &str, from: usize) -> Option<usize> {
 
 pub(super) fn find_next_wt_tag_start(xml: &str, from: usize) -> Option<usize> {
     let mut cursor = from;
-    while let Some(rel_start) = xml[cursor..].find("<w:t") {
-        let start = cursor + rel_start;
+    while let Some(start) = find_tag(xml, cursor, "<w:t") {
         let next_index = start + 4;
         let next = xml.as_bytes().get(next_index).copied();
 
@@ -304,7 +316,11 @@ pub(super) fn first_tag_attr(block: &str, attr: &str) -> Option<String> {
     let header = &block[..tag_end];
     let needle = format!("{attr}=");
     let mut search_from = 0usize;
-    while let Some(rel) = header[search_from..].find(&needle) {
+    let next = |from: usize| {
+        let mut windows = header.as_bytes()[from..].windows(needle.len());
+        windows.position(|w| w[0] == needle.as_bytes()[0] && w == needle.as_bytes())
+    };
+    while let Some(rel) = next(search_from) {
         let idx = search_from + rel;
         // Ensure this match is at a token boundary (preceded by whitespace,
         // `<`, or string start) so we don't match `xyz{attr}=` substrings.
@@ -358,6 +374,18 @@ pub(super) fn read_zip_entry<R: Read + std::io::Seek>(
 
 #[cfg(test)]
 mod tests {
+    /// The tag searches find what `str::find` finds.
+    #[test]
+    fn find_tag_is_str_find() {
+        let xml = "é<<w:t><w:tab/> <w:t </w:t><w:t";
+        for tag in ["<w:", "<w:t", "</w:t>", "<w:br"] {
+            for from in (0..xml.len()).filter(|&i| xml.is_char_boundary(i)) {
+                let want = xml[from..].find(tag).map(|i| from + i);
+                assert_eq!(super::find_tag(xml, from, tag), want, "{tag} {from}");
+            }
+        }
+    }
+
     #[test]
     fn deleted_and_moved_away_text_is_not_extracted() {
         let xml = r#"<w:p><w:r><w:t>a</w:t></w:r><w:del w:id="1"><w:r><w:tab/><w:delText>x</w:delText></w:r></w:del><w:moveFrom w:id="2"><w:r><w:t>gone</w:t></w:r></w:moveFrom><w:r><w:t>b</w:t></w:r><w:moveFromRangeEnd w:id="2"/></w:p>"#;
