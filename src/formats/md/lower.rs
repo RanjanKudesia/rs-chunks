@@ -60,11 +60,17 @@ pub(crate) fn render(b: &Block) -> String {
 /// has none there, and a marker keeps its `)`.
 fn render_as(b: &Block, chunks: bool) -> String {
     match b {
-        Block::Heading { level, text, .. } => {
+        Block::Heading {
+            level,
+            text,
+            numbering,
+            ..
+        } => {
+            let number = numbering.as_deref().map(literal);
             format!(
                 "{} {}",
                 "#".repeat((*level).clamp(1, 6) as usize),
-                literal(text)
+                crate::list_number::line(number.as_deref(), &literal(text))
             )
         }
         Block::Paragraph { text, .. } => escape_block_start(&literal(text)).into_owned(),

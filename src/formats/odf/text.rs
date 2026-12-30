@@ -11,11 +11,11 @@ use super::breaks::BreakStyles;
 use super::changes::Changes;
 use super::container::OdfKind;
 use super::extras::{inline_image, read_element};
-use super::lists::Lists;
+use super::lists::{HeadingCount, Lists};
 use super::table::{cell_repeat, cell_span, row_repeat, Merge, TableState};
 use crate::document::{Comment, Revision};
 use crate::formats::md::common::is_list_item_line;
-use crate::formats::md::inline::{escape_block_start, mark, settle};
+use crate::formats::md::inline::{escape_block_start, literal, mark, settle};
 use crate::formats::md::list::MdList;
 use crate::shared::{row_width, MAX_REPEATED_BYTES};
 
@@ -57,7 +57,9 @@ struct Walker {
     list_depth: usize,
     in_list_item: bool,
     lists: Lists,
-    /// The number of each block that is a numbered list's line.
+    /// The attributes of the open `text:h` that say how it counts.
+    heading: HeadingCount,
+    /// The number of each block that is a numbered list's line, or heading.
     numbers: Vec<(usize, String)>,
     /// Numbers and indents list items so nested ones stay nested.
     list: MdList,
@@ -142,6 +144,7 @@ impl Walker {
             blocks: Vec::new(),
             text: String::new(),
             heading_level: None,
+            heading: HeadingCount::default(),
             list_depth: 0,
             in_list_item: false,
             lists: Lists::default(),
@@ -240,6 +243,11 @@ impl Walker {
         let listed = self.in_list_item && self.list_depth > 0;
         let item = (listed && self.tables.is_empty() && !self.in_note_body)
             .then(|| self.lists.paragraph());
+        let heading = std::mem::take(&mut self.heading);
+        // A heading outside a list counts by the outline, with or without text.
+        let outline = level
+            .filter(|_| !listed && !self.in_note_body)
+            .and_then(|l| self.lists.heading(l, heading));
         // A cell's or a note's paragraph is no block of its own.
         if self.tables.is_empty() && !self.in_note_body {
             let at = (!content.is_empty()).then_some(self.blocks.len());
@@ -250,7 +258,14 @@ impl Walker {
         }
         if let Some(lvl) = level {
             let hashes = "#".repeat((lvl as usize).clamp(1, 6));
-            self.blocks.push(format!("{hashes} {content}"));
+            let number = outline.or_else(|| item.and_then(|i| i.marker));
+            if let Some(number) = number {
+                let line = format!("{hashes} {} {content}", literal(&number));
+                self.numbers.push((self.blocks.len(), number));
+                self.blocks.push(line);
+            } else {
+                self.blocks.push(format!("{hashes} {content}"));
+            }
         } else if listed {
             let (ordered, number, marker) =
                 item.map_or((false, None, None), |i| (i.ordered, i.number, i.marker));
@@ -426,7 +441,11 @@ fn marked(blocks: &[String], numbers: &[(usize, String)]) -> Option<String> {
     }
     let mut blocks: Vec<String> = blocks.iter().map(|b| settle(b)).collect();
     for (at, number) in numbers {
-        if let Some(line) = crate::list_number::mark_item(&blocks[*at], number) {
+        let line = match blocks[*at].starts_with('#') {
+            true => crate::list_number::mark_heading(&blocks[*at], number),
+            false => crate::list_number::mark_item(&blocks[*at], number),
+        };
+        if let Some(line) = line {
             blocks[*at] = line;
         }
     }
@@ -462,6 +481,15 @@ fn offsets<T>(blocks: &[String], found: Vec<(T, Option<usize>)>) -> Vec<(T, Opti
         .collect()
 }
 
+fn heading_count(e: &quick_xml::events::BytesStart) -> HeadingCount {
+    let flag = |key: &[u8]| attr(e, key).is_some_and(|v| v == "true");
+    HeadingCount {
+        header: flag(b"text:is-list-header"),
+        restart: flag(b"text:restart-numbering"),
+        start: attr(e, b"text:start-value").and_then(|v| v.parse().ok()),
+    }
+}
+
 fn heading_level(e: &quick_xml::events::BytesStart) -> Option<u8> {
     attr(e, b"text:outline-level")
         .and_then(|s| s.parse::<u8>().ok())
@@ -493,7 +521,10 @@ pub(super) fn walk(
     let mut reader = XmlReader::from_str(content_xml);
     reader.config_mut().trim_text(false);
     let mut w = Walker::new();
-    if content_xml.contains("<text:list ") || content_xml.contains("<text:list>") {
+    if ["<text:list ", "<text:list>", "<text:h "]
+        .iter()
+        .any(|tag| content_xml.contains(tag))
+    {
         w.lists.read(styles_xml);
     }
     let paged = kind == OdfKind::Text;
@@ -571,9 +602,13 @@ pub(super) fn walk(
                         after.push(then);
                         if name.as_ref() == b"text:h" {
                             w.heading_level = heading_level(&e);
+                            w.heading = heading_count(&e);
                         }
                     }
-                    b"h" => w.heading_level = heading_level(&e),
+                    b"h" => {
+                        w.heading_level = heading_level(&e);
+                        w.heading = heading_count(&e);
+                    }
                     b"image" => w.image(&e),
                     b"frame" => {
                         w.in_frame = true;
@@ -717,6 +752,14 @@ pub(super) fn walk(
                 b"tab" | b"s" => w.push_text(" "),
                 b"soft-page-break" if paged && !w.in_note_body => w.soft_page_break(),
                 b"list-style" | b"list-level-style-number" => w.lists.style(&e),
+                // An empty heading still takes its count.
+                b"h" if !w.in_note_body && w.tables.is_empty() => {
+                    if w.in_list_item && w.list_depth > 0 {
+                        w.lists.paragraph();
+                    } else if let Some(level) = heading_level(&e) {
+                        w.lists.heading(level, heading_count(&e));
+                    }
+                }
                 b"line-break" => w.push_text("\n"),
                 // An empty paragraph is still an item's first.
                 b"p" if w.in_list_item && w.list_depth > 0 && w.tables.is_empty() => {
