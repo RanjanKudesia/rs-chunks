@@ -14,6 +14,7 @@ mod lower;
 mod merged;
 mod numfmt;
 mod ods_formats;
+mod package;
 mod page_aware;
 pub mod repair;
 mod semantic;
@@ -224,7 +225,33 @@ pub(super) fn records_from_bytes(
     skip_empty_rows: bool,
     max_chunk_chars: usize,
 ) -> std::result::Result<Vec<XlsxChunkRecord>, String> {
-    let book = book::Book::from_bytes(data, ext, needs(mode))?;
+    let package = package::Package::new(data, ext)?;
+    records_from_package(
+        &package,
+        mode,
+        rows_per_chunk,
+        window_size,
+        overlap,
+        include_headers,
+        sheet_names,
+        skip_empty_rows,
+        max_chunk_chars,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn records_from_package(
+    package: &package::Package,
+    mode: &str,
+    rows_per_chunk: usize,
+    window_size: usize,
+    overlap: usize,
+    include_headers: bool,
+    sheet_names: Vec<String>,
+    skip_empty_rows: bool,
+    max_chunk_chars: usize,
+) -> std::result::Result<Vec<XlsxChunkRecord>, String> {
+    let book = book::Book::read(package, needs(mode))?;
     records(
         &book,
         mode,
@@ -431,7 +458,8 @@ pub fn chunk_with_images_from_bytes(
             "max_chunk_chars must be greater than 0".into(),
         ));
     }
-    let workbook = common::open_spreadsheet_from_bytes(data, ext).map_err(ChunkError::Parse)?;
+    let package = package::Package::new(data, ext).map_err(ChunkError::Parse)?;
+    let workbook = common::open_package(&package).map_err(ChunkError::Parse)?;
     let all_sheet_names = workbook.sheet_names().to_vec();
     drop(workbook);
 
@@ -456,9 +484,8 @@ pub fn chunk_with_images_from_bytes(
             )))
         }
     }
-    let text_records = records_from_bytes(
-        data,
-        ext,
+    let text_records = records_from_package(
+        &package,
         normalized,
         rows_per_chunk,
         window_size,
@@ -471,8 +498,7 @@ pub fn chunk_with_images_from_bytes(
     .map_err(build_err)?;
 
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
-    let image_infos =
-        images::collect_spreadsheet_images(data, ext, &all_sheet_names, &mut image_out);
+    let image_infos = images::package_images(&package, &all_sheet_names, &mut image_out);
     let mut chunks: Vec<Chunk> = image_infos
         .into_iter()
         .map(|info| {

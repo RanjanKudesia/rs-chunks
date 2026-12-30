@@ -1,4 +1,5 @@
-use super::grid::{check_ods, check_xls, GridBudget, CFB_MAGIC, MAX_CELLS};
+use super::grid::{check_ods, GridBudget, MAX_CELLS};
+use super::package::{Package, SheetParts, Zip};
 use crate::formats::csv::chunker::looks_numeric;
 use crate::shared::Allowance;
 use calamine::{Data, Reader, XlsOptions};
@@ -6,7 +7,8 @@ use quick_xml::events::Event;
 use quick_xml::name::QName;
 use quick_xml::Reader as XmlReader;
 use serde_json::{json, Value};
-use std::io::Read;
+use std::collections::HashMap;
+use std::io::{Read, Seek};
 use zip::ZipArchive;
 
 pub const CT_ROW: &str = "row_document";
@@ -84,10 +86,8 @@ pub fn supported_spreadsheet_exts_display() -> String {
 /// open file handle inside the returned workbook keeps the inode alive.
 /// Rewrite an `.ods` zip (in memory) to prepend a `mimetype` entry when it is
 /// missing, so calamine recognizes it. Returns `None` when no repair is needed.
-fn repair_ods_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+fn repair_ods_bytes(mut archive: Zip) -> Option<Vec<u8>> {
     use std::io::Write;
-    let mut archive =
-        crate::formats::zip_limits::open_workbook(std::io::Cursor::new(bytes), "").ok()?;
     if archive.by_name("mimetype").is_ok() {
         return None; // Has mimetype — nothing to repair.
     }
@@ -125,14 +125,19 @@ pub fn open_spreadsheet(file_path: &str) -> Result<Workbook, String> {
 /// from content; `.ods` files missing their `mimetype` entry are repaired
 /// in-memory first. calamine can panic on some malformed inputs — caught here.
 pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, String> {
+    open_package(&Package::new(data, ext)?)
+}
+
+/// The same for a package already opened and checked.
+pub(super) fn open_package(package: &Package) -> Result<Workbook, String> {
     // calamine reads the parts itself, each no further than its listed size.
-    crate::formats::zip_limits::check_workbook(data)?;
-    // An `.xls` under another name is read as one too, within the same limits.
-    let is_xls = data.starts_with(CFB_MAGIC) && (check_xls(data)? || ext == "xls");
+    let (ext, is_xls) = (package.ext.as_str(), package.is_xls);
     let result = catch_calamine_panic({
-        let owned = repaired_bytes(data, ext);
+        let repaired = repaired_bytes(package);
         move || {
             // An encrypted .xlsx or .xlsb is such a container too: not for this reader.
+            let changed = repaired.is_some();
+            let owned = repaired.unwrap_or_else(|| package.data.to_vec());
             if is_xls {
                 // Read whole at open, every sheet's grid included.
                 let mut options = XlsOptions::default();
@@ -141,7 +146,13 @@ pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, S
                     .map(calamine::Sheets::Xls)
                     .map_err(|e| format!("Failed to open workbook: {}", calamine::Error::Xls(e)));
             }
-            check_ods(&owned)?;
+            let zip = match changed {
+                true => ZipArchive::new(std::io::Cursor::new(owned.as_slice())).ok(),
+                false => package.zip(),
+            };
+            if let Some(zip) = zip {
+                check_ods(zip)?;
+            }
             calamine::open_workbook_auto_from_rs(std::io::Cursor::new(owned))
                 .map_err(|e| format!("Failed to open workbook: {e}"))
         }
@@ -155,7 +166,8 @@ pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, S
         // size would take the memory after all.
         Ok(Err(generic)) if !generic.ends_with("Cannot detect file format") => Err(generic),
         Ok(Err(generic)) => {
-            Err(specific_open_error(&repaired_bytes(data, ext), ext).unwrap_or(generic))
+            let bytes = repaired_bytes(package).unwrap_or_else(|| package.data.to_vec());
+            Err(specific_open_error(&bytes, ext).unwrap_or(generic))
         }
         Err(_) => Err(
             "Failed to open workbook: malformed or unsupported spreadsheet (parser panic)"
@@ -165,16 +177,16 @@ pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, S
 }
 
 /// Apply the format-specific in-memory repairs calamine needs before it will
-/// open the package. Pure: same input, same output.
-fn repaired_bytes(data: &[u8], ext: &str) -> Vec<u8> {
-    if ext == "ods" {
-        repair_ods_bytes(data).unwrap_or_else(|| data.to_vec())
+/// open the package; `None` when there is nothing to repair.
+fn repaired_bytes(package: &Package) -> Option<Vec<u8>> {
+    if package.ext == "ods" {
+        repair_ods_bytes(package.zip()?)
     } else {
         // An XLM macro sheet or a <sheet> with an empty r:id makes calamine
         // reject the whole workbook at open time, before any sheet is read —
         // so the per-sheet isolation below never gets a chance. Drop those
         // entries from the sheet list and the ordinary worksheets load.
-        super::repair::repair_ooxml_workbook_bytes(data).unwrap_or_else(|| data.to_vec())
+        super::repair::repaired(package)
     }
 }
 
@@ -210,7 +222,7 @@ fn specific_open_error(data: &[u8], ext: &str) -> Option<String> {
 pub fn read_worksheet_range(
     workbook: &mut Workbook,
     sheet_name: &str,
-    budget: &mut GridBudget,
+    budget: &mut GridBudget<'_>,
 ) -> Result<calamine::Range<Data>, String> {
     match catch_calamine_panic(|| budget.range(workbook, sheet_name)) {
         Ok(Ok(range)) => Ok(range),
@@ -513,8 +525,8 @@ pub fn parse_range_ref(range_ref: &str) -> Option<(usize, usize, usize, usize)> 
     Some((r1.min(r2), c1.min(c2), r1.max(r2), c1.max(c2)))
 }
 
-fn read_zip_entry(
-    archive: &mut ZipArchive<std::io::Cursor<Vec<u8>>>,
+pub(super) fn read_zip_entry<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
     name: &str,
 ) -> Result<Option<Vec<u8>>, String> {
     match archive.by_name(name) {
@@ -650,18 +662,15 @@ pub fn resolve_sheet_part(
 ) -> Option<String> {
     let wb = read_zip_entry(archive, "xl/workbook.xml").ok()??;
     let rels = read_zip_entry(archive, "xl/_rels/workbook.xml.rels").ok()??;
-
-    let rid = sheet_rid_for_name(&wb, sheet_name)?;
-    let target = rels_target_for_id(&rels, &rid)?;
-    Some(
-        target
-            .trim_start_matches('/')
-            .trim_start_matches("xl/")
-            .to_string(),
-    )
+    SheetParts::of(&wb, &rels)
+        .get(sheet_name)
+        .map(str::to_string)
 }
 
-fn sheet_rid_for_name(workbook_xml: &[u8], want: &str) -> Option<String> {
+/// Each sheet's relationship id: that of the first entry of its name that has
+/// one.
+pub(super) fn sheet_rids(workbook_xml: &[u8]) -> HashMap<String, String> {
+    let mut rids = HashMap::new();
     let mut reader = XmlReader::from_reader(workbook_xml);
     let mut buf = Vec::new();
     loop {
@@ -686,19 +695,21 @@ fn sheet_rid_for_name(workbook_xml: &[u8], want: &str) -> Option<String> {
                             _ => {}
                         }
                     }
-                    if this_name == want && !rid.is_empty() {
-                        return Some(rid);
+                    if !rid.is_empty() {
+                        rids.entry(this_name).or_insert(rid);
                     }
                 }
             }
-            Ok(Event::Eof) | Err(_) => return None,
+            Ok(Event::Eof) | Err(_) => return rids,
             _ => {}
         }
         buf.clear();
     }
 }
 
-fn rels_target_for_id(rels_xml: &[u8], want: &str) -> Option<String> {
+/// Each relationship's target: that of the first one with its id that has one.
+pub(super) fn rels_targets(rels_xml: &[u8]) -> HashMap<String, String> {
+    let mut targets = HashMap::new();
     let mut reader = XmlReader::from_reader(rels_xml);
     let mut buf = Vec::new();
     loop {
@@ -722,12 +733,12 @@ fn rels_target_for_id(rels_xml: &[u8], want: &str) -> Option<String> {
                             _ => {}
                         }
                     }
-                    if id == want && !target.is_empty() {
-                        return Some(target);
+                    if !target.is_empty() {
+                        targets.entry(id).or_insert(target);
                     }
                 }
             }
-            Ok(Event::Eof) | Err(_) => return None,
+            Ok(Event::Eof) | Err(_) => return targets,
             _ => {}
         }
         buf.clear();
@@ -749,27 +760,45 @@ pub fn get_named_table_names_for_sheet(
     sheet_index_1based: usize,
     sheet_name: &str,
 ) -> Result<Vec<String>, String> {
-    let mut archive =
-        match crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "") {
-            Ok(a) => a,
-            Err(_) => return Ok(Vec::new()), // Not a ZIP archive (e.g. XLS) — no named tables
-        };
+    let Ok(package) = Package::new(data, ext) else {
+        return Ok(Vec::new());
+    };
+    let content = match package.zip() {
+        Some(mut a) if ext == "ods" => read_zip_entry(&mut a, "content.xml"),
+        _ => Ok(None),
+    };
+    table_names(&package, &content, sheet_index_1based, sheet_name)
+}
+
+/// [`get_named_table_names_for_sheet`] on a package already open; `content` is
+/// an `.ods`'s `content.xml`.
+pub(super) fn table_names(
+    package: &Package,
+    content: &Result<Option<Vec<u8>>, String>,
+    sheet_index_1based: usize,
+    sheet_name: &str,
+) -> Result<Vec<String>, String> {
+    // Not a ZIP archive (e.g. XLS): no named tables.
+    let Some(mut archive) = package.zip() else {
+        return Ok(Vec::new());
+    };
 
     // ODF (.ods) stores named ranges as `table:named-range` in content.xml,
     // attributed to a sheet by the `table:cell-range-address` prefix
     // ("Sheet1.$A$1"). This is the ODS analogue of OOXML named tables.
-    if ext == "ods" {
-        if let Some(content) = read_zip_entry(&mut archive, "content.xml")? {
-            return Ok(parse_ods_named_ranges_for_sheet(&content, sheet_name));
-        }
-        return Ok(Vec::new());
+    if package.ext == "ods" {
+        return Ok(match content {
+            Ok(Some(c)) => parse_ods_named_ranges_for_sheet(c, sheet_name),
+            Ok(None) => Vec::new(),
+            Err(e) => return Err(e.clone()),
+        });
     }
 
     // .xlsx/.xlsm/.xltx/.xltm → sheetN.xml.rels; .xlsb → sheetN.bin.rels.
     // The referenced table parts (xl/tables/tableN.xml) are XML in both.
     // Prefer the workbook relationship over the ordinal guess — the sheet's
     // position is not its part number (see `resolve_sheet_part`).
-    let resolved = resolve_sheet_part(&mut archive, sheet_name).map(|p| sheet_rels_path(&p));
+    let resolved = package.sheet_part(sheet_name).map(sheet_rels_path);
     let xml_rels = resolved
         .clone()
         .unwrap_or_else(|| format!("xl/worksheets/_rels/sheet{}.xml.rels", sheet_index_1based));

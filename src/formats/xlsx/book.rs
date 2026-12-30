@@ -14,10 +14,10 @@ use calamine::{Data, Range, Reader};
 
 use super::cell_formats::Raw;
 use super::common::{
-    get_named_table_names_for_sheet, get_ods_named_ranges_for_sheet, open_spreadsheet_from_bytes,
-    read_worksheet_range, OdsNamedRange,
+    get_ods_named_ranges_for_sheet, open_package, read_worksheet_range, table_names, OdsNamedRange,
 };
 use super::hidden::Hidden;
+use super::package::Package;
 use super::page_aware::PrintAreasBySheet;
 use super::table_region::TableInfo;
 
@@ -67,25 +67,24 @@ pub(crate) struct Book {
 }
 
 impl Book {
-    pub fn from_bytes(data: &[u8], ext: &str, needs: Needs) -> Result<Book, String> {
+    pub fn read(package: &Package, needs: Needs) -> Result<Book, String> {
+        let ext = package.ext.as_str();
         // `page_aware` parsed print areas before opening the workbook.
         let mut print_areas: PrintAreasBySheet = if needs.print_areas {
-            super::page_aware::parse_print_areas_for_workbook(data)?
+            super::page_aware::parse_print_areas_for_workbook(package)?
         } else {
             Default::default()
         };
-        let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
-        let mut budget = super::grid::GridBudget::new(data, &workbook);
+        let mut workbook = open_package(package)?;
+        let mut budget = super::grid::GridBudget::new(package, &workbook);
         let names = workbook.sheet_names().to_vec();
         let mut limits = needs.comments.then(super::comments::Limits::default);
         let mut hidden =
-            super::hidden::read(data, ext, workbook.sheets_metadata(), limits.as_mut()).into_iter();
-        let mut archive = if needs.tables {
-            crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "").ok()
-        } else {
-            None
-        };
-        let content = match (&mut archive, needs.tables && ext == "ods") {
+            super::hidden::read(package, workbook.sheets_metadata(), limits.as_mut()).into_iter();
+        let mut archive = package.zip();
+        // An `.ods` keeps its named ranges in the one part every sheet is in.
+        let wants_content = (needs.tables || needs.table_names) && ext == "ods";
+        let content = match (&mut archive, wants_content) {
             (Some(a), true) => super::table_region::read_zip_entry(a, "content.xml"),
             _ => Ok(None),
         };
@@ -101,19 +100,21 @@ impl Book {
                     table_id: i,
                     range,
                     numbers: budget.raw.take().unwrap_or_default(),
-                    tables: match (&mut archive, ext == "ods") {
-                        (Some(a), false) => {
-                            super::table_region::read_named_tables_for_sheet(a, i + 1, name)
-                        }
+                    tables: match (&mut archive, needs.tables && ext != "ods") {
+                        (Some(a), true) => super::table_region::read_named_tables_for_sheet(
+                            a,
+                            package.sheet_part(name),
+                            i + 1,
+                        ),
                         _ => Ok(Vec::new()),
                     },
                     ods_ranges: match &content {
-                        Ok(Some(c)) => Ok(get_ods_named_ranges_for_sheet(c, name)),
-                        Ok(None) => Ok(Vec::new()),
-                        Err(e) => Err(e.clone()),
+                        Ok(Some(c)) if needs.tables => Ok(get_ods_named_ranges_for_sheet(c, name)),
+                        Err(e) if needs.tables => Err(e.clone()),
+                        _ => Ok(Vec::new()),
                     },
                     table_names: if needs.table_names {
-                        get_named_table_names_for_sheet(data, ext, i + 1, name)
+                        table_names(package, &content, i + 1, name)
                     } else {
                         Ok(Vec::new())
                     },

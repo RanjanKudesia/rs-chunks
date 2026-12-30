@@ -19,15 +19,14 @@
 //! `common.rs` for that). The failure here happens at `open_workbook_auto`,
 //! before any sheet is read, so it has to be fixed in the package.
 
+use super::package::Package;
 use std::io::Write;
-use zip::ZipArchive;
 
 /// The package's own relationships. calamine will not open a workbook without
 /// them, though it needs nothing from them but the usual place of the workbook.
 const PACKAGE_RELS: &str = "_rels/.rels";
 const PACKAGE_RELS_XML: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#;
 const WORKBOOK: &str = "xl/workbook.xml";
-const WORKBOOK_RELS: &str = "xl/_rels/workbook.xml.rels";
 /// The only relationship type calamine can turn into a readable sheet.
 const WORKSHEET_REL_SUFFIX: &str = "/worksheet";
 
@@ -38,13 +37,20 @@ const WORKSHEET_REL_SUFFIX: &str = "/worksheet";
 /// read. When *every* sheet would be dropped the list stays as it is: an empty
 /// workbook is a worse answer than calamine's own error.
 pub fn repair_ooxml_workbook_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut archive =
-        crate::formats::zip_limits::open_workbook(std::io::Cursor::new(bytes), "").ok()?;
-    let workbook = read_entry(&mut archive, WORKBOOK)?;
-    let rels = read_entry(&mut archive, WORKBOOK_RELS).unwrap_or_default();
+    repaired(&Package::new(bytes, "").ok()?)
+}
 
-    let worksheet_ids = worksheet_rel_ids(&rels);
-    let (patched, dropped, kept) = strip_unopenable_sheets(&workbook, &worksheet_ids);
+pub(super) fn repaired(package: &Package) -> Option<Vec<u8>> {
+    let mut archive = package.zip()?;
+    let (workbook, rels) = package.workbook_parts();
+    let workbook = std::str::from_utf8(workbook.as_deref()?).ok()?;
+    let rels = rels
+        .as_deref()
+        .and_then(|r| std::str::from_utf8(r).ok())
+        .unwrap_or_default();
+
+    let worksheet_ids = worksheet_rel_ids(rels);
+    let (patched, dropped, kept) = strip_unopenable_sheets(workbook, &worksheet_ids);
     let relist = dropped > 0 && kept > 0;
     let no_rels = !archive
         .file_names()
@@ -77,14 +83,6 @@ pub fn repair_ooxml_workbook_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
         writer.finish().ok()?;
     }
     Some(out.into_inner())
-}
-
-fn read_entry(archive: &mut ZipArchive<std::io::Cursor<&[u8]>>, name: &str) -> Option<String> {
-    use std::io::Read;
-    let mut entry = archive.by_name(name).ok()?;
-    let mut buf = String::new();
-    entry.read_to_string(&mut buf).ok()?;
-    Some(buf)
 }
 
 /// Relationship ids whose Type is a plain worksheet.

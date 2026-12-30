@@ -25,21 +25,14 @@ pub(crate) fn open<R: Read + Seek>(reader: R, invalid: &str) -> Result<ZipArchiv
     open_within(reader, invalid, MAX_UNPACKED, MAX_XML)
 }
 
-/// Open a workbook, or a file that may be one.
-pub(crate) fn open_workbook<R: Read + Seek>(
-    reader: R,
-    invalid: &str,
-) -> Result<ZipArchive<R>, String> {
-    open_within(reader, invalid, MAX_UNPACKED, u64::MAX)
-}
-
 /// The workbook check for a file handed to calamine. Bytes that are not a zip
-/// file pass: calamine says what is wrong with them.
-pub(crate) fn check_workbook(data: &[u8]) -> Result<(), String> {
-    match ZipArchive::new(Cursor::new(data)) {
-        Ok(mut archive) => within(&mut archive, MAX_UNPACKED, u64::MAX),
-        Err(_) => Ok(()),
-    }
+/// file pass, as `None`: calamine says what is wrong with them.
+pub(crate) fn check_workbook(data: &[u8]) -> Result<Option<ZipArchive<Cursor<&[u8]>>>, String> {
+    let Ok(mut archive) = ZipArchive::new(Cursor::new(data)) else {
+        return Ok(None);
+    };
+    within(&mut archive, MAX_UNPACKED, u64::MAX)?;
+    Ok(Some(archive))
 }
 
 fn open_within<R: Read + Seek>(

@@ -1,6 +1,7 @@
+use super::package::Package;
 use crate::entities::read_event_folding_entities;
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Seek};
 
 use quick_xml::events::Event;
 use quick_xml::name::QName;
@@ -23,10 +24,7 @@ pub fn image_hash_name(bytes: &[u8], zip_path: &str) -> Option<String> {
     crate::image_naming::name_for_path(bytes, &path)
 }
 
-fn read_zip_entry(
-    archive: &mut ZipArchive<std::io::Cursor<Vec<u8>>>,
-    name: &str,
-) -> Option<Vec<u8>> {
+fn read_zip_entry<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str) -> Option<Vec<u8>> {
     let mut entry = archive.by_name(name).ok()?;
     let mut buf = Vec::new();
     entry.read_to_end(&mut buf).ok()?;
@@ -114,13 +112,13 @@ fn drawing_targets_from_rels(bytes: &[u8]) -> Vec<String> {
 ///
 /// Falls back to the ordinal guess when the workbook or rels cannot be read,
 /// which is correct for 60 of the 62 zip-backed workbooks in the corpus.
-fn parse_sheet_drawing_targets(
-    archive: &mut ZipArchive<std::io::Cursor<Vec<u8>>>,
+fn parse_sheet_drawing_targets<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    part: Option<&str>,
     sheet_index_1based: usize,
-    sheet_name: &str,
 ) -> Vec<String> {
-    if let Some(part) = super::common::resolve_sheet_part(archive, sheet_name) {
-        let rels = super::common::sheet_rels_path(&part);
+    if let Some(part) = part {
+        let rels = super::common::sheet_rels_path(part);
         return match read_zip_entry(archive, &rels) {
             Some(bytes) => drawing_targets_from_rels(&bytes),
             None => Vec::new(),
@@ -136,8 +134,8 @@ fn parse_sheet_drawing_targets(
     }
 }
 
-fn parse_drawing_image_rids(
-    archive: &mut ZipArchive<std::io::Cursor<Vec<u8>>>,
+fn parse_drawing_image_rids<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
     drawing_path: &str,
 ) -> HashMap<String, String> {
     let file_name = drawing_path.rsplit('/').next().unwrap_or("");
@@ -337,17 +335,30 @@ pub fn collect_all_sheet_images(
     workbook_sheet_names: &[String],
     image_out: &mut crate::chunk::ExtractedImages,
 ) -> Vec<SheetImageInfo> {
-    let mut archive =
-        match crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "") {
-            Ok(a) => a,
-            Err(_) => return Vec::new(),
-        };
+    Package::new(data, "").map_or_else(
+        |_| Vec::new(),
+        |package| sheet_images(&package, workbook_sheet_names, image_out),
+    )
+}
+
+fn sheet_images(
+    package: &Package,
+    workbook_sheet_names: &[String],
+    image_out: &mut crate::chunk::ExtractedImages,
+) -> Vec<SheetImageInfo> {
+    let Some(mut archive) = package.zip() else {
+        return Vec::new();
+    };
 
     let mut result = Vec::new();
     let mut seen = crate::formats::zip_limits::Pictures::default();
 
     for (sheet_idx, sheet_name) in workbook_sheet_names.iter().enumerate() {
-        let drawing_paths = parse_sheet_drawing_targets(&mut archive, sheet_idx + 1, sheet_name);
+        let drawing_paths = parse_sheet_drawing_targets(
+            &mut archive,
+            package.sheet_part(sheet_name),
+            sheet_idx + 1,
+        );
 
         for drawing_path in drawing_paths {
             let image_rids = parse_drawing_image_rids(&mut archive, &drawing_path);
@@ -408,11 +419,20 @@ pub fn collect_all_ods_images(
     workbook_sheet_names: &[String],
     image_out: &mut crate::chunk::ExtractedImages,
 ) -> Vec<SheetImageInfo> {
-    let mut archive =
-        match crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "") {
-            Ok(a) => a,
-            Err(_) => return Vec::new(),
-        };
+    Package::new(data, "").map_or_else(
+        |_| Vec::new(),
+        |package| ods_images(&package, workbook_sheet_names, image_out),
+    )
+}
+
+fn ods_images(
+    package: &Package,
+    workbook_sheet_names: &[String],
+    image_out: &mut crate::chunk::ExtractedImages,
+) -> Vec<SheetImageInfo> {
+    let Some(mut archive) = package.zip() else {
+        return Vec::new();
+    };
 
     let content = match read_zip_entry(&mut archive, "content.xml") {
         Some(b) => b,
@@ -558,9 +578,20 @@ pub fn collect_spreadsheet_images(
     workbook_sheet_names: &[String],
     image_out: &mut crate::chunk::ExtractedImages,
 ) -> Vec<SheetImageInfo> {
-    if ext == "ods" {
-        collect_all_ods_images(data, workbook_sheet_names, image_out)
+    Package::new(data, ext).map_or_else(
+        |_| Vec::new(),
+        |package| package_images(&package, workbook_sheet_names, image_out),
+    )
+}
+
+pub(super) fn package_images(
+    package: &Package,
+    workbook_sheet_names: &[String],
+    image_out: &mut crate::chunk::ExtractedImages,
+) -> Vec<SheetImageInfo> {
+    if package.ext == "ods" {
+        ods_images(package, workbook_sheet_names, image_out)
     } else {
-        collect_all_sheet_images(data, workbook_sheet_names, image_out)
+        sheet_images(package, workbook_sheet_names, image_out)
     }
 }

@@ -12,9 +12,10 @@ use quick_xml::events::Event;
 use serde_json::{json, Value};
 
 use super::comments::{self, Limits};
-use super::common::{parse_range_ref, resolve_sheet_part, MAX_SHEET_COLS, MAX_SHEET_ROWS};
+use super::common::{parse_range_ref, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::grid::CFB_MAGIC;
 use super::merged::{self, Rect};
+use super::package::Package;
 use super::page_aware::col_index_to_letter;
 use crate::document::Comment;
 
@@ -169,8 +170,7 @@ fn push(ranges: &mut Ranges, first: usize, last: usize) {
 /// What is hidden in each of the workbook's `sheets`, in their order. A part
 /// that cannot be read hides nothing: the mark never fails a workbook.
 pub(super) fn read(
-    data: &[u8],
-    ext: &str,
+    package: &Package,
     sheets: &[calamine::Sheet],
     limits: Option<&mut Limits>,
 ) -> Vec<Hidden> {
@@ -182,7 +182,7 @@ pub(super) fn read(
             ..Hidden::default()
         })
         .collect();
-    parts(data, ext, &names, &mut out, limits);
+    parts(package, &names, &mut out, limits);
     for hidden in &mut out {
         tidy(&mut hidden.rows);
         tidy(&mut hidden.columns);
@@ -192,20 +192,16 @@ pub(super) fn read(
     out
 }
 
-fn parts(
-    data: &[u8],
-    ext: &str,
-    names: &[String],
-    out: &mut [Hidden],
-    mut limits: Option<&mut Limits>,
-) {
+fn parts(package: &Package, names: &[String], out: &mut [Hidden], mut limits: Option<&mut Limits>) {
     // A compound file under an OOXML name is a BIFF workbook.
-    if data.starts_with(CFB_MAGIC) {
-        return xls(data, out, limits);
+    if package.data.starts_with(CFB_MAGIC) {
+        if let Some(stream) = &package.stream {
+            xls(stream, out, limits);
+        }
+        return;
     }
-    let Ok(mut archive) =
-        crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "")
-    else {
+    let ext = package.ext.as_str();
+    let Some(mut archive) = package.zip() else {
         return;
     };
     if ext == "ods" {
@@ -216,10 +212,13 @@ fn parts(
     }
     let persons = limits
         .as_deref_mut()
-        .map(|limits| comments::persons(&mut archive, limits))
+        .map(|limits| {
+            let rels = package.workbook_parts().1.as_deref();
+            comments::persons(&mut archive, rels, limits)
+        })
         .unwrap_or_default();
     for (i, (name, hidden)) in names.iter().zip(out).enumerate() {
-        let path = match resolve_sheet_part(&mut archive, name) {
+        let path = match package.sheet_part(name) {
             Some(p) => format!("xl/{p}"),
             None if ext == "xlsb" => format!("xl/worksheets/sheet{}.bin", i + 1),
             None => format!("xl/worksheets/sheet{}.xml", i + 1),
@@ -777,29 +776,18 @@ pub(super) fn biff(stream: &[u8], mut at: usize) -> impl Iterator<Item = (usize,
 
 /// BIFF8: `ROW` (`fDyZero`) and `COLINFO` (`fHidden`) of each sheet, found by
 /// the offsets in `BoundSheet8`, which lists them in the order calamine does.
-fn xls(data: &[u8], out: &mut [Hidden], mut limits: Option<&mut Limits>) {
-    let Ok(mut file) = cfb::CompoundFile::open(std::io::Cursor::new(data)) else {
-        return;
-    };
-    let mut stream = Vec::new();
-    let read = ["Workbook", "Book"].iter().any(|name| {
-        file.open_stream(name)
-            .is_ok_and(|mut s| s.read_to_end(&mut stream).is_ok())
-    });
-    if !read {
-        return;
-    }
-    let offsets = biff(&stream, 0)
+fn xls(stream: &[u8], out: &mut [Hidden], mut limits: Option<&mut Limits>) {
+    let offsets = biff(stream, 0)
         .take_while(|&(id, _)| id != EOF)
         .filter(|&(id, _)| id == 0x0085)
         .filter_map(|(_, body)| le32(body, 0));
     // Before BIFF8 the notes' bytes are in the workbook's code page
     // (`CODEPAGE`; 0x8000 is the Mac's, 0x8001 Windows Latin).
-    let old = biff(&stream, 0)
+    let old = biff(stream, 0)
         .next()
         .is_some_and(|(id, body)| id == BOF && le16(body, 0) != Some(0x0600));
     let code_page = old.then(|| {
-        let page = biff(&stream, 0)
+        let page = biff(stream, 0)
             .take_while(|&(id, _)| id != EOF)
             .find(|&(id, _)| id == 0x0042)
             .and_then(|(_, body)| le16(body, 0));
@@ -813,7 +801,7 @@ fn xls(data: &[u8], out: &mut [Hidden], mut limits: Option<&mut Limits>) {
         // A chart drawn on the sheet is a substream of its own inside it.
         let mut depth = 0usize;
         let mut notes = comments::Biff::new(code_page);
-        for (id, body) in biff(&stream, at) {
+        for (id, body) in biff(stream, at) {
             if depth == 1 && limits.is_some() {
                 notes.record(id, body);
             }

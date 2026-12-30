@@ -6,7 +6,7 @@
 //! names one getting its own copy. One budget covers a whole workbook, because
 //! every sheet of it is held at once.
 
-use std::io::{BufReader, Cursor, Read};
+use std::io::{BufReader, Cursor, Read, Seek};
 use std::rc::Rc;
 
 use calamine::{Cell, Data, DataRef, Range, Reader, Sheets, XlsbError, XlsxError};
@@ -16,6 +16,7 @@ use quick_xml::name::QName;
 use super::cell_formats::{show, CellFormats, Raw, StyleFormats};
 use super::common::{Workbook, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::hidden::{biff, le16, le32, BOF, EOF};
+use super::package::Package;
 use crate::formats::zip_limits::bytes;
 
 pub(super) const CFB_MAGIC: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
@@ -60,12 +61,12 @@ pub(crate) fn check_text(text: usize, listed: usize) -> Result<(), String> {
 
 /// What the sheets read so far have used.
 #[derive(Default)]
-pub struct GridBudget {
+pub struct GridBudget<'a> {
     listed: usize,
     used: usize,
     text: usize,
     /// The number formats calamine does not give with the cells.
-    formats: CellFormats,
+    formats: CellFormats<'a>,
     /// An `.xlsx` workbook's cell formats, made at its first sheet.
     styles: Option<Rc<StyleFormats>>,
     /// Where the plain numbers behind formatted ones go, when wanted.
@@ -74,11 +75,11 @@ pub struct GridBudget {
     repeated: usize,
 }
 
-impl GridBudget {
-    /// A budget that also shows numbers as `data`'s cell formats do.
-    pub(super) fn new(data: &[u8], workbook: &Workbook) -> GridBudget {
+impl<'a> GridBudget<'a> {
+    /// A budget that also shows numbers as the file's cell formats do.
+    pub(super) fn new(package: &Package<'a>, workbook: &Workbook) -> GridBudget<'a> {
         GridBudget {
-            formats: CellFormats::read(data, workbook),
+            formats: CellFormats::read(package, workbook),
             ..GridBudget::default()
         }
     }
@@ -156,10 +157,10 @@ impl GridBudget {
         Ok(range)
     }
 
-    fn grid_of<'a, E: Into<calamine::Error>>(
+    fn grid_of<'c, E: Into<calamine::Error>>(
         &mut self,
         formats: &StyleFormats,
-        mut next_cell: impl FnMut() -> Result<Option<(Cell<DataRef<'a>>, usize)>, E>,
+        mut next_cell: impl FnMut() -> Result<Option<(Cell<DataRef<'c>>, usize)>, E>,
     ) -> Result<Range<Data>, String> {
         let mut cells = Vec::new();
         let (mut first, mut last) = ((u32::MAX, u32::MAX), (0, 0));
@@ -233,31 +234,30 @@ fn without_blank_strings(mut range: Range<Data>) -> Range<Data> {
     range
 }
 
-/// calamine reads an `.xls` whole at open, giving every cell that names a
-/// shared string its own copy of it, so the copies are added up first.
-/// `true` when `data` is a compound file with a workbook stream.
-pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
-    let Ok(mut file) = cfb::CompoundFile::open(Cursor::new(data)) else {
-        return Ok(false);
-    };
+/// The workbook stream of a compound file that has one.
+pub(super) fn workbook_stream(data: &[u8]) -> Option<Vec<u8>> {
+    let mut file = cfb::CompoundFile::open(Cursor::new(data)).ok()?;
     let mut stream = Vec::new();
     let read = ["Workbook", "Book"].iter().any(|name| {
         file.open_stream(name)
             .is_ok_and(|mut s| s.read_to_end(&mut stream).is_ok())
     });
-    if !read {
-        return Ok(false);
-    }
-    let lengths = shared_string_lengths(&stream);
+    read.then_some(stream)
+}
+
+/// calamine reads an `.xls` whole at open, giving every cell that names a
+/// shared string its own copy of it, so the copies are added up first.
+pub(super) fn check_xls(stream: &[u8]) -> Result<(), String> {
+    let lengths = shared_string_lengths(stream);
     let (mut text, mut listed) = (0usize, 0usize);
     let mut formulas = 0usize;
-    let globals = biff(&stream, 0).take_while(|&(id, _)| id != EOF);
+    let globals = biff(stream, 0).take_while(|&(id, _)| id != EOF);
     // Every sheet in the list is read, two that start at one place included.
     for (_, sheet) in globals.filter(|&(id, _)| id == 0x0085) {
         let Some(at) = le32(sheet, 0) else { continue };
         let mut depth = 0usize;
         let mut shared = SharedFormulas::default();
-        for (id, body) in biff(&stream, at) {
+        for (id, body) in biff(stream, at) {
             match id {
                 BOF => depth += 1,
                 EOF if depth <= 1 => break,
@@ -288,7 +288,7 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
             }
             if text > text_budget(listed) {
                 // Counted to the end, so that the message gives the size.
-                let cells = biff(&stream, at).filter(|&(id, _)| id == 0x00FD);
+                let cells = biff(stream, at).filter(|&(id, _)| id == 0x00FD);
                 let whole: usize = cells.filter_map(|(_, b)| lengths.get(le32(b, 6)?)).sum();
                 check_text(whole.max(text), listed)?;
             }
@@ -303,7 +303,7 @@ pub(super) fn check_xls(data: &[u8]) -> Result<bool, String> {
             ));
         }
     }
-    Ok(true)
+    Ok(())
 }
 
 /// A formula stored once for a range of cells: calamine writes it out again
@@ -442,11 +442,8 @@ fn shared_string_lengths(stream: &[u8]) -> Vec<usize> {
 }
 
 /// Refuse an `.ods` whose sheets are too large, before calamine reads them all
-/// at open. Anything that is not an `.ods`, or not readable, is left to it.
-pub(super) fn check_ods(data: &[u8]) -> Result<(), String> {
-    let Ok(mut zip) = zip::ZipArchive::new(Cursor::new(data)) else {
-        return Ok(());
-    };
+/// at open. A zip that is not an `.ods`, or not readable, is left to it.
+pub(super) fn check_ods<R: Read + Seek>(mut zip: zip::ZipArchive<R>) -> Result<(), String> {
     // Only an OpenDocument package has this part at its root.
     let Ok(part) = zip.by_name("content.xml") else {
         return Ok(());

@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{Read, Seek};
 
 use calamine::Data;
 use quick_xml::events::Event;
@@ -31,8 +31,8 @@ pub struct TableInfo {
     pub headers: Vec<String>,
 }
 
-pub(super) fn read_zip_entry(
-    archive: &mut ZipArchive<std::io::Cursor<Vec<u8>>>,
+pub(super) fn read_zip_entry<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
     name: &str,
 ) -> Result<Option<Vec<u8>>, String> {
     match archive.by_name(name) {
@@ -218,10 +218,10 @@ fn split_lines_by_max_chars(
     parts
 }
 
-pub(super) fn read_named_tables_for_sheet(
-    archive: &mut ZipArchive<std::io::Cursor<Vec<u8>>>,
+pub(super) fn read_named_tables_for_sheet<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    part: Option<&str>,
     sheet_index_1based: usize,
-    sheet_name: &str,
 ) -> Result<Vec<TableInfo>, String> {
     // `.xlsx`/`.xlsm`/`.xltx`/`.xltm` name the part `sheetN.xml.rels`; `.xlsb`
     // names it `sheetN.bin.rels`. The referenced table parts are XML either way.
@@ -234,8 +234,7 @@ pub(super) fn read_named_tables_for_sheet(
     // Prefer the workbook relationship: the sheet's position is not its part
     // number, so the ordinal read tables from the wrong sheet on any workbook
     // whose parts are not in sheet order (see `common::resolve_sheet_part`).
-    let resolved = super::common::resolve_sheet_part(archive, sheet_name)
-        .map(|p| super::common::sheet_rels_path(&p));
+    let resolved = part.map(super::common::sheet_rels_path);
     let xml_rels = resolved
         .clone()
         .unwrap_or_else(|| format!("xl/worksheets/_rels/sheet{}.xml.rels", sheet_index_1based));

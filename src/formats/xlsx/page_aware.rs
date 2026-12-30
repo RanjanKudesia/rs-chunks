@@ -128,12 +128,13 @@ fn data_in(
 /// `(first_row, first_col, last_row, last_col)`; a sheet may declare several.
 pub(super) type PrintAreasBySheet = HashMap<usize, Vec<(usize, usize, usize, usize)>>;
 
-pub(super) fn parse_print_areas_for_workbook(data: &[u8]) -> Result<PrintAreasBySheet, String> {
-    let mut archive =
-        match crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data.to_vec()), "") {
-            Ok(a) => a,
-            Err(_) => return Ok(HashMap::new()), // Not a ZIP archive (e.g. XLS) — no print areas
-        };
+pub(super) fn parse_print_areas_for_workbook(
+    package: &super::package::Package,
+) -> Result<PrintAreasBySheet, String> {
+    // Not a ZIP archive (e.g. XLS): no print areas.
+    let Some(mut archive) = package.zip() else {
+        return Ok(HashMap::new());
+    };
 
     let mut workbook_xml = match archive.by_name("xl/workbook.xml") {
         Ok(entry) => entry,
