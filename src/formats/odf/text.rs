@@ -11,7 +11,7 @@ use super::breaks::BreakStyles;
 use super::changes::Changes;
 use super::container::OdfKind;
 use super::extras::{inline_image, read_element};
-use super::lists::{HeadingCount, Lists};
+use super::lists::{outline_numbered, HeadingCount, Lists};
 use super::table::{cell_repeat, cell_span, row_repeat, Merge, TableState};
 use crate::document::{Comment, Revision};
 use crate::formats::md::common::is_list_item_line;
@@ -521,10 +521,8 @@ pub(super) fn walk(
     let mut reader = XmlReader::from_str(content_xml);
     reader.config_mut().trim_text(false);
     let mut w = Walker::new();
-    if ["<text:list ", "<text:list>", "<text:h "]
-        .iter()
-        .any(|tag| content_xml.contains(tag))
-    {
+    let listed = content_xml.contains("<text:list ") || content_xml.contains("<text:list>");
+    if listed || content_xml.contains("<text:h ") && outline_numbered(styles_xml) {
         w.lists.read(styles_xml);
     }
     let paged = kind == OdfKind::Text;
