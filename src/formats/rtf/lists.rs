@@ -15,14 +15,14 @@ pub fn marker_for(listtext: &str) -> (String, Option<String>) {
         Some(m) => format!("{m} "),
         None => "- ".to_string(),
     };
-    let number = crate::list_number::printed(t)
+    let number = painted_number(listtext)
         .filter(|_| crate::formats::md::common::is_list_item_line(&format!("{prefix}x")));
-    (prefix, number.map(str::to_string))
+    (prefix, number)
 }
 
-/// The number `\listtext` painted for a heading, `None` for a bullet: a single
+/// The number `\listtext` painted, `None` for a bullet: a single
 /// glyph, or a letter without its punctuation.
-pub fn heading_number(listtext: &str) -> Option<String> {
+pub fn painted_number(listtext: &str) -> Option<String> {
     let t = crate::list_number::own_text(listtext);
     let t = t.trim_matches(|c: char| c.is_whitespace() || c == '\u{00A0}');
     let words = t.chars().nth(1).is_some() && t.chars().any(char::is_alphanumeric);

@@ -268,9 +268,9 @@ struct File {
     /// The body.
     loaded: Loaded,
     /// What the chunk modes read where list numbers make it differ.
-    marked: Option<Loaded>,
-    /// The same with heading numbers written out, where it has any.
-    written: Option<Loaded>,
+    chunked: Option<Loaded>,
+    /// The markdown with those numbers marked, for the JSON to take out.
+    marked: Option<String>,
     changes: At<crate::document::Revision>,
     comments: At<Comment>,
     /// A presentation's pictures, slide by slide.
@@ -285,17 +285,20 @@ struct File {
 
 impl File {
     fn chunked(&self) -> &Loaded {
-        let marked = self.written.as_ref().or(self.marked.as_ref());
-        marked.unwrap_or(&self.loaded)
+        self.chunked.as_ref().unwrap_or(&self.loaded)
     }
 
     /// The document's blocks, with their pages.
     fn document(&self) -> Document {
-        let mut doc = crate::formats::pipeline_json::document(
-            "odt",
-            self.marked.as_ref().unwrap_or(&self.loaded),
-            &[],
-        );
+        let marked = self.marked.as_ref().map(|markdown| Loaded {
+            markdown: markdown.clone(),
+            images: Default::default(),
+            metadata: self.loaded.metadata.clone(),
+            records: None,
+            ids: Default::default(),
+        });
+        let loaded = marked.as_ref().unwrap_or(&self.loaded);
+        let mut doc = crate::formats::pipeline_json::document("odt", loaded, &[]);
         crate::formats::pipeline_json::unmark(&mut doc);
         let (breaks, end) = &self.breaks;
         crate::formats::pipeline_json::set_pages(&mut doc, &self.loaded.markdown, breaks, *end);
@@ -362,25 +365,12 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
             "source_type": "odp", "title": title, "creator": creator, "slide_count": slide_count,
         }),
     };
-    let marked = found.marked.map(|markdown| Loaded {
-        markdown,
+    let chunked = found.marked.as_deref().map(|markdown| Loaded {
+        markdown: crate::list_number::show_headings(markdown).into_owned(),
         images: container.images.clone(),
         metadata: metadata.clone(),
         records: None,
         ids: Default::default(),
-    });
-    let written = marked.as_ref().and_then(|m| {
-        let std::borrow::Cow::Owned(markdown) = crate::list_number::show_headings(&m.markdown)
-        else {
-            return None;
-        };
-        Some(Loaded {
-            markdown,
-            images: m.images.clone(),
-            metadata: m.metadata.clone(),
-            records: None,
-            ids: Default::default(),
-        })
     });
     let loaded = Loaded {
         markdown,
@@ -397,8 +387,8 @@ fn load_tracked(bytes: &[u8], filename: &str) -> Result<File> {
     };
     Ok(File {
         loaded,
-        marked,
-        written,
+        chunked,
+        marked: found.marked,
         changes,
         comments: found.comments,
         shown: found.shown,

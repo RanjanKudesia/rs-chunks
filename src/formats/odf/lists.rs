@@ -26,6 +26,10 @@ struct Level {
     display: usize,
     /// `aa`, `bb` rather than `aa`, `ab`.
     sync: bool,
+    /// `Section %1%.%2%`: the whole number, in place of the affixes.
+    template: Option<String>,
+    /// Letters and Roman numerals show as digits.
+    legal: bool,
 }
 
 impl Level {
@@ -39,7 +43,13 @@ impl Level {
             "A" => letter.to_ascii_uppercase(),
             "i" => roman(n),
             "I" => roman(n).to_ascii_uppercase(),
-            _ => return None,
+            // `01, 02, 03, ...`
+            f => {
+                let first = f.split(',').next().unwrap_or_default();
+                let zeros = first.strip_suffix('1')?;
+                let padded = (1..=4).contains(&zeros.len()) && zeros.bytes().all(|b| b == b'0');
+                padded.then(|| format!("{n:0width$}", width = first.len()))?
+            }
         })
     }
 }
@@ -150,6 +160,9 @@ impl Lists {
                     start: start_value(e).unwrap_or(1),
                     display: display.unwrap_or(1),
                     sync: attr(e, b"style:num-letter-sync").is_some_and(|v| v == "true"),
+                    template: attr(e, b"style:num-list-format")
+                        .filter(|t| t.len() <= MAX_NUMBER_BYTES),
+                    legal: attr(e, b"loext:is-legal").is_some_and(|v| v == "true"),
                 });
             }
             _ => {}
@@ -268,14 +281,28 @@ impl Lists {
 
 fn marker(levels: &[Option<Level>], level: &Level, at: usize, counts: &Counts) -> Option<String> {
     level.count(1)?;
-    let from = (at + 1).saturating_sub(level.display.max(1));
-    let parts: Vec<String> = (from..=at)
-        .filter_map(|k| {
-            let shown = levels[k].as_ref()?;
-            shown.count(counts[k].unwrap_or(shown.start))
-        })
-        .collect();
-    let mut marker = format!("{}{}{}", level.prefix, parts.join("."), level.suffix);
+    let shown = |k: usize| {
+        let shown = levels[k].as_ref()?;
+        let n = counts[k].unwrap_or(shown.start);
+        match level.legal && !shown.format.starts_with('0') {
+            true => Some(n.to_string()),
+            false => shown.count(n),
+        }
+    };
+    let mut marker = match &level.template {
+        Some(template) => (0..=at).fold(template.clone(), |out, k| {
+            let place = format!("%{}%", k + 1);
+            match out.contains(&place) {
+                true => out.replace(&place, &shown(k).unwrap_or_default()),
+                false => out,
+            }
+        }),
+        None => {
+            let from = (at + 1).saturating_sub(level.display.max(1));
+            let parts: Vec<String> = (from..=at).filter_map(shown).collect();
+            format!("{}{}{}", level.prefix, parts.join("."), level.suffix)
+        }
+    };
     marker = crate::list_number::own_text(&marker).replace(['\n', '\r'], "");
     let mut end = marker.len().min(MAX_NUMBER_BYTES);
     while !marker.is_char_boundary(end) {

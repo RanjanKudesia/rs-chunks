@@ -288,3 +288,28 @@ fn hostile_heading_counts() {
     assert!(md.ends_with("# 4294967295 x"));
     assert!(start.elapsed().as_secs() < 30);
 }
+
+/// As LibreOffice saves `Article I.`, `Section 1.01`, and `1-a`.
+#[test]
+fn a_number_written_by_its_template() {
+    let styles = outline(&[
+        ("I", "loext:num-list-format=\"Article %1%.\" style:num-prefix=\"Article \" style:num-suffix=\".\""),
+        ("01, 02, 03, ...", "loext:is-legal=\"true\" loext:num-list-format=\"Section %1%.%2%\" text:display-levels=\"2\""),
+        ("a", "loext:num-list-format=\"%2%-%3%\" text:display-levels=\"2\""),
+    ]);
+    let body = h(1, "", "Scope") + &h(2, "", "Terms") + &h(2, "", "Fees") + &h(3, "", "Late");
+    let data = odf(&styles, "", &body, "text");
+    let want = [
+        "Article I. Scope",
+        "Section 1.01 Terms",
+        "Section 1.02 Fees",
+        "02-a Late",
+    ];
+    check(&data, "a.odt", &want);
+}
+
+#[test]
+fn rtf_items_keep_a_mixed_number() {
+    let data = rtf("{\\listtext\\pard\\plain D.1\\tab}\\ilvl1\\ls1 Fees\\par{\\listtext\\pard\\plain D.2\\tab}\\ilvl1\\ls1 Terms\\par");
+    check(&data, "a.rtf", &["D.1 Fees", "D.2 Terms"]);
+}
