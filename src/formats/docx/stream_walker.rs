@@ -1,6 +1,6 @@
 //! The canonical streaming walker over `word/document.xml`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufReader, Read};
 
 use quick_xml::events::Event;
@@ -1574,6 +1574,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         // "ListBullet") as list items even when <w:numPr> is absent.
                         let style_ref = ps.style.as_deref().unwrap_or("");
                         let is_list = ps.is_list || is_list_style(style_ref);
+                        // A commented range names its comment twice: where it
+                        // starts and at its reference.
+                        let mut seen = HashSet::new();
+                        ps.comments.retain(|id| seen.insert(id.clone()));
                         let mut first_rich = RICH.then(|| {
                             Box::new(Rich {
                                 spans: coalesce(std::mem::take(&mut ps.spans)),

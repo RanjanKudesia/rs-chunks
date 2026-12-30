@@ -53,6 +53,9 @@ fn comment_replies_thread_to_their_parent() {
     assert_eq!(c[1]["resolved"], true);
     assert!(c[0].get("parent").is_none());
     assert_eq!(c[2]["blocks"], serde_json::json!([1]));
+    // Each comment once, though the file marks both its range and its reference.
+    assert_eq!(d["blocks"][0]["comments"], serde_json::json!(["1", "2"]));
+    assert_eq!(d["blocks"][1]["comments"], serde_json::json!(["3"]));
 }
 
 #[test]
