@@ -7,6 +7,8 @@
 //! `get_markdown` is dumped because chunks alone were not enough: there
 //! was a whole public API corrupting text while this harness stayed at 0
 //! mismatches, because it never looked at markdown.
+//!
+//! `PARITY_EXTS=doc,ppt` limits the run to those extensions.
 
 use std::path::PathBuf;
 
@@ -62,6 +64,7 @@ fn main() {
     let mut files = Vec::new();
     walk(&root, &mut files);
     files.sort();
+    let only = std::env::var("PARITY_EXTS").ok();
 
     for path in files {
         let ext = path
@@ -69,6 +72,12 @@ fn main() {
             .and_then(|e| e.to_str())
             .map(|e| e.to_ascii_lowercase())
             .unwrap_or_default();
+        if only
+            .as_ref()
+            .is_some_and(|o| !o.split(',').any(|e| e == ext))
+        {
+            continue;
+        }
         let modes: &[&str] = if PROSE_EXTS.contains(&ext.as_str()) {
             PROSE_MODES
         } else if DELIM_EXTS.contains(&ext.as_str()) {

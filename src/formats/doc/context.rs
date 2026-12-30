@@ -6,8 +6,10 @@
 //! looking it up would turn to. Section breadcrumbs, list depth and table shape
 //! are all resolved the same way.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
+use crate::list_number::{mark, own_text};
 use crate::shared::{widen, PageSpan};
 
 use super::tables::TableShape;
@@ -61,7 +63,8 @@ impl SectionTracker {
         while self.stack.last().map(|(l, _)| *l >= level).unwrap_or(false) {
             self.stack.pop();
         }
-        self.stack.push((level, content.to_string()));
+        let heading = crate::list_number::line(p.number.as_deref(), content);
+        self.stack.push((level, heading));
     }
 
     fn context_for(&self, p: &DocParagraph) -> ChunkContext {
@@ -89,13 +92,14 @@ pub(crate) struct Positioned {
 /// The `json_id` of text no block holds (speaker notes).
 pub(crate) const NO_BLOCK: usize = usize::MAX;
 
-/// Walk the paragraph list once, resolving each paragraph's position.
+/// Walk the paragraph list once, resolving each paragraph's position. Numbers
+/// are marked in the content; the builders write them out (`builders::number`).
 pub(crate) fn position(paragraphs: Vec<DocParagraph>) -> Vec<Positioned> {
     let mut tracker = SectionTracker::default();
     let (mut next, mut list) = (0usize, None);
     paragraphs
         .into_iter()
-        .map(|paragraph| {
+        .map(|mut paragraph| {
             tracker.observe(&paragraph);
             let context = tracker.context_for(&paragraph);
             let json_id = if paragraph.notes {
@@ -113,6 +117,14 @@ pub(crate) fn position(paragraphs: Vec<DocParagraph>) -> Vec<Positioned> {
                 next += 1;
                 next - 1
             };
+            if let Cow::Owned(own) = own_text(&paragraph.content) {
+                paragraph.content = own;
+            }
+            if let Some(number) = paragraph.number.as_deref() {
+                if !paragraph.content.trim().is_empty() {
+                    paragraph.content = mark(number, paragraph.content.trim());
+                }
+            }
             Positioned {
                 json_id: paragraph.block.unwrap_or(json_id),
                 paragraph,

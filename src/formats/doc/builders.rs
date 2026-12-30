@@ -5,6 +5,8 @@
 //! paragraph it *starts* on; the aggregating builders record the position where
 //! their accumulation began rather than where it flushed.
 
+use std::borrow::Cow;
+
 use super::context::{context_of, position, ChunkContext, Positioned};
 use super::text_extractor::{DocParagraph, ParagraphType};
 use crate::shared::{cap_parts, cut_ranges, split_at_sentences, STOPWORDS};
@@ -96,8 +98,12 @@ fn content_type_for_paragraph(t: &ParagraphType, short: bool) -> &'static str {
     }
 }
 
+/// Number the chunks, and write out the list and heading numbers in them.
 fn number(records: &mut [ChunkRecord]) {
     for (i, ch) in records.iter_mut().enumerate() {
+        if let Cow::Owned(shown) = crate::list_number::shown(&ch.content) {
+            ch.content = shown;
+        }
         ch.chunk_index = i;
     }
 }
@@ -403,13 +409,14 @@ pub(crate) fn build_semantic_chunks(paragraphs: Vec<DocParagraph>) -> Vec<ChunkR
     for item in filtered {
         let p = &item.paragraph;
         let text = p.content.trim();
-        let keys = keyword_set(text);
+        let words = crate::list_number::unnumbered(text);
+        let keys = keyword_set(&words);
 
         let is_heading = matches!(p.paragraph_type, ParagraphType::Heading(_));
         let overlaps =
             !current_keywords.is_empty() && current_keywords.intersection(&keys).next().is_some();
         let starts_reference = {
-            let lower = text.to_ascii_lowercase();
+            let lower = words.to_ascii_lowercase();
             ["this ", "it ", "they ", "these ", "that ", "those "]
                 .iter()
                 .any(|x| lower.starts_with(x))

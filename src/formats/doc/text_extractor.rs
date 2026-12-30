@@ -31,6 +31,9 @@ pub struct DocParagraph {
     pub page_index: Option<usize>,
     /// 0-based list nesting depth, from `sprmPIlvl`. Set only on a `ListItem`.
     pub list_level: Option<u8>,
+    /// The number of a list item or heading as the document shows it (`1.`,
+    /// `b)`, `2.1`), which `content` does not hold. `None` for a bullet.
+    pub number: Option<String>,
     /// The block of a JSON document this paragraph was rebuilt from; `None`
     /// from a file, whose ids follow from the order (`context::position`).
     pub block: Option<usize>,
@@ -82,6 +85,7 @@ impl DocParagraph {
             heading_level,
             page_index,
             list_level: None,
+            number: None,
             block: None,
             table: None,
             table_rows: None,
@@ -259,6 +263,7 @@ pub fn extract_paragraphs_indexed(
                         heading_level: None,
                         page_index: declares_pages.then_some(page_index),
                         list_level: None,
+                        number: None,
                         block: None,
                         table: Some(shape),
                         table_rows: Some(table.rows.clone()),
@@ -375,6 +380,7 @@ fn classify_paragraph(
         heading_level,
         page_index: None,
         list_level,
+        number: None,
         block: None,
         table: None,
         table_rows: None,

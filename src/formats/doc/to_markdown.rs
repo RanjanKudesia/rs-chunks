@@ -3,14 +3,21 @@ use std::borrow::Cow;
 use super::notes;
 use super::tables::DocTable;
 use super::text_extractor::{DocParagraph, ParagraphType, NOTES_LABEL};
-use crate::formats::md::inline::escape_block_start;
+use crate::formats::md::inline::{escape_block_start, literal};
+use crate::formats::md::list::{writable, MarkerValues, MdList};
+use crate::list_number::line;
 
 /// Render a paragraph list to Markdown. Shared by `.doc` and `.ppt`, both of
 /// which produce `Vec<DocParagraph>`.
 pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> String {
     let mut rendered: Vec<String> = Vec::new();
+    let mut list = MdList::default();
+    let mut values = MarkerValues::default();
 
     for p in paragraphs {
+        if p.paragraph_type != ParagraphType::ListItem {
+            list.clear();
+        }
         if p.notes {
             let text = p.content.trim_start_matches(NOTES_LABEL);
             rendered.push(format!("> **Notes:** {}", text.replace('\n', " ")));
@@ -39,6 +46,8 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
                 if content.is_empty() {
                     continue;
                 }
+                let number = p.number.as_deref().map(literal);
+                let content = line(number.as_deref(), content);
                 let line = match level {
                     1 => format!("# {content}"),
                     2 | 3 => format!("## {content}"),
@@ -51,11 +60,12 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
                 if content.is_empty() {
                     continue;
                 }
-                // Two spaces per level is the Markdown convention the shared
-                // list parser reads back, so nesting survives a round trip
-                // (the md engine follows the same rule).
-                let indent = "  ".repeat(p.list_level.unwrap_or(0) as usize);
-                rendered.push(format!("{indent}- {}", escape_block_start(content)));
+                let level = p.list_level.unwrap_or(0);
+                let number = p.number.as_deref();
+                let value = number.and_then(|n| values.read(level, n));
+                let text = escape_block_start(content);
+                let line = list.line(0, level, number.is_some(), value.filter(writable), &text);
+                rendered.push(line.trim_end().to_string());
             }
             ParagraphType::Table => {
                 // The content is already a Markdown pipe table — the extractor

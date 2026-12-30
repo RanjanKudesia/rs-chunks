@@ -94,11 +94,12 @@ pub(crate) fn document(
                 let item = ListItem {
                     level,
                     text: p.content.clone(),
-                    marker: None,
+                    marker: p.number.clone(),
                     spans: hidden_span(p),
                     common: common(None),
                 };
-                if let Some(Block::List { items, .. }) = out.last_mut() {
+                if let Some(Block::List { items, ordered, .. }) = out.last_mut() {
+                    *ordered |= item.marker.is_some();
                     items.push(item);
                 }
             }
@@ -110,7 +111,7 @@ pub(crate) fn document(
                     level: *l as u32,
                     text: p.content.clone(),
                     spans: hidden_span(p),
-                    numbering: None,
+                    numbering: p.number.clone(),
                 });
             }
             ParagraphType::Table => {
@@ -384,8 +385,13 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
         };
         match b {
             Block::Heading {
-                level, text, spans, ..
+                level,
+                text,
+                spans,
+                numbering,
+                ..
             } => out.push(DocParagraph {
+                number: numbering.clone(),
                 hidden: spans.iter().any(|s| s.hidden),
                 ..para(
                     text.clone(),
@@ -397,7 +403,7 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
                 ..para(text.clone(), ParagraphType::Normal)
             }),
             Block::PageBreak { .. } => out.push(para(String::new(), ParagraphType::PageBreak)),
-            Block::List { items, .. } => {
+            Block::List { items, ordered, .. } => {
                 for it in items {
                     let page_index = if ppt {
                         it.common.location.slide
@@ -409,6 +415,7 @@ pub(crate) fn paragraphs(doc: &Document) -> (Vec<DocParagraph>, Option<usize>, S
                         DocParagraph::plain(it.text.clone(), ParagraphType::ListItem, page_index);
                     p.block = Some(c.id);
                     p.list_level = Some(it.level.min(u8::MAX as u32) as u8);
+                    p.number = it.marker.clone().filter(|_| *ordered);
                     p.hidden = it.spans.iter().any(|s| s.hidden);
                     p.marks = marks_of(&it.common, &index);
                     out.push(p);
