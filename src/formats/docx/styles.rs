@@ -20,8 +20,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Seek};
 
-use quick_xml::events::Event;
-use quick_xml::Reader;
+use quick_xml::events::BytesStart;
 use zip::ZipArchive;
 
 #[derive(Debug, Default, Clone)]
@@ -46,14 +45,14 @@ pub(super) struct Styles(
 /// can make one circular.
 const MAX_CHAIN: usize = 16;
 
-fn val(e: &quick_xml::events::BytesStart<'_>) -> Option<String> {
+fn val(e: &BytesStart<'_>) -> Option<String> {
     e.attributes().flatten().find_map(|a| {
         let k = a.key.as_ref();
         (k == b"w:val" || k == b"val").then(|| crate::entities::decode_attr(&a))
     })
 }
 
-fn attr(e: &quick_xml::events::BytesStart<'_>, name: &[u8]) -> Option<String> {
+fn attr(e: &BytesStart<'_>, name: &[u8]) -> Option<String> {
     e.attributes().flatten().find_map(|a| {
         let k = a.key.as_ref();
         let local = k.rsplit(|b| *b == b':').next().unwrap_or(k);
@@ -91,25 +90,129 @@ pub(super) fn list_style_depth(name: &str) -> Option<u8> {
     (2..=9).contains(&d).then_some(d - 1)
 }
 
+/// The tags of `xml` that say something in `styles.xml`.
+struct Tag<'a> {
+    local: &'a [u8],
+    /// The text between the brackets, without the slashes.
+    text: &'a str,
+    name_len: usize,
+    is_end: bool,
+    empty: bool,
+}
+
+/// `styles.xml` is mostly tags that say nothing here, so those are only stepped
+/// over, from one `<` to the next (XML allows none inside a tag): a full XML
+/// reader was most of the time of a small document. Names are not checked
+/// against each other, and it stops where a tag that counts never ends.
+fn tags(xml: &str) -> impl Iterator<Item = Tag<'_>> {
+    let b = xml.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || loop {
+        let open = at + memchr::memchr(b'<', &b[at..])?;
+        let rest = &b[open + 1..];
+        // A comment, CDATA section or instruction may hold what looks like tags.
+        let skip = |from: usize, end: &str| {
+            memchr::memmem::find(rest.get(from..)?, end.as_bytes()).map(|i| from + i + end.len())
+        };
+        let skipped = match rest.first()? {
+            b'?' => Some(skip(1, "?>")?),
+            b'!' if rest.starts_with(b"!--") => Some(skip(3, "-->")?),
+            b'!' if rest.starts_with(b"![CDATA[") => Some(skip(8, "]]>")?),
+            // A DOCTYPE, with its own declarations inside.
+            b'!' => {
+                let mut depth = 0usize;
+                let end = memchr::memchr2_iter(b'<', b'>', rest).find(|&i| {
+                    if rest[i] == b'<' {
+                        depth += 1;
+                        false
+                    } else if depth == 0 {
+                        true
+                    } else {
+                        depth -= 1;
+                        false
+                    }
+                })?;
+                Some(end + 1)
+            }
+            _ => None,
+        };
+        if let Some(n) = skipped {
+            at = open + 1 + n;
+            continue;
+        }
+        at = open + 1;
+        let is_end = rest.first() == Some(&b'/');
+        let start = usize::from(is_end);
+        let (mut name_end, mut local) = (start, start);
+        while let Some(&c) = rest.get(name_end) {
+            match c {
+                b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>' | b'<' => break,
+                b':' if local == start => local = name_end + 1,
+                _ => {}
+            }
+            name_end += 1;
+        }
+        let local = &rest[local..name_end];
+        if !matches!(
+            local,
+            b"style"
+                | b"name"
+                | b"basedOn"
+                | b"outlineLvl"
+                | b"vanish"
+                | b"numId"
+                | b"ilvl"
+                | b"rPrDefault"
+                | b"tblStylePr"
+        ) {
+            continue;
+        }
+        // The closing bracket, past any inside a quoted value.
+        let mut quote = 0;
+        let end = name_end
+            + rest[name_end..].iter().position(|&c| {
+                if quote != 0 {
+                    if c == quote {
+                        quote = 0;
+                    }
+                } else if c == b'"' || c == b'\'' {
+                    quote = c;
+                }
+                quote == 0 && c == b'>'
+            })?;
+        at = open + end + 2;
+        let text = &xml[open + 1 + start..open + 1 + end];
+        let empty = !is_end && text.ends_with('/');
+        return Some(Tag {
+            local,
+            text: &text[..text.len() - usize::from(empty)],
+            name_len: name_end - start,
+            is_end,
+            empty,
+        });
+    })
+}
+
 impl Styles {
     pub(super) fn parse(xml: &str) -> Styles {
-        let mut reader = Reader::from_str(xml);
         let mut map = HashMap::new();
         let mut cur: Option<(String, StyleDef)> = None;
         let (mut num_id, mut ilvl) = (None::<u32>, 0u8);
         // A table style's formatting for some rows only is not the style's.
         let (mut in_default, mut in_part, mut default_vanish) = (false, false, false);
-        loop {
-            let ev = reader.read_event();
-            let (e, is_end) = match &ev {
-                Ok(Event::Start(e)) | Ok(Event::Empty(e)) => (Some(e.clone()), false),
-                Ok(Event::End(e)) => {
-                    match e.local_name().as_ref() {
-                        b"rPrDefault" => in_default = false,
-                        b"tblStylePr" => in_part = false,
-                        _ => {}
-                    }
-                    if e.local_name().as_ref() == b"style" {
+        for Tag {
+            local,
+            text,
+            name_len,
+            is_end,
+            empty,
+        } in tags(xml)
+        {
+            if is_end {
+                match local {
+                    b"rPrDefault" => in_default = false,
+                    b"tblStylePr" => in_part = false,
+                    b"style" => {
                         if let Some((id, mut def)) = cur.take() {
                             // numId 0 is the spec's explicit "no numbering".
                             def.numbering = num_id.filter(|n| *n != 0).map(|n| (n, ilvl));
@@ -118,48 +221,45 @@ impl Styles {
                         num_id = None;
                         ilvl = 0;
                     }
-                    (None, true)
+                    _ => {}
                 }
-                Ok(Event::Eof) | Err(_) => break,
-                _ => (None, false),
-            };
-            let (Some(e), false) = (e, is_end) else {
                 continue;
-            };
-            let open = matches!(ev, Ok(Event::Start(_)));
-            match e.local_name().as_ref() {
-                b"rPrDefault" => in_default = open,
-                b"tblStylePr" => in_part = open,
-                b"vanish" if in_default => default_vanish = on_off(val(&e).as_deref()),
+            }
+            // Attributes are read for these tags only.
+            let e = || BytesStart::from_content(text, name_len);
+            match local {
+                b"rPrDefault" => in_default = !empty,
+                b"tblStylePr" => in_part = !empty,
+                b"vanish" if in_default => default_vanish = on_off(val(&e()).as_deref()),
                 b"vanish" if in_part => {}
                 b"style" => {
-                    if let Some(id) = attr(&e, b"styleId") {
+                    if let Some(id) = attr(&e(), b"styleId") {
                         cur = Some((id, StyleDef::default()));
                     }
                 }
                 b"name" => {
                     if let Some((_, d)) = cur.as_mut() {
-                        d.name = val(&e);
+                        d.name = val(&e());
                     }
                 }
                 b"basedOn" => {
                     if let Some((_, d)) = cur.as_mut() {
-                        d.based_on = val(&e);
+                        d.based_on = val(&e());
                     }
                 }
                 b"outlineLvl" => {
                     if let Some((_, d)) = cur.as_mut() {
-                        d.outline = val(&e).and_then(|v| v.trim().parse().ok());
+                        d.outline = val(&e()).and_then(|v| v.trim().parse().ok());
                     }
                 }
                 b"vanish" => {
                     if let Some((_, d)) = cur.as_mut() {
-                        d.vanish = Some(on_off(val(&e).as_deref()));
+                        d.vanish = Some(on_off(val(&e()).as_deref()));
                     }
                 }
-                b"numId" if cur.is_some() => num_id = val(&e).and_then(|v| v.trim().parse().ok()),
+                b"numId" if cur.is_some() => num_id = val(&e()).and_then(|v| v.trim().parse().ok()),
                 b"ilvl" if cur.is_some() => {
-                    ilvl = val(&e).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
+                    ilvl = val(&e()).and_then(|v| v.trim().parse().ok()).unwrap_or(0)
                 }
                 _ => {}
             }
@@ -232,8 +332,10 @@ pub(super) fn read<R: Read + Seek>(
     let Ok(f) = archive.by_name(parts.get("styles", "word/styles.xml")) else {
         return Styles::default();
     };
-    let mut xml = String::new();
-    if f.take(10 * 1024 * 1024).read_to_string(&mut xml).is_err() {
+    const MAX: u64 = 10 * 1024 * 1024;
+    // The listed size only saves regrowing, and never beyond the limit.
+    let mut xml = String::with_capacity(f.size().min(MAX) as usize);
+    if f.take(MAX).read_to_string(&mut xml).is_err() {
         return Styles::default();
     }
     Styles::parse(&xml)
@@ -245,6 +347,56 @@ mod tests {
 
     fn styles(xml: &str) -> Styles {
         Styles::parse(&format!(r#"<w:styles xmlns:w="w">{xml}</w:styles>"#))
+    }
+
+    /// `(name, outline, numbering, vanish)`.
+    type Read = (Option<String>, Option<u32>, Option<(u32, u8)>, Option<bool>);
+
+    /// What was read of style `A`.
+    fn a(xml: &str) -> Read {
+        let d = styles(xml).0.remove("A").expect("style A");
+        (d.name, d.outline, d.numbering, d.vanish)
+    }
+
+    #[test]
+    fn tags_in_comments_cdata_and_instructions_are_not_read() {
+        let got = a(r#"<!DOCTYPE x [<!ENTITY e "v">]>
+            <w:style w:styleId="A"><w:name w:val="n"/><!-- > </w:style> <w:vanish/> -->
+            <![CDATA[<w:vanish/></w:style>]]><?pi <w:vanish/> ?></w:style >"#);
+        assert_eq!(got, (Some("n".into()), None, None, None));
+    }
+
+    #[test]
+    fn prefixes_quotes_entities_and_spacing() {
+        let got = a("<style x:styleId='A' y='>'><x:name a=\"/>\" x:other='1'\n\tw:val='a &gt; b>&#x41;'/>\
+                     <outlineLvl val=\"2\" /><numId w:val = \"4\"/><ilvl w:val='1'></ilvl><q:vanish\n/></style\n>");
+        assert_eq!(
+            got,
+            (Some("a > b>A".into()), Some(2), Some((4, 1)), Some(true))
+        );
+    }
+
+    #[test]
+    fn a_self_closing_tag_opens_nothing() {
+        let s = styles(
+            r#"<w:rPrDefault /><w:vanish/><w:style w:styleId="A"><w:tblStylePr/><w:vanish/></w:style>"#,
+        );
+        assert!(!s.default_vanish());
+        assert_eq!(s.vanish("A"), Some(true));
+        let s = styles(
+            r#"<w:rPrDefault><w:vanish/></w:rPrDefault><w:style w:styleId="A"><w:tblStylePr><w:vanish/></w:tblStylePr></w:style>"#,
+        );
+        assert!(s.default_vanish());
+        assert_eq!(s.vanish("A"), None);
+    }
+
+    #[test]
+    fn a_file_cut_anywhere_keeps_only_closed_styles() {
+        let xml = r#"<w:style w:styleId="A"><!--c--><![CDATA[d]]><w:name w:val="é'>"/></w:style>"#;
+        for cut in (0..xml.len()).filter(|&i| xml.is_char_boundary(i)) {
+            assert_eq!(Styles::parse(&xml[..cut]).name("A"), None, "{cut}");
+        }
+        assert_eq!(Styles::parse(xml).name("A"), Some("é'>"));
     }
 
     #[test]

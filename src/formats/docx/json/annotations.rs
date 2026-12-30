@@ -10,7 +10,7 @@ use zip::ZipArchive;
 use crate::document::{Comment, Note};
 
 use super::super::docx_aux::{
-    extract_notes_map, extract_text_from_xml, first_tag_attr, hidden_notes, holds_hidden,
+    extract_notes_map, extract_text_from_xml, find_tag, first_tag_attr, hidden_notes, holds_hidden,
     read_zip_entry,
 };
 use super::super::images_rels::Parts;
@@ -57,12 +57,11 @@ pub(super) fn read_notes<R: Read + Seek>(
 fn comment_blocks(xml: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut cursor = 0;
-    while let Some(rel) = xml[cursor..].find("<w:comment ") {
-        let start = cursor + rel;
-        let Some(len) = xml[start..].find("</w:comment>") else {
+    while let Some(start) = find_tag(xml, cursor, "<w:comment ") {
+        let Some(close) = find_tag(xml, start, "</w:comment>") else {
             break;
         };
-        let end = start + len + "</w:comment>".len();
+        let end = close + "</w:comment>".len();
         out.push(&xml[start..end]);
         cursor = end;
     }
@@ -73,7 +72,8 @@ fn comment_blocks(xml: &str) -> Vec<&str> {
 /// its thread records by that id — not by the comment's own `w:id`, which is a
 /// separate numbering space. Matching the two finds nothing, silently.
 fn last_para_id(block: &str) -> Option<String> {
-    let at = block.rfind("<w:p ")?;
+    let at = memchr::memrchr_iter(b'<', block.as_bytes())
+        .find(|&i| block.as_bytes()[i..].starts_with(b"<w:p "))?;
     first_tag_attr(&block[at..], "w14:paraId")
 }
 
