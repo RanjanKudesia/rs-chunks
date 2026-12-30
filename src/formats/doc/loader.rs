@@ -7,12 +7,14 @@
 //! they belong to.
 
 use super::fib::Fib;
+use super::lists;
 use super::notes;
 use super::paragraph_props::{index_by_paragraph, ParagraphProp};
 use super::piece_table::{self, Piece, ReconstructedText};
 use super::stylesheet::StyleSheet;
 use super::text_extractor::{self, DocParagraph, ParagraphType};
 use super::{cfb_reader, fib, stylesheet};
+use crate::formats::docx::numbering::Numbering;
 
 /// One story's reconstructed text alongside the properties of its paragraphs.
 pub(super) struct Story {
@@ -27,6 +29,7 @@ pub(super) struct ParsedDoc {
     pub table: Vec<u8>,
     pub fib: Fib,
     pub stylesheet: StyleSheet,
+    pub lists: Numbering,
     pub props: Vec<ParagraphProp>,
     /// Byte ranges of tracked deleted text.
     deleted: Vec<(u32, u32)>,
@@ -57,7 +60,9 @@ impl ParsedDoc {
             fib.fc_plcf_bte_chpx,
             fib.lcb_plcf_bte_chpx,
         );
+        let lists = lists::parse(&table, fib.plf_lst, fib.plf_lfo);
         Ok(ParsedDoc {
+            lists,
             deleted,
             word_doc,
             table,
@@ -96,6 +101,7 @@ impl ParsedDoc {
             &story.text,
             &story.props,
             &self.stylesheet,
+            &self.lists,
         ))
     }
 
@@ -159,8 +165,12 @@ impl ParsedDoc {
             let Ok((story, _)) = self.story(from, to as i32, &definitions) else {
                 continue;
             };
-            let extracted =
-                text_extractor::extract_paragraphs(&story.text, &story.props, &self.stylesheet);
+            let extracted = text_extractor::extract_paragraphs(
+                &story.text,
+                &story.props,
+                &self.stylesheet,
+                &self.lists,
+            );
             let has_content = extracted.iter().any(|p| !p.content.trim().is_empty());
             if !has_content {
                 continue;

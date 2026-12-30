@@ -13,7 +13,7 @@ mod json;
 mod lower;
 pub(crate) mod lower_table;
 mod notes;
-mod numbering;
+pub(crate) mod numbering;
 mod page_aware;
 mod page_estimate;
 mod page_keys;

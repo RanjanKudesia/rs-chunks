@@ -1,3 +1,5 @@
+use super::paragraph_props::{parse_grpprl, ParagraphProp};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StyleKind {
     Normal,
@@ -6,13 +8,44 @@ pub enum StyleKind {
     Unknown,
 }
 
+/// What a paragraph style says about lists, and the style it is based on.
+#[derive(Debug, Clone, Default)]
+pub struct StyleList {
+    base: u16,
+    ilfo: Option<u16>,
+    ilvl: Option<u8>,
+}
+
 pub struct StyleSheet {
     pub styles: Vec<StyleKind>,
+    /// Parallel to `styles`.
+    pub lists: Vec<StyleList>,
 }
 
 impl StyleSheet {
     pub fn kind(&self, istd: usize) -> StyleKind {
         self.styles.get(istd).cloned().unwrap_or(StyleKind::Unknown)
+    }
+
+    /// A paragraph's `(ilfo, ilvl)`: its own, else its style's, else that
+    /// style's bases'. Without a `PAPX` its style is the first one.
+    pub(super) fn list_of(&self, prop: Option<&ParagraphProp>) -> (u16, u8) {
+        let mut ilfo = prop.and_then(|p| p.ilfo);
+        let mut ilvl = prop.and_then(|p| p.ilvl);
+        let mut istd = prop.map_or(0, |p| p.istd);
+        // Bases may form a cycle; Word's own chains are far shorter.
+        for _ in 0..64 {
+            let Some(style) = self.lists.get(usize::from(istd)) else {
+                break;
+            };
+            ilfo = ilfo.or(style.ilfo);
+            ilvl = ilvl.or(style.ilvl);
+            if (ilfo.is_some() && ilvl.is_some()) || style.base == istd {
+                break;
+            }
+            istd = style.base;
+        }
+        (ilfo.unwrap_or(0), ilvl.unwrap_or(0))
     }
 }
 
@@ -82,7 +115,10 @@ pub fn parse_stylesheet(
         .ok_or_else(|| "Stylesheet points outside table stream".to_string())?;
 
     if data.len() < 14 {
-        return Ok(StyleSheet { styles: Vec::new() });
+        return Ok(StyleSheet {
+            styles: Vec::new(),
+            lists: Vec::new(),
+        });
     }
 
     // [MS-DOC] 2.9.271 STSH = LPStshi + rglpstd, and 2.9.272 STSHI starts
@@ -104,6 +140,7 @@ pub fn parse_stylesheet(
 
     let mut pos = 2usize.saturating_add(cb_stshi);
     let mut styles = Vec::with_capacity(cstd.min(4096));
+    let mut lists = Vec::with_capacity(cstd.min(4096));
 
     for _ in 0..cstd {
         let cb_std = match read_u16(data, pos) {
@@ -114,6 +151,7 @@ pub fn parse_stylesheet(
 
         if cb_std == 0 {
             styles.push(StyleKind::Unknown);
+            lists.push(StyleList::default());
             continue;
         }
 
@@ -145,6 +183,7 @@ pub fn parse_stylesheet(
         }
 
         styles.push(kind);
+        lists.push(style_list(std, cb_std_base_in_file));
         pos = std_end;
     }
 
@@ -152,7 +191,32 @@ pub fn parse_stylesheet(
         styles.push(StyleKind::Unknown);
     }
 
-    Ok(StyleSheet { styles })
+    Ok(StyleSheet { styles, lists })
+}
+
+/// An `STD` ([MS-DOC] 2.9.260): `stk` and `istdBase` in the second word, then
+/// the name; a paragraph style's first `UPX` is its `istd` and grpprl.
+fn style_list(std: &[u8], cb_std_base_in_file: usize) -> StyleList {
+    let word = read_u16(std, 2).unwrap_or(u16::MAX);
+    let mut list = StyleList {
+        base: word >> 4,
+        ..StyleList::default()
+    };
+    let grpprl = || {
+        let cch = usize::from(read_u16(std, cb_std_base_in_file)?);
+        // cch, the name, its NUL.
+        let at = cb_std_base_in_file.checked_add(4 + 2 * cch)?;
+        let cb = usize::from(read_u16(std, at)?);
+        std.get(at + 4..at.checked_add(2 + cb)?)
+    };
+    if word & 0xF == 1 {
+        if let Some(grpprl) = grpprl() {
+            let mut prop = ParagraphProp::default();
+            parse_grpprl(grpprl, &mut prop);
+            (list.ilfo, list.ilvl) = (prop.ilfo, prop.ilvl);
+        }
+    }
+    list
 }
 
 #[cfg(test)]
@@ -218,5 +282,45 @@ mod tests {
         data.truncate(2 + 18 + 3);
         let sheet = parse_stylesheet(&data, 0, data.len() as u32).unwrap();
         assert_eq!(sheet.styles.len(), 2, "cstd is still honoured");
+    }
+
+    #[test]
+    fn list_properties_come_from_the_paragraph_then_the_style_chain() {
+        let style = |base, ilfo, ilvl| StyleList { base, ilfo, ilvl };
+        let sheet = StyleSheet {
+            styles: Vec::new(),
+            // 1 and 2 are each other's base; 3 is based on 1.
+            lists: vec![
+                style(0x0FFF, None, None),
+                style(2, None, Some(1)),
+                style(1, Some(4), Some(2)),
+                style(1, None, None),
+            ],
+        };
+        let prop = |istd, ilfo| ParagraphProp {
+            istd,
+            ilfo,
+            ..Default::default()
+        };
+        assert_eq!(sheet.list_of(Some(&prop(3, None))), (4, 1));
+        assert_eq!(sheet.list_of(Some(&prop(3, Some(0)))), (0, 1));
+        assert_eq!(sheet.list_of(Some(&prop(3, Some(9)))), (9, 1));
+        assert_eq!(sheet.list_of(Some(&prop(0, None))), (0, 0));
+        assert_eq!(sheet.list_of(None), (0, 0));
+    }
+
+    /// A paragraph style's grpprl, from its `UPX`, at every truncation.
+    #[test]
+    fn a_style_reads_its_list_from_its_upx() {
+        let mut std = vec![0u8; 10];
+        std[2..4].copy_from_slice(&(1u16 | 5 << 4).to_le_bytes()); // stk, istdBase
+        std.extend([1, 0, b'A', 0, 0, 0]); // the name "A"
+        std.extend([9, 0, 3, 0]); // cbUpx, istd
+        std.extend([0x0B, 0x46, 2, 0, 0x0A, 0x26, 1]); // sprmPIlfo, sprmPIlvl
+        let got = style_list(&std, 10);
+        assert_eq!((got.base, got.ilfo, got.ilvl), (5, Some(2), Some(1)));
+        for end in 0..std.len() {
+            assert_eq!(style_list(&std[..end], 10).ilfo, None, "cut at {end}");
+        }
     }
 }
