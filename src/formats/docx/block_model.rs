@@ -236,6 +236,8 @@ pub(super) struct DocxBlock {
     pub pictures: u32,
     /// Tables nested in this table's cells, at any depth.
     pub nested_tables: u32,
+    /// The list and level of each numbered paragraph in this table's cells.
+    pub cell_numbers: Vec<(u32, u8)>,
     /// The block came from inside a text box.
     pub in_text_box: bool,
     /// The structured document's id of the top-level block this one is in,
@@ -301,6 +303,7 @@ impl DocxBlock {
             page,
             pictures: 0,
             nested_tables: 0,
+            cell_numbers: Vec::new(),
             in_text_box: false,
             json_id: 0,
             image_ids: Vec::new(),

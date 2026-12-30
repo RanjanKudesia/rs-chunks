@@ -286,3 +286,38 @@ fn pdf_items_keep_the_number_they_print() {
         assert!(md.contains(line), "{md}");
     }
 }
+
+/// The numbers after a table, and of an item whose list was changed with
+/// tracking on, are LibreOffice's for the same document.
+#[test]
+fn items_in_table_cells_count_and_old_formatting_does_not() {
+    let cell = |pr: &str, body: &str| format!("<w:tc><w:tcPr>{pr}</w:tcPr>{body}</w:tc>");
+    let row = |cells: &[String]| format!("<w:tr>{}</w:tr>", cells.concat());
+    let table = |rows: &[String]| format!("<w:tbl><w:tblPr/>{}</w:tbl>", rows.concat());
+    let nested = table(&[row(&[cell("", &item(4, 0, "nested"))])]) + &p("x");
+    let changed = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/></w:numPr><w:pPrChange w:id="9" w:author="a"><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="3"/></w:numPr></w:pPr></w:pPrChange></w:pPr><w:r><w:t>Omega changed</w:t></w:r></w:p>"#;
+    let body = item(4, 0, "Alpha before")
+        + &table(&[
+            row(&[
+                cell(r#"<w:vMerge w:val="restart"/>"#, &item(4, 0, "top")),
+                cell("", &item(3, 0, "dotted")),
+            ]),
+            // The merged cell goes on: its paragraph takes no number.
+            row(&[cell("<w:vMerge/>", &item(4, 0, "")), cell("", &p("plain"))]),
+            // An empty cell's does.
+            row(&[cell("", &item(4, 0, "")), cell("", &nested)]),
+        ])
+        + &item(4, 0, "Beta after")
+        + changed
+        + &item(4, 0, "Gamma last");
+    let bytes = docx(&body, "1");
+    for (mode, lines) in lines_by_mode(&bytes, "a.docx") {
+        let want = [
+            "1. Alpha before",
+            "5. Beta after",
+            "6. Omega changed",
+            "7. Gamma last",
+        ];
+        has(&lines, mode, &want);
+    }
+}

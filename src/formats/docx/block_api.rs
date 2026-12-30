@@ -378,6 +378,12 @@ fn number_paragraphs(
     use super::block_model::ListNumber;
     let mut counters = super::numbering::Counters::default();
     for b in blocks.iter_mut() {
+        // Items in a table's cells count too.
+        // ponytail: the cell's text does not show its number; it would have to
+        // be written by the table renderer and the JSON's cells.
+        for &(id, level) in b.cell_numbers.iter().filter(|c| c.0 != 0) {
+            counters.advance(n, id, level);
+        }
         if !matches!(b.kind, DocxBlockKind::Paragraph) || b.continuation {
             continue;
         }

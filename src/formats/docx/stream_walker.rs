@@ -177,6 +177,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     // `in_paragraph` (the table walker owns them), so the paragraph-level blip
     // harvest never sees them and every picture in a table was dropped.
     let mut table_images: Vec<(String, Option<String>)> = Vec::new();
+    // The list and level of each numbered paragraph in the cells, and those
+    // that the open one gives itself.
+    let mut table_numbers: Vec<(u32, u8)> = Vec::new();
+    let mut cell_number: (Option<u32>, u8) = (None, 0);
     let mut table_drawing_depth: i32 = 0;
     let mut table_pending_alt: Option<String> = None;
     // Charts `(r:id, alt)` and embedded objects (their ProgIDs) in cells; both
@@ -254,6 +258,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             }
         }
         if let Ok(Event::Start(e)) = &ev {
+            // `pPrChange`, `rPrChange`, `tblGridChange`…: a tracked formatting
+            // change, which repeats the old properties inside the new ones.
+            if e.local_name().as_ref().ends_with(b"Change") {
+                skip_depth = 1;
+                buf.clear();
+                continue;
+            }
             let kind = match e.local_name().as_ref() {
                 b"del" => Some("deleted"),
                 b"moveFrom" => Some("moved_from"),
@@ -289,8 +300,17 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
         // Hidden text: judged when its run closes, by what the run added.
         match &ev {
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => match e.local_name().as_ref() {
-                b"p" => hide.cell_style = None,
+                b"p" => {
+                    hide.cell_style = None;
+                    cell_number = (None, 0);
+                }
                 b"pStyle" if !in_paragraph => hide.cell_style = attr_val(e),
+                b"numId" if !in_paragraph => {
+                    cell_number.0 = attr_val(e).and_then(|v| v.trim().parse().ok());
+                }
+                b"ilvl" if !in_paragraph => {
+                    cell_number.1 = attr_val(e).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+                }
                 b"r" => {
                     (hide.own, hide.run_style, hide.run_hidden) = (None, None, false);
                     let cell = table_stack.last().map_or(0, |t| t.current_cell.len());
@@ -307,6 +327,19 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 }
                 _ => {}
             },
+            // Before the paragraph's content, which may be a text box with
+            // paragraphs of its own.
+            Ok(Event::End(e)) if e.local_name().as_ref() == b"pPr" && !in_paragraph => {
+                // The rest of a vertically merged cell does not count.
+                if !table_stack
+                    .iter()
+                    .any(|t| t.cur_cell_is_vmerge_continuation)
+                {
+                    let own = cell_number.0.map(|id| (id, cell_number.1));
+                    let style = hide.cell_style.as_deref();
+                    table_numbers.extend(own.or_else(|| styles.numbering(style?)));
+                }
+            }
             Ok(Event::End(e)) if e.local_name().as_ref() == b"r" => {
                 let added = |text: &str, from: usize| {
                     text.get(from..).is_some_and(|t| !t.trim().is_empty())
@@ -425,6 +458,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         hide.table = false;
                         table_pictures = 0;
                         table_nested = 0;
+                        table_numbers.clear();
                         table_charts.clear();
                         table_objects.clear();
                         table_revisions.clear();
@@ -1499,6 +1533,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     page: table_page,
                                     pictures: table_pictures,
                                     nested_tables: table_nested,
+                                    cell_numbers: std::mem::take(&mut table_numbers),
                                     in_text_box: txbx_depth > 0,
                                     json_id: 0,
                                     image_ids: Vec::new(),
@@ -1581,6 +1616,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 page: ps.page,
                                 pictures,
                                 nested_tables: 0,
+                                cell_numbers: Vec::new(),
                                 in_text_box: txbx_depth > 0,
                                 json_id: 0,
                                 image_ids: Vec::new(),
@@ -1637,6 +1673,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     page: ps.page,
                                     pictures: if i == 0 { pictures } else { 0 },
                                     nested_tables: 0,
+                                    cell_numbers: Vec::new(),
                                     in_text_box: txbx_depth > 0,
                                     json_id: 0,
                                     image_ids: Vec::new(),
