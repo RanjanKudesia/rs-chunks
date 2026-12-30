@@ -146,7 +146,7 @@ fn chunked(
     let pages =
         (!file.breaks.is_empty()).then(|| crate::formats::pdf::lower::pages(&file.document()));
     if let Some(marked) = file.marked.take() {
-        file.loaded.markdown = marked;
+        file.loaded.markdown = crate::list_number::show_headings(&marked).into_owned();
     }
     let chunks = chunk(&file.loaded)?;
     Ok(match pages {

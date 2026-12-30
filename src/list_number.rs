@@ -162,6 +162,31 @@ pub(crate) fn mark_item(item: &str, number: &str) -> Option<String> {
     Some(format!("{}{}", &item[..at], mark(number, &item[at..])))
 }
 
+/// A numbered heading's markdown line with its number marked, for the JSON to
+/// split from the text. `number` is as the document shows it, unescaped.
+pub(crate) fn mark_heading(line: &str, number: &str) -> Option<String> {
+    let (hashes, text) = line.split_once(' ')?;
+    let written = crate::formats::md::inline::literal(number);
+    let text = text.strip_prefix(&written)?.trim_start();
+    Some(format!("{hashes} {}", mark(number, text)))
+}
+
+/// Heading lines with their marked numbers written out, list marks left as they
+/// are: a heading is never cut, so chunking and Markdown need no mark for it.
+pub(crate) fn show_headings(text: &str) -> Cow<'_, str> {
+    if !text.contains(OPEN) {
+        return text.into();
+    }
+    let shown = text.split('\n').map(|l| match split_mark(l) {
+        Some((hashes, number, after)) if l.starts_with('#') => {
+            let number = crate::formats::md::inline::literal(number);
+            format!("{hashes}{}", line(Some(&number), after)).into()
+        }
+        _ => Cow::Borrowed(l),
+    });
+    shown.collect::<Vec<_>>().join("\n").into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

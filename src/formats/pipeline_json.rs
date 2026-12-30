@@ -69,6 +69,23 @@ pub(crate) fn unmark(doc: &mut Document) {
         }
     };
     for b in &mut doc.blocks {
+        if let Block::Heading {
+            common,
+            text,
+            numbering,
+            ..
+        } = b
+        {
+            if let Some(("", number, after)) = crate::list_number::split_mark(text) {
+                *numbering = Some(number.to_string());
+                *text = after.to_string();
+            }
+            if let Some(source) = &mut common.source {
+                if let std::borrow::Cow::Owned(shown) = crate::list_number::show_headings(source) {
+                    *source = shown;
+                }
+            }
+        }
         if let Some(source) = &mut b.common_mut().source {
             drop(source);
         }
