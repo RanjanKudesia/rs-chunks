@@ -427,10 +427,7 @@ fn end_listtext(ctx: &mut Ctx) {
     let (marker, number) = marker_for(&ctx.listtext);
     ctx.out.set_heading_number(painted_number(&ctx.listtext));
     ctx.listtext.clear();
-    // A heading prefix already queued for this paragraph wins over a marker.
-    if !ctx.out.has_line_prefix() {
-        ctx.out.set_item_prefix(marker, number);
-    }
+    ctx.out.set_item_prefix(marker, number);
 }
 
 /// Whether a `\*` here is the first thing in its group. Anywhere else it marks

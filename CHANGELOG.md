@@ -48,6 +48,7 @@ it again to get them in chunks.
   file says. A bullet inside a numbered HTML list, and bullet levels of an
   OpenDocument list, are no longer written as numbers, and a second paragraph
   stays in its HTML list item.
+- An RTF list item right after a heading keeps its number or bullet.
 - PDF chunks no longer lose an initial or area code that starts a line, as in
   `D. E. Rumelhart` or `(202) 707-6577`.
 - `sentence` mode no longer cuts `4.1.` from the title after it.

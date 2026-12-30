@@ -313,3 +313,15 @@ fn rtf_items_keep_a_mixed_number() {
     let data = rtf("{\\listtext\\pard\\plain D.1\\tab}\\ilvl1\\ls1 Fees\\par{\\listtext\\pard\\plain D.2\\tab}\\ilvl1\\ls1 Terms\\par");
     check(&data, "a.rtf", &["D.1 Fees", "D.2 Terms"]);
 }
+
+/// `\listtext` comes before the `\pard` that ends the heading above it.
+#[test]
+fn rtf_item_after_a_heading_keeps_its_number() {
+    let data = rtf(concat!(
+        "\\pard\\plain\\s1 Head\\par",
+        "{\\listtext\\pard\\plain 1.\\tab}\\pard\\plain\\ls1 one\\par",
+        "{\\listtext\\pard\\plain 2.\\tab}\\pard\\plain\\ls1 two\\par",
+    ));
+    check(&data, "a.rtf", &["1. one", "2. two"]);
+    assert_eq!(headings(&data, "a.rtf"), numbered(&[("Head", "")]));
+}
