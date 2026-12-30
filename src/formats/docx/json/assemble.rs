@@ -224,7 +224,7 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                             outline.push((level, id));
                         }
                         next_id += 1;
-                        let numbering = b.number.as_ref().and_then(|n| n.marker.clone());
+                        let numbering = b.shown_number().map(str::to_string);
                         target.push(Block::Heading {
                             common: c,
                             level,

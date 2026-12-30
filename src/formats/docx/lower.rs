@@ -291,7 +291,8 @@ impl Lower<'_> {
             } => {
                 let number = numbering.as_ref().map(|m| ListNumber {
                     marker: Some(m.clone()),
-                    value: MarkerValues::default().read(0, m).unwrap_or(0),
+                    // Any number: a heading writes its marker as it is.
+                    value: Some(0),
                     ordered: true,
                 });
                 let (style, outline) = heading_style(common, *level);
@@ -319,7 +320,7 @@ impl Lower<'_> {
                         .as_deref()
                         .and_then(|m| self.values.read(it.level as u8, m));
                     let number = ListNumber {
-                        value: value.unwrap_or(0),
+                        value,
                         marker: it.marker.clone(),
                         ordered: *ordered,
                     };

@@ -7,7 +7,7 @@
 //! a marker cannot be read off a single paragraph — `Counters` walks them in
 //! document order.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -17,13 +17,26 @@ struct Level {
     fmt: String,
     text: String,
     start: u32,
+    /// `w:isLgl`: letters and Roman numerals show as digits (`Section 1.01`
+    /// under `Article I`).
+    legal: bool,
+    /// `w:lvlRestart`: how many of the levels above restart this one; all of
+    /// them where it is not given.
+    restart: Option<u8>,
+}
+
+/// A `w:num`: the list it counts in, and what it changes there.
+#[derive(Debug, Default)]
+struct Num {
+    abstract_id: u32,
+    starts: HashMap<u8, u32>,
+    levels: HashMap<u8, Level>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Numbering {
     abstracts: HashMap<u32, HashMap<u8, Level>>,
-    /// numId -> (abstractNumId, per-level start overrides)
-    nums: HashMap<u32, (u32, HashMap<u8, u32>)>,
+    nums: HashMap<u32, Num>,
 }
 
 fn attr(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {
@@ -49,7 +62,7 @@ impl Numbering {
                         b"abstractNum" => {
                             abs = attr(&e, b"abstractNumId").and_then(|s| s.parse().ok())
                         }
-                        b"lvl" if abs.is_some() => {
+                        b"lvl" if abs.is_some() || override_lvl.is_some() => {
                             let il = attr(&e, b"ilvl").and_then(|s| s.parse().ok()).unwrap_or(0);
                             lvl = Some((
                                 il,
@@ -83,10 +96,20 @@ impl Numbering {
                                 l.start = v().and_then(|s| s.parse().ok()).unwrap_or(1);
                             }
                         }
+                        b"isLgl" => {
+                            if let Some((_, l)) = lvl.as_mut() {
+                                l.legal = !matches!(v().as_deref(), Some("0" | "false" | "off"));
+                            }
+                        }
+                        b"lvlRestart" => {
+                            if let Some((_, l)) = lvl.as_mut() {
+                                l.restart = v().and_then(|s| s.parse().ok());
+                            }
+                        }
                         b"num" => num = attr(&e, b"numId").and_then(|s| s.parse().ok()),
                         b"abstractNumId" => {
                             if let (Some(id), Some(a)) = (num, v().and_then(|s| s.parse().ok())) {
-                                n.nums.entry(id).or_default().0 = a;
+                                n.nums.entry(id).or_default().abstract_id = a;
                             }
                         }
                         b"lvlOverride" => {
@@ -96,7 +119,7 @@ impl Numbering {
                             if let (Some(id), Some(il), Some(s)) =
                                 (num, override_lvl, v().and_then(|s| s.parse().ok()))
                             {
-                                n.nums.entry(id).or_default().1.insert(il, s);
+                                n.nums.entry(id).or_default().starts.insert(il, s);
                             }
                         }
                         _ => {}
@@ -104,8 +127,13 @@ impl Numbering {
                 }
                 Ok(Event::End(e)) => match e.local_name().as_ref() {
                     b"lvl" => {
-                        if let (Some(a), Some((il, l))) = (abs, lvl.take()) {
-                            n.abstracts.entry(a).or_default().insert(il, l);
+                        let levels = match (abs, num) {
+                            (Some(a), _) => Some(n.abstracts.entry(a).or_default()),
+                            (_, Some(id)) => Some(&mut n.nums.entry(id).or_default().levels),
+                            _ => None,
+                        };
+                        if let (Some(levels), Some((il, l))) = (levels, lvl.take()) {
+                            levels.insert(il, l);
                         }
                     }
                     b"abstractNum" => abs = None,
@@ -121,8 +149,9 @@ impl Numbering {
     }
 
     fn level(&self, num_id: u32, ilvl: u8) -> Option<&Level> {
-        let (abs, _) = self.nums.get(&num_id)?;
-        self.abstracts.get(abs)?.get(&ilvl)
+        let num = self.nums.get(&num_id)?;
+        let own = num.levels.get(&ilvl);
+        own.or_else(|| self.abstracts.get(&num.abstract_id)?.get(&ilvl))
     }
 
     /// Whether the list's top level is numbered rather than bulleted.
@@ -140,6 +169,7 @@ fn format(fmt: &str, n: u32) -> String {
         "lowerRoman" => roman(n),
         "upperRoman" => roman(n).to_uppercase(),
         "decimalZero" => format!("{n:02}"),
+        "none" => String::new(),
         // ponytail: CJK / ordinal-text / chicago formats render as decimal;
         // add each when a real document needs it.
         _ => n.to_string(),
@@ -163,12 +193,15 @@ fn bullet(text: &str) -> String {
 /// Running counters, advanced in document order.
 #[derive(Default)]
 pub(crate) struct Counters {
-    counts: HashMap<u32, [u32; 9]>,
+    /// By abstractNumId: every `w:num` of a list counts on from the others.
+    counts: HashMap<u32, [Option<u32>; 9]>,
+    /// The `w:startOverride`s used: each restarts its level once.
+    restarted: HashSet<(u32, u8)>,
 }
 
 impl Counters {
     /// Advance and return both the marker Word displays and the counter's
-    /// value at that level (0 for bullets). Markdown can only write decimal
+    /// value at that level (`None` for bullets). Markdown can only write decimal
     /// ordered markers, so it uses the value; the JSON uses the marker. Both
     /// advance the SAME counters in the same order, so they always agree.
     pub(crate) fn advance(
@@ -176,7 +209,7 @@ impl Counters {
         n: &Numbering,
         num_id: u32,
         ilvl: u8,
-    ) -> Option<(String, u32)> {
+    ) -> Option<(String, Option<u32>)> {
         // Style-nested lists ("List Bullet 2") sit deeper than the levels their
         // own numbering defines (often only level 0). Use the deepest defined
         // level at or above the request — and advance THAT level's counter,
@@ -185,13 +218,8 @@ impl Counters {
             .rev()
             .find(|l| n.level(num_id, *l).is_some())?;
         let lvl = n.level(num_id, ilvl)?;
-        if lvl.fmt == "none" {
-            return None;
-        }
-        if lvl.fmt == "bullet" {
-            return Some((bullet(&lvl.text), 0));
-        }
-        let overrides = &n.nums.get(&num_id)?.1;
+        let num = n.nums.get(&num_id)?;
+        let overrides = &num.starts;
         let start_of = |il: u8| {
             overrides
                 .get(&il)
@@ -199,31 +227,37 @@ impl Counters {
                 .or_else(|| n.level(num_id, il).map(|l| l.start))
                 .unwrap_or(1)
         };
-        let c = self.counts.entry(num_id).or_insert([0; 9]);
+        let c = self.counts.entry(num.abstract_id).or_default();
         let i = ilvl as usize;
-        c[i] = match c[i] {
-            0 => start_of(ilvl),
-            n => n.saturating_add(1),
-        };
-        // Advancing a level restarts every deeper one.
-        for deeper in c.iter_mut().skip(i + 1) {
-            *deeper = 0;
+        let restarts = overrides.contains_key(&ilvl) && self.restarted.insert((num_id, ilvl));
+        c[i] = Some(match c[i] {
+            Some(n) if !restarts => n.saturating_add(1),
+            _ => start_of(ilvl),
+        });
+        // Advancing a level restarts the deeper ones.
+        for (k, deeper) in c.iter_mut().enumerate().skip(i + 1) {
+            let restart = n.level(num_id, k as u8).and_then(|l| l.restart);
+            if restart.is_none_or(|r| i < usize::from(r)) {
+                *deeper = None;
+            }
         }
-        let snapshot = *c;
+        match lvl.fmt.as_str() {
+            "none" => return None,
+            "bullet" => return Some((bullet(&lvl.text), None)),
+            _ => {}
+        }
         let mut out = lvl.text.clone();
         for k in (0..=i).rev() {
-            let v = if snapshot[k] == 0 {
-                start_of(k as u8)
-            } else {
-                snapshot[k]
+            let v = c[k].unwrap_or_else(|| start_of(k as u8));
+            let f = match n.level(num_id, k as u8).map(|l| l.fmt.as_str()) {
+                Some("lowerLetter" | "upperLetter" | "lowerRoman" | "upperRoman") if lvl.legal => {
+                    "decimal"
+                }
+                f => f.unwrap_or("decimal"),
             };
-            let f = n
-                .level(num_id, k as u8)
-                .map(|l| l.fmt.as_str())
-                .unwrap_or("decimal");
             out = out.replace(&format!("%{}", k + 1), &format(f, v));
         }
-        Some((out, snapshot[i]))
+        Some((out, c[i]))
     }
 }
 

@@ -61,7 +61,7 @@ pub(super) fn paragraph_events(blocks: Vec<DocxBlock>) -> Vec<ParagraphEvent> {
             DocxBlockKind::Paragraph => {
                 let collapsed = collapse_whitespace(&block.text);
                 let normalized = if !collapsed.is_empty() {
-                    let line = crate::list_number::line(block.item_number(), &collapsed);
+                    let line = crate::list_number::line(block.shown_number(), &collapsed);
                     number_len = line.len() - collapsed.len();
                     line
                 } else if block.has_drawing {
@@ -167,7 +167,7 @@ pub(super) fn paragraph_events_with_images(blocks: Vec<DocxBlock>) -> Vec<ParaOr
                 let collapsed = collapse_whitespace(&block.text);
                 let mut number_len = 0;
                 let normalized = if !collapsed.is_empty() {
-                    let line = crate::list_number::line(block.item_number(), &collapsed);
+                    let line = crate::list_number::line(block.shown_number(), &collapsed);
                     number_len = line.len() - collapsed.len();
                     line
                 } else if block.has_drawing {
@@ -390,7 +390,7 @@ fn number_paragraphs(
         if b.is_list || advanced.is_some() {
             b.number = Some(ListNumber {
                 ordered: super::numbering::is_ordered(n, num, b.heading_style.as_deref()),
-                value: advanced.as_ref().map_or(0, |a| a.1),
+                value: advanced.as_ref().and_then(|a| a.1),
                 marker: advanced.map(|a| a.0),
             });
         }

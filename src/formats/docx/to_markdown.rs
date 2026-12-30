@@ -79,7 +79,7 @@ fn list_line(md: &mut crate::formats::md::list::MdList, block: &DocxBlock, text:
         return md.continuation(text);
     }
     let ordered = block.number.as_ref().is_some_and(|n| n.numbered());
-    let value = block.number.as_ref().map(|n| n.value).filter(|&v| v > 0);
+    let value = block.number.as_ref().and_then(|n| n.value);
     md.line(
         block.num_id.unwrap_or(0),
         block.list_level,
@@ -202,7 +202,8 @@ fn blocks_to_markdown(
                     docx_heading_level(block.heading_style.as_deref(), block.outline_level);
                 // Outside a heading, text that would open a block is escaped.
                 let text = match heading_level {
-                    Some(_) => text,
+                    Some(_) if text.is_empty() => text,
+                    Some(_) => crate::list_number::line(block.shown_number(), &text),
                     None => escape_block_start(&text).into_owned(),
                 };
 

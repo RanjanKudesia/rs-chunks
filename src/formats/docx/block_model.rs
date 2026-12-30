@@ -93,9 +93,9 @@ pub(super) struct ListNumber {
     /// What Word displays (`9.`, `a)`, `1.2.`, a bullet glyph); `None` when
     /// the paragraph is a list only by style name and has no numbering.
     pub marker: Option<String>,
-    /// The counter at the paragraph's level (0 for bullets). Markdown can
-    /// only write decimal markers, so it writes this.
-    pub value: u32,
+    /// The counter at the paragraph's level (`None` for bullets). Markdown
+    /// can only write decimal list markers, so it writes this.
+    pub value: Option<u32>,
     /// The LIST is numbered (its top level). A level inside it can still be a
     /// bullet — see [`ListNumber::numbered`].
     pub ordered: bool,
@@ -106,24 +106,30 @@ impl ListNumber {
     /// sub-level (quarterly_report.docx: `○`) does not; a list known only by
     /// its "List Number" style name, with no numbering to read, does.
     pub fn numbered(&self) -> bool {
-        self.ordered && (self.value > 0 || self.marker.is_none())
+        self.ordered && (self.value.is_some() || self.marker.is_none())
     }
 }
 
 impl DocxBlock {
-    /// The number a list item's first line starts with in chunk text. `None`
-    /// for a bullet, a heading and a soft-line continuation.
-    pub fn item_number(&self) -> Option<&str> {
-        let item = self.kind == DocxBlockKind::Paragraph
-            && self.is_list
-            && !self.continuation
-            && docx_heading_level(self.heading_style.as_deref(), self.outline_level).is_none();
-        self.number
-            .as_ref()
-            .filter(|n| item && n.numbered())
-            .and_then(|n| n.marker.as_deref())
+    /// The number a heading or a list item's first line starts with. `None`
+    /// for a bullet and a soft-line continuation.
+    pub fn shown_number(&self) -> Option<&str> {
+        let number = self.number.as_ref()?;
+        let heading =
+            docx_heading_level(self.heading_style.as_deref(), self.outline_level).is_some();
+        let shows = match heading {
+            // Its own level decides, not the top of its list.
+            true => number.value.is_some(),
+            false => self.is_list && number.numbered(),
+        };
+        let paragraph = self.kind == DocxBlockKind::Paragraph && !self.continuation;
+        number
+            .marker
+            .as_deref()
+            .filter(|_| paragraph && shows)
             .map(str::trim)
-            .filter(|m| m.len() <= 255)
+            // A mark alone is a bullet (a heading stored by an earlier version).
+            .filter(|m| m.len() <= 255 && m.contains(char::is_alphanumeric))
     }
 }
 

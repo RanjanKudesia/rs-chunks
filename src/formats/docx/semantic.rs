@@ -130,21 +130,11 @@ fn lower_blocks_to_paragraphs(raw: Vec<DocxBlock>) -> Vec<SemanticParagraph> {
                 let is_heading = heading_level.is_some();
                 let text = block.text.trim().to_string();
                 if !text.is_empty() {
-                    // Word's own marker for a numbered item ("9.", "a)"); "-"
-                    // for bullets. A soft-line continuation is the same item.
-                    let listed = match (&block.number, block.is_list && !block.continuation) {
-                        (
-                            Some(
-                                n @ super::block_model::ListNumber {
-                                    marker: Some(m), ..
-                                },
-                            ),
-                            true,
-                        ) if n.numbered() => {
-                            format!("{m} {text}")
-                        }
-                        (_, true) => format!("- {text}"),
-                        (_, false) => text,
+                    // "-" for bullets. A soft-line continuation is the same item.
+                    let listed = match (block.shown_number(), block.is_list && !block.continuation)
+                    {
+                        (None, true) => format!("- {text}"),
+                        (number, _) => crate::list_number::line(number, &text),
                     };
                     // A paragraph holding text *and* an image keeps both.
                     let normalized = super::common::text_with_image_marker(
