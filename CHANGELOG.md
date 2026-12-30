@@ -14,6 +14,30 @@ Earlier history is in the git log.
 
 ## [Unreleased]
 
+Chunk text changes for `.doc` and `.ppt` files with numbered lists or headings, so
+re-index those.
+
+### Added
+
+- `.doc` and `.ppt` keep the numbers of their lists: `1. First step`, `b) Second
+  part`, in chunk text, in the Markdown and as `marker` in the JSON. A numbered
+  `.doc` heading keeps its number too: `III. Math`.
+
+### Fixed
+
+- `.docx`: list items inside table cells now count, so the items after the table
+  get the numbers Word shows. Before, they were too low.
+- `.docx`: a paragraph whose formatting was changed with Track Changes on uses
+  its new formatting. Before, the old one could win, for example showing a
+  numbered item as a bullet.
+
+### Changed
+
+- `formats::doc::text_extractor::extract_paragraphs` and
+  `extract_paragraphs_indexed` are no longer public, and
+  `ParagraphProp::ilfo` / `ilvl` are `Option`s. The documented functions
+  (`get_chunks` and the like) are unchanged.
+
 ## [0.8.2] - 2026-12-30
 
 Chunk text changes for every numbered list and heading, so re-index your documents.
