@@ -79,40 +79,58 @@ pub(crate) fn markdown_from_table(table: super::table::Table) -> String {
         return String::new();
     }
 
-    // A line break inside a cell would end the table row.
-    let escape = |s: &str| {
-        literal_cell(s)
-            .replace('|', "\\|")
-            .replace("\r\n", " ")
-            .replace(['\n', '\r'], " ")
+    let mut out = match title.is_empty() {
+        true => String::new(),
+        false => format!("{}\n\n", literal_cell(&title)),
     };
-
-    let header_line = format!(
-        "| {} |",
-        headers
-            .iter()
-            .map(|h| escape(h))
-            .collect::<Vec<_>>()
-            .join(" | ")
-    );
+    push_row(&mut out, &headers);
     // As many cells as the header has, or it is no table.
-    let sep_line = format!("| {} |", vec!["---"; headers.len()].join(" | "));
-
-    let mut lines: Vec<String> = vec![header_line, sep_line];
+    out.push_str("\n| ");
+    out.push_str(&vec!["---"; headers.len()].join(" | "));
+    out.push_str(" |");
     for row in &data_rows {
-        let cell_line = format!(
-            "| {} |",
-            row.iter()
-                .map(|c| escape(c))
-                .collect::<Vec<_>>()
-                .join(" | ")
-        );
-        lines.push(cell_line);
+        out.push('\n');
+        push_row(&mut out, row);
     }
+    out
+}
 
-    if title.is_empty() {
-        lines.join("\n")
-    } else {
-        format!("{}\n\n{}", literal_cell(&title), lines.join("\n"))
+fn push_row(out: &mut String, cells: &[String]) {
+    out.push_str("| ");
+    for (i, cell) in cells.iter().enumerate() {
+        if i > 0 {
+            out.push_str(" | ");
+        }
+        push_cell(out, cell);
+    }
+    out.push_str(" |");
+}
+
+/// One cell, with nothing in it that ends the cell or, as a line break would,
+/// the row. Copied once: most cells have nothing to escape.
+fn push_cell(out: &mut String, cell: &str) {
+    let cell = literal_cell(cell);
+    let mut rest: &str = &cell;
+    while let Some(at) = rest.find(['|', '\n', '\r']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        if let Some(after) = rest.strip_prefix('|') {
+            out.push_str("\\|");
+            rest = after;
+        } else {
+            out.push(' ');
+            rest = rest.strip_prefix("\r\n").unwrap_or(&rest[1..]);
+        }
+    }
+    out.push_str(rest);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_cell_stays_in_its_cell() {
+        let mut out = String::new();
+        super::push_cell(&mut out, "a|b\r\nc\r\rd\n|é<b>\\|");
+        assert_eq!(out, "a\\|b c  d \\|é\\<b>\\\\\\|");
     }
 }
