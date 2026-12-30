@@ -1,8 +1,10 @@
+use super::lists::LAST_ILFO;
 use super::notes;
 use super::paragraph_props::ParagraphProp;
 use super::piece_table::ReconstructedText;
 use super::stylesheet::{StyleKind, StyleSheet};
 use super::tables::{CellMark, DocTable, TableShape};
+use crate::formats::docx::numbering::{Counters, Numbering};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParagraphType {
@@ -186,12 +188,13 @@ fn is_in_table(unit: &Unit<'_>, prop: Option<&ParagraphProp>) -> bool {
     unit.is_cell_mark || prop.map(|p| p.f_in_table).unwrap_or(false)
 }
 
-pub fn extract_paragraphs(
+pub(crate) fn extract_paragraphs(
     story: &ReconstructedText,
     props: &[Option<ParagraphProp>],
     stylesheet: &StyleSheet,
+    lists: &Numbering,
 ) -> Vec<DocParagraph> {
-    extract_paragraphs_indexed(story, props, stylesheet)
+    extract_paragraphs_indexed(story, props, stylesheet, lists)
         .into_iter()
         .map(|(_, p)| p)
         .collect()
@@ -201,10 +204,11 @@ pub fn extract_paragraphs(
 /// Word paragraph it came from (empty paragraphs are skipped, so output indices
 /// are sparse). Used by the image extractor to anchor inline pictures — whose
 /// position is known as a raw paragraph ordinal — to the surviving stream.
-pub fn extract_paragraphs_indexed(
+pub(crate) fn extract_paragraphs_indexed(
     story: &ReconstructedText,
     props: &[Option<ParagraphProp>],
     stylesheet: &StyleSheet,
+    lists: &Numbering,
 ) -> Vec<(usize, DocParagraph)> {
     let units = split_units(&story.text);
     let mut out = Vec::new();
@@ -216,6 +220,21 @@ pub fn extract_paragraphs_indexed(
     // which is what shipped and is the honest answer.
     let declares_pages = units.iter().any(|u| u.text.starts_with('\x0C'));
     let mut page_index = 0usize;
+
+    // Each story counts from the start. Every numbered paragraph takes a
+    // number in reading order, whether or not it shows: empty ones and those
+    // in table cells too.
+    let mut counters = Counters::default();
+    let mut count = |prop: Option<&ParagraphProp>| -> Option<(String, u8)> {
+        let (ilfo, ilvl) = stylesheet.list_of(prop);
+        // A row's end mark is not a paragraph of text.
+        if !(1..=LAST_ILFO).contains(&ilfo) || prop.is_some_and(|p| p.f_tt_p) {
+            return None;
+        }
+        let (number, value) = counters.advance(lists, ilfo.into(), ilvl)?;
+        value?; // a bullet
+        (!number.is_empty() && number.len() <= 255).then_some((number, ilvl.min(8)))
+    };
 
     let mut idx = 0usize;
     while idx < units.len() {
@@ -232,12 +251,16 @@ pub fn extract_paragraphs_indexed(
             page_index += 1;
         }
         if text.is_empty() && text.len() < unit.text.len() {
+            count(prop);
             idx += 1;
             continue;
         }
 
         if is_in_table(unit, prop) {
             let (mut table, consumed) = collect_table(&units, props, idx);
+            for i in idx..idx + consumed {
+                count(props.get(i).and_then(Option::as_ref));
+            }
             let mut marks = Vec::new();
             if units[idx..idx + consumed]
                 .iter()
@@ -276,7 +299,10 @@ pub fn extract_paragraphs_indexed(
             continue;
         }
 
-        if let Some(mut paragraph) = classify_paragraph(&notes::strip(text), prop, stylesheet) {
+        let number = count(prop);
+        if let Some(mut paragraph) =
+            classify_paragraph(&notes::strip(text), prop, stylesheet, number)
+        {
             if text.contains(notes::SENTINEL) {
                 paragraph.marks = notes::positions(&text.replace(['\x07', '\x0C'], " "), true);
             }
@@ -339,6 +365,7 @@ fn classify_paragraph(
     raw: &str,
     prop: Option<&ParagraphProp>,
     stylesheet: &StyleSheet,
+    number: Option<(String, u8)>,
 ) -> Option<DocParagraph> {
     let style = prop.map(|p| stylesheet.kind(p.istd as usize));
 
@@ -347,9 +374,9 @@ fn classify_paragraph(
     let mut list_level = None;
 
     if let Some(p) = prop {
-        if p.ilfo > 0 || matches!(style, Some(StyleKind::ListParagraph)) {
+        if p.ilfo.is_some_and(|i| i > 0) || matches!(style, Some(StyleKind::ListParagraph)) {
             paragraph_type = ParagraphType::ListItem;
-            list_level = Some(p.ilvl);
+            list_level = Some(p.ilvl.unwrap_or(0));
         }
     }
 
@@ -361,6 +388,20 @@ fn classify_paragraph(
     }
 
     let content = collapse_whitespace(&raw.replace(['\x07', '\x0C'], " "));
+
+    // A number makes a list item, also one the style alone gives, unless the
+    // style is a heading's: that stays a heading, with a number.
+    let number = number.filter(|_| !content.is_empty()).map(|(n, ilvl)| {
+        if let Some(StyleKind::Heading(level)) = style {
+            paragraph_type = ParagraphType::Heading(level);
+            heading_level = Some(level);
+            list_level = None;
+        } else {
+            paragraph_type = ParagraphType::ListItem;
+            list_level = Some(ilvl);
+        }
+        n
+    });
 
     if matches!(paragraph_type, ParagraphType::Normal) && content.is_empty() {
         return None;
@@ -380,7 +421,7 @@ fn classify_paragraph(
         heading_level,
         page_index: None,
         list_level,
-        number: None,
+        number,
         block: None,
         table: None,
         table_rows: None,
@@ -408,7 +449,10 @@ mod tests {
     }
 
     fn empty_styles() -> StyleSheet {
-        StyleSheet { styles: Vec::new() }
+        StyleSheet {
+            styles: Vec::new(),
+            lists: Vec::new(),
+        }
     }
 
     fn heading_styles() -> StyleSheet {
@@ -419,6 +463,7 @@ mod tests {
                 StyleKind::Heading(2),
                 StyleKind::Heading(3),
             ],
+            lists: Vec::new(),
         }
     }
 
@@ -432,7 +477,12 @@ mod tests {
     #[test]
     fn tabs_part_words_and_a_page_break_keeps_its_paragraph() {
         let story = story_of("one\ttwo\r\x0Cafter the break.\r");
-        let paragraphs = extract_paragraphs(&story, &[None, None, None], &empty_styles());
+        let paragraphs = extract_paragraphs(
+            &story,
+            &[None, None, None],
+            &empty_styles(),
+            &Numbering::default(),
+        );
         let seen: Vec<_> = paragraphs
             .iter()
             .map(|p| (p.content.as_str(), p.page_index))
@@ -454,7 +504,8 @@ mod tests {
     fn heading_level_comes_from_the_style() {
         let story = story_of("Chapter One\rSection Two\rbody text here.\r");
         let props = vec![prop(1), prop(2), prop(0), None];
-        let paragraphs = extract_paragraphs(&story, &props, &heading_styles());
+        let paragraphs =
+            extract_paragraphs(&story, &props, &heading_styles(), &Numbering::default());
         let kinds: Vec<_> = paragraphs
             .iter()
             .map(|p| p.paragraph_type.clone())
@@ -475,23 +526,23 @@ mod tests {
         let story = story_of("Top level\rNested\rDeeper\r");
         let props = vec![
             Some(ParagraphProp {
-                ilfo: 1,
-                ilvl: 0,
+                ilfo: Some(1),
+                ilvl: Some(0),
                 ..Default::default()
             }),
             Some(ParagraphProp {
-                ilfo: 1,
-                ilvl: 1,
+                ilfo: Some(1),
+                ilvl: Some(1),
                 ..Default::default()
             }),
             Some(ParagraphProp {
-                ilfo: 1,
-                ilvl: 2,
+                ilfo: Some(1),
+                ilvl: Some(2),
                 ..Default::default()
             }),
             None,
         ];
-        let paragraphs = extract_paragraphs(&story, &props, &empty_styles());
+        let paragraphs = extract_paragraphs(&story, &props, &empty_styles(), &Numbering::default());
         assert!(paragraphs
             .iter()
             .all(|p| p.paragraph_type == ParagraphType::ListItem));
@@ -525,7 +576,7 @@ mod tests {
             None,
             None,
         ];
-        let paragraphs = extract_paragraphs(&story, &props, &empty_styles());
+        let paragraphs = extract_paragraphs(&story, &props, &empty_styles(), &Numbering::default());
         assert_eq!(
             paragraphs.len(),
             2,
@@ -551,7 +602,7 @@ mod tests {
     fn a_table_without_properties_falls_back_to_the_empty_row_mark() {
         let story = story_of("a\x07b\x07\x07c\x07d\x07\x07");
         let props: Vec<Option<ParagraphProp>> = vec![None; 7];
-        let paragraphs = extract_paragraphs(&story, &props, &empty_styles());
+        let paragraphs = extract_paragraphs(&story, &props, &empty_styles(), &Numbering::default());
         assert_eq!(paragraphs.len(), 1);
         assert_eq!(
             paragraphs[0].table,
@@ -571,7 +622,7 @@ mod tests {
     fn a_drop_cap_is_not_a_heading() {
         let story = story_of("INTRODUCTION\rT\rHIS document is a template.\r");
         let props: Vec<Option<ParagraphProp>> = vec![None; 4];
-        let paragraphs = extract_paragraphs(&story, &props, &empty_styles());
+        let paragraphs = extract_paragraphs(&story, &props, &empty_styles(), &Numbering::default());
         assert_eq!(paragraphs[0].paragraph_type, ParagraphType::Heading(2));
         assert_eq!(
             paragraphs[1].paragraph_type,
@@ -584,8 +635,37 @@ mod tests {
     fn a_page_break_still_advances_the_page_ordinal() {
         let story = story_of("first page body\r\x0C\rsecond page body\r");
         let props: Vec<Option<ParagraphProp>> = vec![None; 4];
-        let paragraphs = extract_paragraphs(&story, &props, &empty_styles());
+        let paragraphs = extract_paragraphs(&story, &props, &empty_styles(), &Numbering::default());
         let pages: Vec<_> = paragraphs.iter().map(|p| p.page_index).collect();
         assert_eq!(pages, vec![Some(0), Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn a_hundred_thousand_items_count_in_time() {
+        use super::super::structural::build_sentence_chunks;
+        use crate::formats::docx::numbering::Level;
+        let mut lists = Numbering::default();
+        lists.nums.entry(1).or_default();
+        lists.abstracts.entry(0).or_default().insert(
+            0,
+            Level {
+                fmt: "upperRoman".into(),
+                text: "%1.".into(),
+                start: 1,
+                ..Level::default()
+            },
+        );
+        let story = story_of(&"item.\r".repeat(100_000));
+        let item = Some(ParagraphProp {
+            ilfo: Some(1),
+            ..Default::default()
+        });
+        let start = std::time::Instant::now();
+        let paragraphs = extract_paragraphs(&story, &vec![item; 100_000], &empty_styles(), &lists);
+        assert_eq!(paragraphs[3].number.as_deref(), Some("IV."));
+        // Past the largest roman numeral Word counts to, digits.
+        assert_eq!(paragraphs[99_999].number.as_deref(), Some("100000."));
+        assert_eq!(build_sentence_chunks(paragraphs, 3).len(), 33_334);
+        assert!(start.elapsed().as_secs() < 30);
     }
 }

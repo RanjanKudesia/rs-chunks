@@ -30,6 +30,9 @@ pub struct Fib {
     pub plcf_end_txt: (u32, u32),
     pub fc_dgg_info: u32,
     pub lcb_dgg_info: u32,
+    /// The list definitions and the overrides `sprmPIlfo` points at.
+    pub plf_lst: (u32, u32),
+    pub plf_lfo: (u32, u32),
 }
 
 fn read_u16(data: &[u8], offset: usize) -> Result<u16, String> {
@@ -174,5 +177,7 @@ pub fn parse_fib(word_doc: &[u8]) -> Result<Fib, String> {
         plcf_end_txt: read_optional(47),
         fc_dgg_info,
         lcb_dgg_info,
+        plf_lst: read_optional(73),
+        plf_lfo: read_optional(74),
     })
 }

@@ -7,6 +7,7 @@ pub mod context;
 pub mod fib;
 pub mod images;
 pub(crate) mod json;
+mod lists;
 pub mod loader;
 mod notes;
 pub mod paragraph_props;

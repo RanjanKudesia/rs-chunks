@@ -13,30 +13,30 @@ use quick_xml::events::Event;
 use quick_xml::Reader;
 
 #[derive(Debug, Clone, Default)]
-struct Level {
-    fmt: String,
-    text: String,
-    start: u32,
+pub(crate) struct Level {
+    pub(crate) fmt: String,
+    pub(crate) text: String,
+    pub(crate) start: u32,
     /// `w:isLgl`: letters and Roman numerals show as digits (`Section 1.01`
     /// under `Article I`).
-    legal: bool,
+    pub(crate) legal: bool,
     /// `w:lvlRestart`: how many of the levels above restart this one; all of
     /// them where it is not given.
-    restart: Option<u8>,
+    pub(crate) restart: Option<u8>,
 }
 
 /// A `w:num`: the list it counts in, and what it changes there.
 #[derive(Debug, Default)]
-struct Num {
-    abstract_id: u32,
-    starts: HashMap<u8, u32>,
-    levels: HashMap<u8, Level>,
+pub(crate) struct Num {
+    pub(crate) abstract_id: u32,
+    pub(crate) starts: HashMap<u8, u32>,
+    pub(crate) levels: HashMap<u8, Level>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Numbering {
-    abstracts: HashMap<u32, HashMap<u8, Level>>,
-    nums: HashMap<u32, Num>,
+    pub(crate) abstracts: HashMap<u32, HashMap<u8, Level>>,
+    pub(crate) nums: HashMap<u32, Num>,
 }
 
 fn attr(e: &quick_xml::events::BytesStart<'_>, local: &[u8]) -> Option<String> {

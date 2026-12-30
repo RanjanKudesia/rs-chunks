@@ -26,9 +26,10 @@ pub struct ParagraphProp {
     pub page_break_before: bool,
     /// `sprmPIlfo` — 1-based index into the list format table; 0 means the
     /// paragraph is not part of a list.
-    pub ilfo: u16,
-    /// `sprmPIlvl` — 0-based list nesting level, valid only when `ilfo > 0`.
-    pub ilvl: u8,
+    /// `None` leaves it to the style; 0 takes the style's list away.
+    pub ilfo: Option<u16>,
+    /// `sprmPIlvl` — 0-based list nesting level.
+    pub ilvl: Option<u8>,
 }
 
 const SPRM_P_F_IN_TABLE: u16 = 0x2416;
@@ -52,7 +53,7 @@ fn read_u32(data: &[u8], offset: usize) -> Option<u32> {
         .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-fn parse_grpprl(grpprl: &[u8], prop: &mut ParagraphProp) {
+pub(super) fn parse_grpprl(grpprl: &[u8], prop: &mut ParagraphProp) {
     let mut p = 0usize;
     while p + 2 <= grpprl.len() {
         let opcode = u16::from_le_bytes([grpprl[p], grpprl[p + 1]]);
@@ -98,10 +99,10 @@ fn parse_grpprl(grpprl: &[u8], prop: &mut ParagraphProp) {
                 prop.page_break_before = (op[0] & 0x01) != 0;
             }
             SPRM_P_ILFO if op.len() >= 2 => {
-                prop.ilfo = u16::from_le_bytes([op[0], op[1]]);
+                prop.ilfo = Some(u16::from_le_bytes([op[0], op[1]]));
             }
             SPRM_P_ILVL if !op.is_empty() => {
-                prop.ilvl = op[0];
+                prop.ilvl = Some(op[0]);
             }
             _ => {}
         }
@@ -348,8 +349,8 @@ mod tests {
         assert!(p.f_in_table, "sprmPFInTable");
         assert!(p.f_tt_p, "sprmPFTtp");
         assert!(p.page_break_before, "sprmPFPageBreakBefore");
-        assert_eq!(p.ilfo, 3, "sprmPIlfo");
-        assert_eq!(p.ilvl, 2, "sprmPIlvl — the list nesting level");
+        assert_eq!(p.ilfo, Some(3), "sprmPIlfo");
+        assert_eq!(p.ilvl, Some(2), "sprmPIlvl — the list nesting level");
     }
 
     /// A grpprl only reaches the sprm parser if the record length is right:
@@ -372,7 +373,7 @@ mod tests {
             props[0].page_break_before,
             "trailing sprm was truncated away"
         );
-        assert_eq!(props[0].ilvl, 4);
+        assert_eq!(props[0].ilvl, Some(4));
     }
 
     #[test]
@@ -389,7 +390,7 @@ mod tests {
         let (word_doc, plcf) = fkp_document(&[(0, record)]);
         let props = parse_paragraph_props(&word_doc, &plcf, 0, plcf.len() as u32).unwrap();
         assert_eq!(props[0].istd, 3);
-        assert_eq!(props[0].ilvl, 5);
+        assert_eq!(props[0].ilvl, Some(5));
     }
 
     #[test]
