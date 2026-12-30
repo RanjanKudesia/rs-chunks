@@ -20,12 +20,13 @@ use crate::document::{
 
 use super::book::{Book, Needs};
 use super::common::{cell_to_string, header_below_title, Title};
+use super::package::Package;
 use super::page_aware::range_ref_from_indices;
 
 pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, String> {
-    let book = Book::from_bytes(
-        data,
-        ext,
+    let package = Package::new(data, ext)?;
+    let book = Book::read(
+        &package,
         Needs {
             tables: true,
             table_names: false,
@@ -36,13 +37,12 @@ pub(crate) fn document_from_bytes(data: &[u8], ext: &str) -> Result<Document, St
     )?;
     let names = book.sheet_names();
     let mut image_out = Vec::new();
-    let images = super::images::collect_spreadsheet_images(data, ext, &names, &mut image_out);
+    let images = super::images::package_images(&package, &names, &mut image_out);
     let metadata = match ext {
-        "xlsx" | "xlsm" | "xlsb" | "xltx" | "xltm" => {
-            crate::formats::zip_limits::open_workbook(std::io::Cursor::new(data), "")
-                .map(|mut a| crate::formats::opc_props::read(&mut a))
-                .unwrap_or_default()
-        }
+        "xlsx" | "xlsm" | "xlsb" | "xltx" | "xltm" => package
+            .zip()
+            .map(|mut a| crate::formats::opc_props::read(&mut a))
+            .unwrap_or_default(),
         "ods" => crate::formats::odf::container::properties(data),
         _ => crate::formats::ole_props::read(data),
     };

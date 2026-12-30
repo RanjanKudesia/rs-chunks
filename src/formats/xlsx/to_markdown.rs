@@ -1,10 +1,15 @@
+use super::package::Package;
 use crate::formats::md::inline::literal_cell;
 use calamine::Data;
+use std::borrow::Cow;
 
-fn escape_md_cell(s: &str) -> String {
-    literal_cell(s)
-        .replace('|', "\\|")
-        .replace(['\n', '\r'], " ")
+fn escape_md_cell(s: &str) -> Cow<'_, str> {
+    let text = literal_cell(s);
+    // Most cells have neither, and need no copies.
+    if !text.contains(['|', '\n', '\r']) {
+        return text;
+    }
+    text.replace('|', "\\|").replace(['\n', '\r'], " ").into()
 }
 
 /// One sheet as a Markdown table, written straight from the grid: a `String`
@@ -34,7 +39,10 @@ fn sheet_markdown(sheet_name: &str, rows: &[&[Data]]) -> String {
         for col in 0..max_cols {
             out.push(' ');
             if let Some(cell) = row.get(col) {
-                out.push_str(&escape_md_cell(&cell_to_string(cell)));
+                match cell {
+                    Data::String(s) => out.push_str(&escape_md_cell(s)),
+                    _ => out.push_str(&escape_md_cell(&cell_to_string(cell))),
+                }
             }
             out.push_str(" |");
         }
@@ -75,7 +83,8 @@ fn sheet_section(sheet: &super::book::BookSheet, rows: &[&[Data]]) -> String {
 }
 
 pub(super) fn to_markdown(data: &[u8], ext: &str) -> Result<String, String> {
-    markdown_from_book(&super::book::Book::from_bytes(data, ext, NEEDS)?)
+    let package = Package::new(data, ext)?;
+    markdown_from_book(&super::book::Book::read(&package, NEEDS)?)
 }
 
 const NEEDS: super::book::Needs = super::book::Needs {
@@ -122,12 +131,12 @@ pub(super) fn to_markdown_with_images(
     ext: &str,
 ) -> Result<crate::chunk::MarkdownWithImages, String> {
     use super::common::row_is_empty_public;
-    let book = super::book::Book::from_bytes(data, ext, NEEDS)?;
+    let package = Package::new(data, ext)?;
+    let book = super::book::Book::read(&package, NEEDS)?;
     let sheet_names = book.sheet_names();
 
     let mut image_out: crate::chunk::ExtractedImages = Vec::new();
-    let image_infos =
-        super::images::collect_spreadsheet_images(data, ext, &sheet_names, &mut image_out);
+    let image_infos = super::images::package_images(&package, &sheet_names, &mut image_out);
     let mut sheet_image_map: std::collections::HashMap<usize, Vec<String>> =
         std::collections::HashMap::new();
     for info in image_infos {

@@ -119,20 +119,22 @@ fn relationships<R: Read + Seek>(
     limits: &mut Limits,
 ) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    elements(archive, rels, limits, |event| {
-        let Event::Start(e) = event else { return };
-        if e.local_name().as_ref() != b"Relationship" {
-            return;
-        }
-        let attribute = |name: &[u8]| {
-            let a = e.attributes().flatten().find(|a| a.key.as_ref() == name);
-            a.map(|a| decode_attr(&a)).unwrap_or_default()
-        };
-        if out.len() < 1000 {
-            out.push((attribute(b"Type"), attribute(b"Target")));
-        }
-    });
+    elements(archive, rels, limits, |event| relationship(event, &mut out));
     out
+}
+
+fn relationship(event: Event, out: &mut Vec<(String, String)>) {
+    let Event::Start(e) = event else { return };
+    if e.local_name().as_ref() != b"Relationship" {
+        return;
+    }
+    let attribute = |name: &[u8]| {
+        let a = e.attributes().flatten().find(|a| a.key.as_ref() == name);
+        a.map(|a| decode_attr(&a)).unwrap_or_default()
+    };
+    if out.len() < 1000 {
+        out.push((attribute(b"Type"), attribute(b"Target")));
+    }
 }
 
 /// Hand `each` the events of the XML part `name`, an empty element as a start
@@ -141,11 +143,15 @@ fn elements<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     name: &str,
     limits: &mut Limits,
-    mut each: impl FnMut(Event),
+    each: impl FnMut(Event),
 ) {
-    let Ok(part) = archive.by_name(name) else {
-        return;
-    };
+    if let Ok(part) = archive.by_name(name) {
+        events(part, limits, each);
+    }
+}
+
+/// [`elements`] of a part's bytes.
+fn events(part: impl Read, limits: &mut Limits, mut each: impl FnMut(Event)) {
     let mut part = part.take(limits.bytes);
     let mut xml = quick_xml::Reader::from_reader(BufReader::new(&mut part));
     xml.config_mut().expand_empty_elements = true;
@@ -172,11 +178,21 @@ fn elements<R: Read + Seek>(
 /// The workbook's `person` list: id to display name.
 pub(super) fn persons<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
+    // `xl/_rels/workbook.xml.rels`, when it has been unpacked already.
+    workbook_rels: Option<&[u8]>,
     limits: &mut Limits,
 ) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for rels in ["xl/_rels/workbook.xml.rels", "xl/_rels/workbook.bin.rels"] {
-        for (kind, target) in relationships(archive, rels, limits) {
+        let found = match workbook_rels.filter(|_| rels.ends_with(".xml.rels")) {
+            Some(bytes) => {
+                let mut found = Vec::new();
+                events(bytes, limits, |event| relationship(event, &mut found));
+                found
+            }
+            None => relationships(archive, rels, limits),
+        };
+        for (kind, target) in found {
             if !kind.ends_with("/person") {
                 continue;
             }

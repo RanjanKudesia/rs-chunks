@@ -7,17 +7,16 @@
 //! format other than General; `.ods` is in `ods_formats`.
 
 use std::collections::HashMap;
-use std::io::{BufReader, Cursor, Read};
+use std::io::{BufReader, Read};
 use std::rc::Rc;
 
 use calamine::{Data, Range, Sheets, Style};
-use zip::ZipArchive;
 
-use super::common::{cell_to_string, resolve_sheet_part, Workbook, MAX_SHEET_COLS};
-use super::grid::CFB_MAGIC;
+use super::common::{cell_to_string, Workbook, MAX_SHEET_COLS};
 use super::hidden::{biff, biff12_record, le16, le32, BOF, EOF};
 use super::numfmt::{NumFmt, TimeKind};
 use super::ods_formats::OdsFormats;
+use super::package::{Package, SheetParts, Zip};
 
 /// Bytes a shown number may have before it counts against the text budget: a
 /// format's own words can be far longer than the number.
@@ -210,23 +209,26 @@ fn show_at(
 
 /// The formats calamine does not hand over with the cells.
 #[derive(Default)]
-pub(super) enum CellFormats {
+pub(super) enum CellFormats<'a> {
     #[default]
     None,
     /// The workbook stream, where each sheet starts in it, and the XF list.
-    Xls(Vec<u8>, Vec<usize>, StyleFormats),
-    Xlsb(Box<ZipArchive<Cursor<Vec<u8>>>>, StyleFormats),
+    Xls(Rc<Vec<u8>>, Vec<usize>, StyleFormats),
+    Xlsb(Box<Zip<'a>>, Rc<SheetParts>, StyleFormats),
     Ods(OdsFormats),
 }
 
-impl CellFormats {
-    /// What `data`, open as `workbook`, needs; nothing when all is General.
+impl<'a> CellFormats<'a> {
+    /// What the package, open as `workbook`, needs; nothing when all is General.
     /// A part that cannot be read formats nothing.
-    pub(super) fn read(data: &[u8], workbook: &Workbook) -> CellFormats {
+    pub(super) fn read(package: &Package<'a>, workbook: &Workbook) -> CellFormats<'a> {
         match workbook {
-            Sheets::Xls(_) if data.starts_with(CFB_MAGIC) => xls(data),
-            Sheets::Xlsb(_) => xlsb(data),
-            Sheets::Ods(_) => OdsFormats::read(data).map_or(CellFormats::None, CellFormats::Ods),
+            Sheets::Xls(_) => package.stream.clone().map_or(CellFormats::None, xls),
+            Sheets::Xlsb(_) => xlsb(package),
+            Sheets::Ods(_) => package
+                .zip()
+                .and_then(OdsFormats::read)
+                .map_or(CellFormats::None, CellFormats::Ods),
             _ => CellFormats::None,
         }
     }
@@ -246,8 +248,8 @@ impl CellFormats {
             CellFormats::Xls(stream, sheets, formats) => sheets
                 .get(index)
                 .map_or(0, |&at| xls_cells(stream, at, formats, range, raw, room)),
-            CellFormats::Xlsb(archive, formats) => {
-                let path = match resolve_sheet_part(archive, name) {
+            CellFormats::Xlsb(archive, parts, formats) => {
+                let path = match parts.get(name) {
                     Some(p) => format!("xl/{p}"),
                     None => format!("xl/worksheets/sheet{}.bin", index + 1),
                 };
@@ -261,18 +263,7 @@ impl CellFormats {
 }
 
 /// BIFF: `FORMAT` and `XF` of the globals substream.
-fn xls(data: &[u8]) -> CellFormats {
-    let Ok(mut file) = cfb::CompoundFile::open(Cursor::new(data)) else {
-        return CellFormats::None;
-    };
-    let mut stream = Vec::new();
-    let read = ["Workbook", "Book"].iter().any(|name| {
-        file.open_stream(name)
-            .is_ok_and(|mut s| s.read_to_end(&mut stream).is_ok())
-    });
-    if !read {
-        return CellFormats::None;
-    }
+fn xls<'a>(stream: Rc<Vec<u8>>) -> CellFormats<'a> {
     let wide = biff(&stream, 0)
         .next()
         .is_some_and(|(id, body)| id == BOF && le16(body, 0) == Some(0x0600));
@@ -380,9 +371,8 @@ fn records(mut part: impl Read, head: usize, mut each: impl FnMut(usize, &[u8]))
 }
 
 /// `BrtFmt` and the cell `BrtXF` records of `xl/styles.bin`.
-fn xlsb(data: &[u8]) -> CellFormats {
-    let Ok(mut archive) = crate::formats::zip_limits::open_workbook(Cursor::new(data.to_vec()), "")
-    else {
+fn xlsb<'a>(package: &Package<'a>) -> CellFormats<'a> {
+    let Some(mut archive) = package.zip() else {
         return CellFormats::None;
     };
     let mut codes: HashMap<usize, String> = HashMap::new();
@@ -412,7 +402,7 @@ fn xlsb(data: &[u8]) -> CellFormats {
     if formats.is_general() {
         return CellFormats::None;
     }
-    CellFormats::Xlsb(Box::new(archive), formats)
+    CellFormats::Xlsb(Box::new(archive), package.parts(), formats)
 }
 
 /// The number cells of one BIFF12 sheet: `BrtRowHdr`, then `BrtCellRk`,

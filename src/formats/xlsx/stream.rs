@@ -24,11 +24,12 @@ use crate::chunk::Chunk;
 use crate::error::{ChunkError, Result};
 
 use super::common::{
-    build_headers, data_start_with_header_fallback, detect_header_row, filled,
-    open_spreadsheet_from_bytes, read_worksheet_range, row_is_empty_public, row_line, Title,
-    XlsxChunkRecord, CT_ROW, CT_SLIDING_WINDOW,
+    build_headers, data_start_with_header_fallback, detect_header_row, filled, open_package,
+    read_worksheet_range, row_is_empty_public, row_line, Title, XlsxChunkRecord, CT_ROW,
+    CT_SLIDING_WINDOW,
 };
 use super::hidden::Hidden;
+use super::package::Package;
 
 // ── Pre-parsed sheet data (row / sliding_window state machines) ───────────────
 
@@ -59,10 +60,11 @@ fn parse_sheets_for_streaming(
     sheet_names: Vec<String>,
     skip_empty_rows: bool,
 ) -> std::result::Result<(Vec<SheetData>, Vec<String>), String> {
-    let mut workbook = open_spreadsheet_from_bytes(data, ext)?;
+    let package = Package::new(data, ext)?;
+    let mut workbook = open_package(&package)?;
 
     let workbook_sheet_names = workbook.sheet_names().to_vec();
-    let hidden = super::hidden::read(data, ext, workbook.sheets_metadata(), None);
+    let hidden = super::hidden::read(&package, workbook.sheets_metadata(), None);
     let selected_sheets = if sheet_names.is_empty() {
         workbook_sheet_names.clone()
     } else {
@@ -75,7 +77,7 @@ fn parse_sheets_for_streaming(
     };
 
     let mut result = Vec::new();
-    let mut budget = super::grid::GridBudget::new(data, &workbook);
+    let mut budget = super::grid::GridBudget::new(&package, &workbook);
     let mut first_sheet_error: Option<String> = None;
     // Streaming must report the same skipped sheets the batch path does, or the
     // two disagree about the same workbook.

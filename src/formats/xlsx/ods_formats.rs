@@ -3,7 +3,7 @@
 //! only; a number whose style is General keeps its value's own text.
 
 use std::collections::HashMap;
-use std::io::{BufReader, Cursor, Read};
+use std::io::{BufReader, Read};
 
 use calamine::{Data, Range};
 use quick_xml::events::{BytesStart, Event};
@@ -11,6 +11,7 @@ use quick_xml::events::{BytesStart, Event};
 use super::cell_formats::{replace, time_text, Raw};
 use super::common::{cell_to_string, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::numfmt::TimeKind;
+use super::package::Zip;
 
 /// Longer than any format writes; such a cell keeps its value.
 const MAX_SHOWN: usize = 256;
@@ -368,8 +369,7 @@ fn walk(part: impl Read, content: &mut Content) {
 }
 
 impl OdsFormats {
-    pub(super) fn read(data: &[u8]) -> Option<OdsFormats> {
-        let mut zip = crate::formats::zip_limits::open_workbook(Cursor::new(data), "").ok()?;
+    pub(super) fn read(mut zip: Zip) -> Option<OdsFormats> {
         let mut content = Content::default();
         // The named styles first: the cells' own come before the cells.
         for name in ["styles.xml", "content.xml"] {
