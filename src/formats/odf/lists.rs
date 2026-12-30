@@ -68,6 +68,15 @@ pub(super) struct HeadingCount {
     pub start: Option<u32>,
 }
 
+/// Whether the outline style numbers any level: most name one and number none.
+pub(super) fn outline_numbered(styles: &str) -> bool {
+    styles.split("outline-level-style ").skip(1).any(|rest| {
+        let tag = rest.split('>').next().unwrap_or(rest);
+        let empty = tag.contains("num-format=\"\"") || tag.contains("num-format=''");
+        tag.contains("num-format=") && !empty
+    })
+}
+
 #[derive(Default)]
 pub(super) struct Lists {
     /// `text:outline-style`'s name, and where its headings stand.
@@ -105,7 +114,7 @@ impl Lists {
     /// [`Self::style`] as the walk meets them, and replace these.
     pub(super) fn read(&mut self, xml: &str) {
         // A part without a numbered level changes nothing: not worth a parse.
-        if !xml.contains("list-level-style-number") && !xml.contains("outline-level-style") {
+        if !xml.contains("list-level-style-number") && !outline_numbered(xml) {
             return;
         }
         let mut reader = quick_xml::Reader::from_str(xml);
