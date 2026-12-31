@@ -57,7 +57,74 @@ fn without_removed(xml: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// `xml` with one branch of each `<mc:AlternateContent>`, the first, as the
+/// body walker reads: the others say the same again.
+fn first_branch(xml: &str) -> Cow<'_, str> {
+    let mut out = String::new();
+    let mut kept = 0;
+    // Per open AlternateContent: has a branch been taken?
+    let mut taken: Vec<bool> = Vec::new();
+    // Where the branch being left out starts, and the branches open in it.
+    let (mut from, mut depth) = (0, 0usize);
+    for (at, tag) in tags_from(xml, 0) {
+        let close = tag.starts_with(b"</");
+        let name = &tag[1 + usize::from(close)..];
+        let named = |n: &[u8]| {
+            name.strip_prefix(n)
+                .and_then(|rest| rest.first())
+                .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>'))
+        };
+        let branch = named(b"mc:Choice") || named(b"mc:Fallback");
+        if !branch && !named(b"mc:AlternateContent") {
+            continue;
+        }
+        // Looked for up to the next tag only, so the whole pass stays linear.
+        let stop = tag[1..].iter().position(|&b| b == b'>' || b == b'<');
+        let Some(stop) = stop
+            .map(|i| at + i + 2)
+            .filter(|&i| xml.as_bytes()[i - 1] == b'>')
+        else {
+            continue;
+        };
+        if xml[..stop].ends_with("/>") {
+            continue;
+        }
+        match (branch, close) {
+            (true, false) if depth > 0 => depth += 1,
+            (true, true) if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    out.push_str(&xml[kept..from]);
+                    kept = stop;
+                }
+            }
+            (false, _) if depth > 0 => {}
+            (false, false) => taken.push(false),
+            (false, true) => {
+                taken.pop();
+            }
+            (true, false) => match taken.last_mut() {
+                Some(true) => (from, depth) = (at, 1),
+                Some(t) => *t = true,
+                None => {}
+            },
+            (true, true) => {}
+        }
+    }
+    // A branch never closed is left out to the end.
+    if depth > 0 {
+        out.push_str(&xml[kept..from]);
+        kept = xml.len();
+    }
+    if kept == 0 && out.is_empty() {
+        return Cow::Borrowed(xml);
+    }
+    out.push_str(&xml[kept..]);
+    Cow::Owned(out)
+}
+
 pub(super) fn extract_text_from_xml(xml: &str) -> Result<String, String> {
+    let xml = &*first_branch(xml);
     let xml = &*without_removed(xml);
     let mut out = String::new();
     let mut cursor = 0usize;
