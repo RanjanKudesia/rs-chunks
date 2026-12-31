@@ -184,7 +184,7 @@ fn xml_encoding(head: &[u8]) -> &'static Encoding {
         let at = memchr::memmem::find(declaration, b"encoding")? + "encoding".len();
         let value = declaration[at..].trim_ascii_start().strip_prefix(b"=")?;
         let (quote, value) = value.trim_ascii_start().split_first()?;
-        Encoding::for_label(value.split(|c| c == quote).next()?)
+        Encoding::for_label_no_replacement(value.split(|c| c == quote).next()?)
     };
     // A declaration read byte by byte is not in UTF-16, whatever it says.
     declared()
