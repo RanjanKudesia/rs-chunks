@@ -27,16 +27,10 @@ use super::xml_text::qname_eq;
 /// requiring `<w:numPr>`. Matches Word's built-in list styles (ListNumber,
 /// ListBullet, List, and their numbered variants like ListNumber2) as well as
 /// the common single-word aliases used by older or third-party templates.
+/// "List Paragraph" is only an indent: a list when numbering applies.
 fn is_list_style(style: &str) -> bool {
     let lower = style.to_ascii_lowercase();
-    // Exact or prefix matches: "listbullet", "listnumber", "list", "list2"…
-    let prefixes = ["listbullet", "listnumber", "listparagraph", "list"];
-    for prefix in &prefixes {
-        if lower == *prefix || lower.starts_with(prefix) {
-            return true;
-        }
-    }
-    false
+    lower.starts_with("list") && !lower.starts_with("listparagraph")
 }
 
 /// A body-level `<w:altChunk>` placeholder, resolved later in

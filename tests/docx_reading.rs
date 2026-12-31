@@ -246,6 +246,29 @@ fn num_id_zero_switches_numbering_off() {
 }
 
 #[test]
+fn list_paragraph_without_numbering_is_no_list() {
+    let styles = format!(
+        "<w:styles {NS}>{}{}{}</w:styles>",
+        style("ListParagraph", "List Paragraph", "", r#"<w:ind w:left="720"/>"#),
+        style("ListBullet", "List Bullet", "", ""),
+        style("Numbered", "List Paragraph Numbered", "ListParagraph", &num(1)),
+    );
+    let styled = |s: &str| format!(r#"<w:pStyle w:val="{s}"/>"#);
+    let body = pp(&styled("ListParagraph"), &r("indented"))
+        + &pp(&styled("ListBullet"), &r("bullet"))
+        + &pp(&(styled("ListParagraph") + &num(1)), &r("direct"))
+        + &pp(&styled("Numbered"), &r("through"));
+    let md = agree(&with(
+        &body,
+        &[("word/styles.xml", styles), ("word/numbering.xml", numbering())],
+    ));
+    assert!(md.trim_start().starts_with("indented\n"), "{md:?}");
+    for line in ["- bullet", "1. direct", "2. through"] {
+        assert!(md.contains(line), "{line:?} in {md:?}");
+    }
+}
+
+#[test]
 fn an_empty_nested_table_writes_nothing() {
     let empty = |rows: usize, cols: usize| {
         let row = format!("<w:tr>{}</w:tr>", cell("<w:p/>").repeat(cols));
