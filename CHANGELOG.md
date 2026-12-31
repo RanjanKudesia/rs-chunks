@@ -14,13 +14,56 @@ Earlier history is in the git log.
 
 ## [Unreleased]
 
+Markdown changes for many `.docx` files, and chunk text for some, so re-index those
+you need the fixes for.
+
 ### Changed
 
-- Office files are read faster, with the same output: most parts of a file are now
-  unpacked and parsed once, where they were read again for each feature. Compared
-  with 0.8.3, a typical `.xls` takes a third less time, `.docx`, `.docm`, `.xlsm`
-  and `.xltm` a quarter less, `.odt` a fifth less and `.xlsx` a sixth less.
-  Markdown from `.csv` takes about a third of the time it did.
+- Office files are read faster: most parts of a file are now unpacked and parsed
+  once, where they were read again for each feature. Compared with 0.8.3, a
+  typical `.xls` takes about a third less time, `.docx` and `.docm` a quarter less,
+  `.odt` a fifth less, `.xlsm` and `.xltm` a seventh less and `.xlsx` up to a tenth
+  less. Markdown from `.csv` takes about a third of the time it did.
+- Markdown shows a list number of more than one level in full, in every format
+  with list numbers: `- 10.48. Child`, where it was `48. Child`. Markdown has no
+  such number itself, so the item is a bullet that says it. Chunks already had it.
+- `.docx` Markdown: a line break inside a paragraph is a hard line break, where it
+  started a new paragraph.
+- `.docx`: tables nested more than 16 deep are kept as text in the cell they are in.
+
+### Added
+
+- `.docx`: the text of SmartArt, in chunks, Markdown and JSON.
+- `.docx` and `.pptx`: axis titles, and the titles of charts that have no data.
+  `.pptx` chart titles were missing altogether.
+- JSON: a list item has `number` where its `marker` alone reads as another number.
+
+### Fixed
+
+- `.docx`: `get_json` no longer crashes on tables nested thousands deep, and
+  `render_markdown` reads back the JSON of any nesting.
+- `.docx`: text after a text box that holds a table, in the same paragraph, is no
+  longer lost.
+- A Word, PowerPoint, Excel, OpenDocument or EPUB file with a part in UTF-16, or
+  with a byte that is not valid, keeps its text. Before, the document, slide or
+  sheet could come back empty without an error, or the file was refused. When
+  nothing in the main part can be read there is now an error.
+- `.docx`: "no numbering" set on a paragraph or a style is respected.
+- `.docx`: a footnote or endnote referred to from a paragraph of its own is in the
+  Markdown and in chunk metadata.
+- `.docx`: a text box in a header, footer or note is read once, not twice.
+- `.docx` Markdown: links stand where they are in the text. Two links with the same
+  words, or words that are also in an address, no longer spoil each other.
+- `.docx` Markdown: a list item with a picture keeps its number, and a nested item
+  after other content keeps its indent.
+- `.docx`: a drop cap is joined to its word, "List Paragraph" text without
+  numbering is no longer a bullet, and an empty nested table leaves nothing in its
+  cell (`.odt` too).
+- `.docx`: the Markdown and chunks made from the JSON match those made from the
+  file in many more cases: list numbers, note marks in cells, spaces and tabs.
+- `.pdf`: a document of blank pages gives an empty result instead of an error that
+  calls it scanned. Pages with only drawn shapes still give an error, which now
+  says so.
 
 ## [0.8.3] - 2026-12-31
 
