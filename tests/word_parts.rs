@@ -292,13 +292,14 @@ fn a_text_box_in_a_header_or_note_is_read_once() {
 }
 
 #[test]
-fn many_alternates_in_a_header_read_in_linear_time() {
+fn a_hostile_header_reads_in_linear_time() {
     let unit = "<mc:AlternateContent><mc:Choice><w:p><w:r><w:t>x</w:t></w:r></w:p></mc:Choice><mc:Fallback><w:p/></mc:Fallback></mc:AlternateContent>";
     for header in [
         unit.repeat(20_000),
         "<mc:AlternateContent><mc:Choice>".repeat(200_000),
         "<mc:Fallback".repeat(200_000),
         "<mc:Choice x".repeat(200_000) + ">",
+        "<w:del ".repeat(200_000) + "/>",
     ] {
         let data = docx(
             &format!(

@@ -41,6 +41,7 @@ fn without_removed(xml: &str) -> Cow<'_, str> {
             break;
         };
         if xml[..open].ends_with("/>") {
+            cursor = open;
             continue;
         }
         let close = format!("</w:{name}>");
