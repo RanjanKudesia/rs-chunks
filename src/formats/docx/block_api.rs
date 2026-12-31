@@ -558,7 +558,7 @@ fn resolve_charts<R: std::io::Read + std::io::Seek>(
                 .collect();
             // A part is one or the other: each parser finds nothing in the
             // other's.
-            let mut texts: Vec<String> = chart::parse_chart_title(&data).into_iter().collect();
+            let mut texts = chart::parse_chart_titles(&data);
             texts.extend(diagram::parse_diagram_xml(&data));
             (texts, rows)
         });

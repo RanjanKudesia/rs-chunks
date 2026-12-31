@@ -101,8 +101,10 @@ fn slide_texts(src: &Source, sentences: bool, owners: &[super::json::Owners]) ->
             {
                 parts.extend(texts.iter().map(|t| vec![(t.clone(), *id)]));
             }
-            for (rows, id) in slide.charts.iter().zip(&owners.charts) {
+            let charts = slide.chart_titles.iter().zip(&slide.charts);
+            for ((titles, rows), id) in charts.zip(&owners.charts) {
                 parts.push(vec![("Chart".into(), *id)]);
+                parts.extend(titles.iter().map(|t| vec![(t.clone(), *id)]));
                 parts.extend(rows.iter().map(|r| vec![(r.join(" | "), *id)]));
             }
             parts.retain(|p| p.iter().any(|(t, _)| !t.trim().is_empty()));

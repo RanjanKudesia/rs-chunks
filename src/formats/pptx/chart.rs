@@ -254,19 +254,22 @@ fn build_rows(mut categories: Vec<(usize, String)>, series: Vec<Series>) -> Vec<
     rows
 }
 
-/// The chart's own title (`<c:title>` ahead of the plot area; axis titles come
-/// after), one line. `None` when it is automatic or empty.
-pub fn parse_chart_title(xml_bytes: &[u8]) -> Option<String> {
+/// Titles kept from one chart: its own and its axes'.
+const MAX_TITLES: usize = 16;
+
+/// The chart's title and axis titles, one line each, in document order. An
+/// automatic or empty one gives nothing.
+pub fn parse_chart_titles(xml_bytes: &[u8]) -> Vec<String> {
     let mut reader = Reader::from_reader(BufReader::new(xml_bytes));
     let mut buf = Vec::new();
     let (mut in_title, mut in_text) = (false, false);
     let mut title = String::new();
-    loop {
+    let mut titles = Vec::new();
+    while titles.len() < MAX_TITLES {
         let mut spill = String::new();
         match read_event_folding_entities!(reader, &mut buf, &mut spill) {
             Ok(Event::Eof) | Err(_) => break,
             Ok(Event::Start(e)) => match local_name(e.name()).as_slice() {
-                b"plotArea" => break,
                 b"title" => in_title = true,
                 // Rich text, or a title taken from a cell (cached value).
                 b"t" | b"v" => in_text = in_title,
@@ -278,7 +281,14 @@ pub fn parse_chart_title(xml_bytes: &[u8]) -> Option<String> {
             }
             Ok(Event::CData(e)) if in_text => title.push_str(&String::from_utf8_lossy(&e)),
             Ok(Event::End(e)) => match local_name(e.name()).as_slice() {
-                b"title" => break,
+                b"title" => {
+                    in_title = false;
+                    let line = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if !line.is_empty() {
+                        titles.push(line);
+                    }
+                    title.clear();
+                }
                 b"t" | b"v" => in_text = false,
                 _ => {}
             },
@@ -286,8 +296,7 @@ pub fn parse_chart_title(xml_bytes: &[u8]) -> Option<String> {
         }
         buf.clear();
     }
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    (!title.is_empty()).then_some(title)
+    titles
 }
 
 /// `8.200000000000001` is what the file says; `8.2` is what it means.

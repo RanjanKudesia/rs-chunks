@@ -268,18 +268,7 @@ impl Builder {
             owners.diagrams.push(common.id);
             let blocks = paras
                 .iter()
-                .map(|t| Block::Paragraph {
-                    common: self.common(n, None, &path),
-                    text: t.clone(),
-                    spans: hidden
-                        .then(|| Span {
-                            text: t.clone(),
-                            hidden,
-                            ..Span::default()
-                        })
-                        .into_iter()
-                        .collect(),
-                })
+                .map(|t| self.text_block(n, t, hidden, &path))
                 .collect();
             self.out.push(Block::Drawing {
                 common,
@@ -289,10 +278,15 @@ impl Builder {
                 shape: false,
             });
         }
-        for (rows, &hidden) in s.charts.iter().zip(&s.hidden_charts) {
+        let charts = s.chart_titles.iter().zip(&s.charts);
+        for ((titles, rows), &hidden) in charts.zip(&s.hidden_charts) {
             let common = self.common(n, None, &path);
             owners.charts.push(common.id);
-            let table = Block::Table {
+            let mut blocks: Vec<Block> = titles
+                .iter()
+                .map(|t| self.text_block(n, t, hidden, &path))
+                .collect();
+            blocks.push(Block::Table {
                 common: self.common(n, None, &path),
                 rows: rows
                     .iter()
@@ -314,16 +308,32 @@ impl Builder {
                         header: r == 0,
                     })
                     .collect(),
-            };
+            });
             self.out.push(Block::Drawing {
                 common,
                 alt: None,
                 object: None,
-                blocks: vec![table],
+                blocks,
                 shape: false,
             });
         }
         owners
+    }
+
+    /// One line of a diagram or a chart's titles.
+    fn text_block(&mut self, n: usize, text: &str, hidden: bool, path: &[usize]) -> Block {
+        Block::Paragraph {
+            common: self.common(n, None, path),
+            text: text.to_string(),
+            spans: hidden
+                .then(|| Span {
+                    text: text.to_string(),
+                    hidden,
+                    ..Span::default()
+                })
+                .into_iter()
+                .collect(),
+        }
     }
 
     /// A shape's paragraphs: consecutive list items of one kind form a list.

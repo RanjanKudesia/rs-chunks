@@ -130,6 +130,7 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
     let mut w = Walked::default();
     let (mut diagrams, mut charts) = (Vec::new(), Vec::new());
     let (mut hidden_diagrams, mut hidden_charts) = (Vec::new(), Vec::new());
+    let mut chart_titles = Vec::new();
     // The shape being rebuilt.
     let mut shape: Option<Shape> = None;
     let mut titles: Vec<Item> = Vec::new();
@@ -237,7 +238,9 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                         _ => None,
                     })
                     .collect();
-                if !texts.is_empty() {
+                if blocks.iter().any(|b| matches!(b, Block::Table { .. })) {
+                    chart_titles.push(texts);
+                } else if !texts.is_empty() {
                     owners.diagrams.push(id);
                     diagrams.push(texts);
                     hidden_diagrams.push(
@@ -262,6 +265,7 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
         walked: w,
         diagrams,
         charts,
+        chart_titles,
         hidden_diagrams,
         hidden_charts,
         notes: None,

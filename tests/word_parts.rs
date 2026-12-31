@@ -79,6 +79,31 @@ fn diagram(texts: &[&str]) -> String {
     format!("<dgm:dataModel {NS}><dgm:ptLst>{pts}</dgm:ptLst></dgm:dataModel>")
 }
 
+fn rich(tag: &str, text: &str) -> String {
+    format!(
+        "<c:{tag}><c:tx><c:rich><a:p><a:r><a:t>{text}</a:t></a:r></a:p></c:rich></c:tx></c:{tag}>"
+    )
+}
+
+/// A chart part: title, axis titles, and one point when `data`.
+fn chart(title: &str, axes: &[&str], data: bool) -> String {
+    let title = if title.is_empty() {
+        String::new()
+    } else {
+        rich("title", title)
+    };
+    let ser = if data {
+        "<c:barChart><c:ser><c:tx><c:v>Sales</c:v></c:tx><c:cat><c:strLit><c:pt idx=\"0\"><c:v>Q1</c:v></c:pt></c:strLit></c:cat><c:val><c:numLit><c:pt idx=\"0\"><c:v>5</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart>"
+    } else {
+        ""
+    };
+    let axes: String = axes
+        .iter()
+        .map(|a| format!("<c:valAx>{}</c:valAx>", rich("title", a)))
+        .collect();
+    format!("<c:chartSpace {NS}><c:chart>{title}<c:plotArea>{ser}{axes}</c:plotArea></c:chart></c:chartSpace>")
+}
+
 fn count(hay: &str, needle: &str) -> usize {
     hay.matches(needle).count()
 }
@@ -156,6 +181,76 @@ fn smartart_text_is_read_where_the_diagram_stands() {
             "after the diagram",
         ],
     );
+}
+
+fn charted(part: String) -> Vec<u8> {
+    let body = format!(
+        "{}<w:p>{}</w:p>{}",
+        p("before the chart"),
+        drawing(r#"<c:chart r:id="c1"/>"#),
+        p("after the chart")
+    );
+    docx(
+        &body,
+        &[("c1", "chart", "charts/chart1.xml")],
+        &[("word/charts/chart1.xml", part)],
+    )
+}
+
+#[test]
+fn chart_titles_are_kept_with_and_without_data() {
+    for data in [false, true] {
+        let file = charted(chart(
+            "Revenue by quarter",
+            &["Fiscal axis", "Euro axis"],
+            data,
+        ));
+        everywhere(
+            &file,
+            "x.docx",
+            &[
+                "before the chart",
+                "Revenue by quarter",
+                "Fiscal axis",
+                "Euro axis",
+                "after the chart",
+            ],
+        );
+    }
+    // Axis titles alone.
+    everywhere(
+        &charted(chart("", &["Lonely axis"], false)),
+        "x.docx",
+        &["before the chart", "Lonely axis", "after the chart"],
+    );
+    // No text at all: the placeholder, as before.
+    let md = chunks_rs::get_markdown_from_bytes(&charted(chart("", &[], false)), "x.docx").unwrap();
+    assert_eq!(count(&md, "[Image]"), 1, "{md}");
+}
+
+#[test]
+fn pptx_chart_titles_are_kept_with_and_without_data() {
+    for data in [false, true] {
+        let slide = format!(
+            r#"<p:sld {NS}><p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="c1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"#
+        );
+        let file = zip_of(&[
+            ("ppt/slides/slide1.xml", slide),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                rels(&[("c1", "chart", "../charts/chart1.xml")]),
+            ),
+            (
+                "ppt/charts/chart1.xml",
+                chart("Revenue by quarter", &["Fiscal axis", "Euro axis"], data),
+            ),
+        ]);
+        everywhere(
+            &file,
+            "x.pptx",
+            &["Revenue by quarter", "Fiscal axis", "Euro axis"],
+        );
+    }
 }
 
 #[test]

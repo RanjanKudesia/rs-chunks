@@ -26,6 +26,8 @@ pub(super) struct Slide {
     pub diagrams: Vec<Vec<String>>,
     /// Each chart's data rows (header first); charts with no rows are absent.
     pub charts: Vec<Vec<Vec<String>>>,
+    /// Each chart's title and axis titles.
+    pub chart_titles: Vec<Vec<String>>,
     /// Which of `diagrams` and `charts` are in a hidden frame.
     pub hidden_diagrams: Vec<bool>,
     pub hidden_charts: Vec<bool>,
@@ -104,13 +106,21 @@ impl Source {
                 }
             }
             let (mut charts, mut hidden_charts) = (Vec::new(), Vec::new());
+            let mut chart_titles = Vec::new();
             let in_hidden = super::chart::resolve_chart_parts(archive, name, &walked.hidden_rids);
             for part in super::chart::resolve_chart_parts(archive, name, &walked.chart_rids) {
                 if let Ok(bytes) = read_zip_entry(archive, &part) {
                     let rows = super::chart::parse_chart_xml(&bytes);
+                    let titles = super::chart::parse_chart_titles(&bytes);
+                    let hidden = in_hidden.contains(&part);
                     if !rows.is_empty() {
                         charts.push(rows);
-                        hidden_charts.push(in_hidden.contains(&part));
+                        chart_titles.push(titles);
+                        hidden_charts.push(hidden);
+                    } else if !titles.is_empty() {
+                        // Text with no table: as a diagram's.
+                        diagrams.push(titles);
+                        hidden_diagrams.push(hidden);
                     }
                 }
             }
@@ -133,6 +143,7 @@ impl Source {
                 walked,
                 diagrams,
                 charts,
+                chart_titles,
                 hidden_diagrams,
                 hidden_charts,
                 notes,
@@ -178,8 +189,9 @@ impl Source {
                 let mut c = super::slide_xml::content_of(&s.walked);
                 c.body_paragraphs
                     .extend(s.diagrams.iter().flatten().cloned());
-                for rows in &s.charts {
+                for (titles, rows) in s.chart_titles.iter().zip(&s.charts) {
                     c.body_paragraphs.push("Chart".to_string());
+                    c.body_paragraphs.extend(titles.iter().cloned());
                     c.body_paragraphs.extend(rows.iter().map(|r| r.join(" | ")));
                 }
                 c.notes_text = s.notes.as_ref().and_then(|n| {
@@ -213,8 +225,10 @@ impl Source {
                         .flatten()
                         .map(|t| SlideBlock::paragraph(t.clone())),
                 );
-                for rows in &s.charts {
+                for (titles, rows) in s.chart_titles.iter().zip(&s.charts) {
                     m.blocks.push(SlideBlock::paragraph("Chart".to_string()));
+                    m.blocks
+                        .extend(titles.iter().cloned().map(SlideBlock::paragraph));
                     m.blocks.push(SlideBlock::table(rows.clone()));
                 }
                 m.notes = s.notes.as_ref().and_then(|n| {
