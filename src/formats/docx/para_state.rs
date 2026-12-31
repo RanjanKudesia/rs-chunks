@@ -73,6 +73,8 @@ pub(super) struct ParaState {
     pub revisions: Vec<crate::document::Revision>,
     pub ruby: String,
     pub ruby_from: usize,
+    /// `w:framePr w:dropCap`: the paragraph is the next one's first letters.
+    pub drop_cap: bool,
     /// Page of the paragraph's first content (text or drawing), when seen.
     pub page: Option<u32>,
 }

@@ -303,3 +303,25 @@ fn an_empty_nested_table_writes_nothing() {
     let html = b"<table><tr><td>a<table><tr><td></td><td></td></tr></table></td><td>b</td></tr></table>";
     assert_eq!(get_markdown_from_bytes(html, "a.html").unwrap().trim(), "| a | b |\n| --- | --- |");
 }
+
+#[test]
+fn a_drop_cap_is_joined_to_its_paragraph() {
+    let cap = |kind: &str, s: &str| {
+        pp(&format!(r#"<w:framePr w:dropCap="{kind}" w:lines="3"/>"#), s)
+    };
+    let bold = |s: &str| format!("<w:r><w:rPr><w:b/></w:rPr><w:t>{s}</w:t></w:r>");
+    for kind in ["drop", "margin"] {
+        let body = cap(kind, &r("L")) + &pp(r#"<w:jc w:val="both"/>"#, &r("orem ipsum"));
+        assert_eq!(agree(&docx(&body)), "Lorem ipsum");
+        let head = cap(kind, &bold("L")) + &pp(r#"<w:outlineLvl w:val="0"/>"#, &bold("orem"));
+        assert_eq!(agree(&docx(&head)), "# **Lorem**");
+        assert_eq!(agree(&docx(&tbl(&cell(&body)))), agree(&docx(&tbl(&cell(&p(&r("Lorem ipsum")))))));
+        // No next paragraph: its own.
+        let end = p(&r("a")) + &cap(kind, &r("L"));
+        assert_eq!(agree(&docx(&end)), "a\n\nL");
+        let table = cap(kind, &r("L")) + &tbl(&cell(&p(&r("c")))) + &p(&r("orem"));
+        let md = agree(&docx(&table));
+        assert!(md.trim_start().starts_with("L\n\n|") && md.ends_with("orem"), "{md:?}");
+    }
+    assert_eq!(agree(&docx(&(cap("none", &r("L")) + &p(&r("orem"))))), "L\n\norem");
+}

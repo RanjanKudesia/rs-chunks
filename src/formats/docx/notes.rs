@@ -14,7 +14,7 @@ pub(super) const NOTE: char = '\u{FDEF}';
 
 /// One reference: where it sits (a byte offset in the paragraph's runs), and
 /// which note (`end`: an endnote).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct NoteRef {
     pub at: usize,
     pub end: bool,
