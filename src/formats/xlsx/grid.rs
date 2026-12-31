@@ -17,6 +17,8 @@ use super::cell_formats::{show, CellFormats, Raw, StyleFormats};
 use super::common::{Workbook, MAX_SHEET_COLS, MAX_SHEET_ROWS};
 use super::hidden::{biff, le16, le32, BOF, EOF};
 use super::package::Package;
+use super::package::Zip;
+use super::repair::utf8_parts;
 use crate::formats::zip_limits::bytes;
 
 pub(super) const CFB_MAGIC: &[u8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1";
@@ -73,6 +75,8 @@ pub struct GridBudget<'a> {
     pub(super) raw: Option<Raw>,
     /// Text of the copies made of merged cells.
     repeated: usize,
+    /// The file, to read again from a UTF-8 copy should a sheet fail. Once.
+    source: Option<(Zip<'a>, String)>,
 }
 
 impl<'a> GridBudget<'a> {
@@ -80,8 +84,16 @@ impl<'a> GridBudget<'a> {
     pub(super) fn new(package: &Package<'a>, workbook: &Workbook) -> GridBudget<'a> {
         GridBudget {
             formats: CellFormats::read(package, workbook),
+            source: package.zip().map(|zip| (zip, package.ext.clone())),
             ..GridBudget::default()
         }
+    }
+
+    /// The workbook from a UTF-8 copy of the file, if that changes anything.
+    pub(super) fn lossy(&mut self) -> Option<Workbook> {
+        let (zip, ext) = self.source.take()?;
+        let data = utf8_parts(zip, true)?;
+        super::common::open_spreadsheet_from_bytes(&data, &ext).ok()
     }
 
     /// Whether there is room for one more copy of a merged cell's value. The

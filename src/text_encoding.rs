@@ -192,6 +192,29 @@ fn xml_encoding(head: &[u8]) -> &'static Encoding {
         .unwrap_or(UTF_8)
 }
 
+/// Whether a part's first bytes can be XML at all.
+pub(crate) fn starts_as_xml(head: &[u8]) -> bool {
+    let head = head.strip_prefix(b"\xef\xbb\xbf").unwrap_or(head);
+    head.trim_ascii_start().first() == Some(&b'<')
+}
+
+/// Whether the part is a whole XML document: it has a root, and the root ends.
+pub(crate) fn root_closes(xml: &[u8]) -> bool {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Empty(_)) => return true,
+            Ok(Event::Start(root)) => {
+                let end = [b"</", root.name().as_ref()].concat();
+                return memchr::memmem::rfind(xml, &end).is_some();
+            }
+            Ok(Event::Eof) | Err(_) => return false,
+            _ => {}
+        }
+    }
+}
+
 /// Read an XML part as text; what its encoding cannot say becomes U+FFFD.
 pub(crate) fn read_xml(mut part: impl Read) -> std::io::Result<String> {
     let mut bytes = Vec::new();

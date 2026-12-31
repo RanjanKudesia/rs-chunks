@@ -19,8 +19,11 @@
 //! `common.rs` for that). The failure here happens at `open_workbook_auto`,
 //! before any sheet is read, so it has to be fixed in the package.
 
-use super::package::Package;
-use std::io::Write;
+use super::package::{Package, Zip};
+use crate::text_encoding::{decode_xml, starts_as_xml};
+use flate2::{Decompress, FlushDecompress, Status};
+use std::io::{Read, Write};
+use zip::CompressionMethod;
 
 /// The package's own relationships. calamine will not open a workbook without
 /// them, though it needs nothing from them but the usual place of the workbook.
@@ -83,6 +86,148 @@ pub(super) fn repaired(package: &Package) -> Option<Vec<u8>> {
         writer.finish().ok()?;
     }
     Some(out.into_inner())
+}
+
+/// The first bytes of a part still packed, and how many there were. `inflate`
+/// is used again: a new one for each part costs more than the whole check.
+fn head(
+    method: CompressionMethod,
+    mut raw: impl Read,
+    inflate: &mut Decompress,
+    out: &mut [u8],
+) -> usize {
+    // More than the longest preamble a deflate block can have.
+    let mut packed = [0; 512];
+    let mut got = 0;
+    while got < packed.len() {
+        match raw.read(&mut packed[got..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got += n,
+        }
+    }
+    if method == CompressionMethod::Stored {
+        let n = got.min(out.len());
+        out[..n].copy_from_slice(&packed[..n]);
+        return n;
+    }
+    inflate.reset(false);
+    // A little at a time: all that is given gets unpacked, wanted or not.
+    loop {
+        let (read, made) = (inflate.total_in() as usize, inflate.total_out() as usize);
+        if made >= out.len() || read >= got {
+            return made.min(out.len());
+        }
+        let some = &packed[read..got.min(read + 64)];
+        let done = inflate.decompress(some, &mut out[made..], FlushDecompress::None);
+        // What could be unpacked before an error still counts.
+        if !matches!(done, Ok(Status::Ok | Status::BufError)) {
+            return inflate.total_out() as usize;
+        }
+    }
+}
+
+fn is_utf8(zip: &mut Zip, i: usize) -> bool {
+    let Ok(mut part) = zip.by_index(i) else {
+        return true;
+    };
+    let size = part.size();
+    let mut bytes = Vec::new();
+    let read = part.by_ref().take(size).read_to_end(&mut bytes);
+    read.is_err() || std::str::from_utf8(&bytes).is_ok()
+}
+
+/// Whether a reader here takes the part for XML. Not the theme, nor what says
+/// nothing of the sheets; the document properties are read in any encoding.
+fn is_read_as_xml(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    [".xml", ".rels", ".vml"].iter().any(|e| name.ends_with(e))
+        && !["docprops/", "xl/theme/", "[content_types]", "xl/calcchain"]
+            .iter()
+            .any(|p| name.starts_with(p))
+}
+
+/// The zip with its XML parts rewritten as UTF-8 where they are not: those in
+/// UTF-16, and with `bad_bytes` also those holding a byte their encoding cannot.
+/// `None` when no part needs it.
+pub(super) fn utf8_parts(mut zip: Zip, bad_bytes: bool) -> Option<Vec<u8>> {
+    let mut changed = Vec::new();
+    let mut inflate = Decompress::new(false);
+    for i in 0..zip.len() {
+        let Ok(part) = zip.by_index_raw(i) else {
+            continue;
+        };
+        if !part.name().is_ok_and(|name| is_read_as_xml(&name)) {
+            continue;
+        }
+        // UTF-16 comes in pairs of bytes: half the parts need no look at all.
+        let mut two = [0; 2];
+        let read = if part.size() % 2 == 0 {
+            head(part.compression(), part, &mut inflate, &mut two)
+        } else {
+            drop(part);
+            0
+        };
+        let utf16 = matches!(
+            two[..read],
+            [0xff, 0xfe] | [0xfe, 0xff] | [b'<', 0] | [0, b'<']
+        );
+        if utf16 || (bad_bytes && !is_utf8(&mut zip, i)) {
+            changed.push(i);
+        }
+    }
+    if changed.is_empty() {
+        return None;
+    }
+
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut writer = zip::ZipWriter::new(&mut out);
+    for i in 0..zip.len() {
+        if !changed.contains(&i) {
+            writer.raw_copy_file(zip.by_index_raw(i).ok()?).ok()?;
+            continue;
+        }
+        let mut part = zip.by_index(i).ok()?;
+        let name = part.name().ok()?.to_string();
+        let size = part.size();
+        let mut bytes = Vec::new();
+        part.by_ref().take(size).read_to_end(&mut bytes).ok()?;
+        writer
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .ok()?;
+        writer.write_all(decode_xml(bytes).as_bytes()).ok()?;
+    }
+    writer.finish().ok()?;
+    Some(out.into_inner())
+}
+
+/// Whether there are sheets and none of their parts is XML: empty or garbage.
+/// calamine reads such a part as a sheet with no cells.
+pub(super) fn no_sheet_is_xml(package: &Package) -> bool {
+    let Some(mut zip) = package.zip() else {
+        return false;
+    };
+    let names: Vec<String> = match package.ext.as_str() {
+        "ods" => vec!["content.xml".to_string()],
+        _ => package.parts().all().map(|p| format!("xl/{p}")).collect(),
+    };
+    let mut broken = 0;
+    let mut inflate = Decompress::new(false);
+    for name in &names {
+        let Some(i) = zip.index_for_name(name) else {
+            return false;
+        };
+        let Ok(part) = zip.by_index_raw(i) else {
+            return false;
+        };
+        let mut start = [0; 64];
+        let read = head(part.compression(), part, &mut inflate, &mut start);
+        let start = &start[..read];
+        if starts_as_xml(start) || read == 64 && start.trim_ascii().is_empty() {
+            return false;
+        }
+        broken += 1;
+    }
+    broken > 0
 }
 
 /// Relationship ids whose Type is a plain worksheet.

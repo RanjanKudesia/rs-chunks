@@ -89,9 +89,12 @@ impl Source {
     pub fn from_archive(archive: &mut PptxArchive, needs: Needs) -> Result<Source, String> {
         let names = collect_slide_names(archive);
         let mut slides = Vec::with_capacity(names.len());
+        let mut broken = 0;
         for (number, name) in &names {
             let xml = read_zip_entry(archive, name)?;
             let walked = walk(&xml)?;
+            broken +=
+                usize::from(walked.items.is_empty() && !crate::text_encoding::root_closes(&xml));
             // Sibling parts are best-effort: a broken diagram, chart or notes
             // part must not fail the slide.
             let (mut diagrams, mut hidden_diagrams) = (Vec::new(), Vec::new());
@@ -139,6 +142,9 @@ impl Source {
                 links,
                 images,
             });
+        }
+        if broken > 0 && broken == names.len() {
+            return Err("every slide part is broken: nothing in them can be read".to_string());
         }
         limit_links(&mut slides);
         let sections =

@@ -128,8 +128,25 @@ pub fn open_spreadsheet_from_bytes(data: &[u8], ext: &str) -> Result<Workbook, S
     open_package(&Package::new(data, ext)?)
 }
 
-/// The same for a package already opened and checked.
+/// The same for a package already opened and checked. A byte that is not
+/// UTF-8 makes calamine refuse its part: then it is given U+FFFD in its place.
 pub(super) fn open_package(package: &Package) -> Result<Workbook, String> {
+    let workbook = open_as_is(package).or_else(|e| {
+        let clean = is_bad_byte(&e).then(|| package.lossy()).flatten();
+        clean.map_or(Err(e), |clean| open_as_is(&clean))
+    })?;
+    if super::repair::no_sheet_is_xml(package) {
+        return Err("Failed to open workbook: every sheet part is broken".to_string());
+    }
+    Ok(workbook)
+}
+
+/// Whether calamine gave up on a byte its part's encoding cannot say.
+fn is_bad_byte(error: &str) -> bool {
+    error.contains("cannot decode")
+}
+
+fn open_as_is(package: &Package) -> Result<Workbook, String> {
     // calamine reads the parts itself, each no further than its listed size.
     let (ext, is_xls) = (package.ext.as_str(), package.is_xls);
     let result = catch_calamine_panic({
@@ -146,12 +163,10 @@ pub(super) fn open_package(package: &Package) -> Result<Workbook, String> {
                     .map(calamine::Sheets::Xls)
                     .map_err(|e| format!("Failed to open workbook: {}", calamine::Error::Xls(e)));
             }
-            let zip = match changed {
-                true => ZipArchive::new(std::io::Cursor::new(owned.as_slice())).ok(),
-                false => package.zip(),
-            };
-            if let Some(zip) = zip {
-                check_ods(zip)?;
+            match changed {
+                true => ZipArchive::new(std::io::Cursor::new(owned.as_slice()))
+                    .map_or(Ok(()), check_ods)?,
+                false => package.zip().map_or(Ok(()), check_ods)?,
             }
             calamine::open_workbook_auto_from_rs(std::io::Cursor::new(owned))
                 .map_err(|e| format!("Failed to open workbook: {e}"))
@@ -224,7 +239,15 @@ pub fn read_worksheet_range(
     sheet_name: &str,
     budget: &mut GridBudget<'_>,
 ) -> Result<calamine::Range<Data>, String> {
-    match catch_calamine_panic(|| budget.range(workbook, sheet_name)) {
+    let mut read = catch_calamine_panic(|| budget.range(workbook, sheet_name));
+    // A sheet that fails may only hold a byte that is not UTF-8.
+    if matches!(&read, Ok(Err(e)) if is_bad_byte(e)) {
+        if let Some(clean) = budget.lossy() {
+            *workbook = clean;
+            read = catch_calamine_panic(|| budget.range(workbook, sheet_name));
+        }
+    }
+    match read {
         Ok(Ok(range)) => Ok(range),
         Ok(Err(e)) => Err(format!("Failed to read sheet '{sheet_name}': {e}")),
         Err(_) => Err(format!(

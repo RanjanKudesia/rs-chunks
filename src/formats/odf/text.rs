@@ -802,6 +802,9 @@ pub(super) fn walk(
                          at byte {pos}: the document is truncated"
                     ));
                 }
+                if !crate::text_encoding::root_closes(content_xml.as_bytes()) {
+                    return Err("the main document part is broken: content.xml is not XML".into());
+                }
                 break;
             }
             // Was `break`, which kept the prefix and reported success.

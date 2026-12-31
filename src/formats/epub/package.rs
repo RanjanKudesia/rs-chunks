@@ -185,6 +185,11 @@ fn read_entry(zip: &mut Zip, name: &str) -> Option<Vec<u8>> {
     Some(buf)
 }
 
+/// A part of markup, as UTF-8.
+fn read_markup(zip: &mut Zip, name: &str) -> Option<Vec<u8>> {
+    read_entry(zip, name).map(|b| crate::text_encoding::decode_xml(b).into_bytes())
+}
+
 /// Resolve an href relative to a base directory (the OPF dir), collapsing
 /// `.`/`..` and percent-decoding, into a canonical zip path.
 pub(super) fn resolve_href(base_dir: &str, href: &str) -> String {
@@ -230,7 +235,7 @@ fn percent_decode(s: &str) -> String {
 
 /// Find the OPF path from `META-INF/container.xml`.
 fn find_opf_path(zip: &mut Zip) -> Result<String, String> {
-    let data = read_entry(zip, "META-INF/container.xml")
+    let data = read_markup(zip, "META-INF/container.xml")
         .ok_or_else(|| "Not an EPUB: missing META-INF/container.xml".to_string())?;
     let mut reader = XmlReader::from_reader(data.as_slice());
     let mut buf = Vec::new();
@@ -265,7 +270,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
         .map(|(d, _)| d.to_string())
         .unwrap_or_default();
     zip_limits::check_xml_name(&opf_path)?;
-    let opf = read_entry(&mut zip, &opf_path)
+    let opf = read_markup(&mut zip, &opf_path)
         .ok_or_else(|| format!("EPUB OPF not found at {opf_path}"))?;
 
     // ── Parse the OPF: metadata + manifest (id→href,media-type) + spine order ──
@@ -400,7 +405,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
             props.split_whitespace().any(|p| p == "nav") || looks_like_navigation(idref, href);
         // A picture may stand in the reading order itself: it is no chapter.
         let chapter = zip_limits::check_xml_name(&full).is_ok();
-        match chapter.then(|| read_entry(&mut zip, &full)).flatten() {
+        match chapter.then(|| read_markup(&mut zip, &full)).flatten() {
             Some(bytes) => {
                 held += bytes.len() as u64;
                 if held > MAX_XML {
@@ -431,7 +436,7 @@ pub fn parse(file_bytes: Vec<u8>) -> Result<EpubPackage, String> {
         .map(|(href, _, _)| resolve_href(&opf_dir, href));
     if let Some(href) = toc_href {
         let toc = zip_limits::check_xml_name(&href).ok();
-        if let Some(bytes) = toc.and_then(|()| read_entry(&mut zip, &href)) {
+        if let Some(bytes) = toc.and_then(|()| read_markup(&mut zip, &href)) {
             pkg.toc = parse_toc(&bytes);
         }
     }
