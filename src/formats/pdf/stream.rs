@@ -250,11 +250,15 @@ impl Incremental {
                         // "scanned or image-only" message, so an encrypted PDF
                         // was reported as encrypted in six modes and as a scan
                         // in `default`.
-                        return Some(Err(super::diagnose(
+                        let problem = super::diagnose(
                             self.total_pages,
                             self.reader.is_encrypted(),
                             &self.reader.take_skipped(),
-                        )));
+                            self.reader.drawn(),
+                        );
+                        if let Some(problem) = problem {
+                            return Some(Err(problem));
+                        }
                     }
                     self.drain(true);
                 }

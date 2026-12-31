@@ -195,7 +195,14 @@ fn load(
     // empty after decoding", which names the wrong format and gives the caller
     // nothing to act on. With list_images on, such a PDF yields one
     // rendered page per page instead, so that path is not an error.
-    if markdown.trim().is_empty() && images.is_empty() {
+    // No diagnosis: every page is blank, and the result is just empty.
+    let problem = diagnose(
+        parsed.total_pages,
+        parsed.encrypted,
+        &parsed.skipped,
+        parsed.drawn,
+    );
+    if let Some(problem) = problem.filter(|_| markdown.trim().is_empty() && images.is_empty()) {
         if want_images && parsed.total_pages > 0 {
             images = page_render::render_pages(bytes)?;
             // One picture per page, in page order.
@@ -210,11 +217,7 @@ fn load(
             // cannot work, since rendering its pages fails for the same reason.
             // The evidence to tell these apart was already being collected and
             // then discarded.
-            return Err(diagnose(
-                parsed.total_pages,
-                parsed.encrypted,
-                &parsed.skipped,
-            ));
+            return Err(problem);
         }
     }
     Ok((
@@ -245,8 +248,19 @@ fn preview(reasons: &[String]) -> String {
 /// on `load()` only, and `stream.rs` kept its own copy — so the same encrypted
 /// file was reported as encrypted in six modes and as a scan in `default`.
 /// One document, two answers, a shape already fixed once for markdown.
-pub(super) fn diagnose(total_pages: usize, encrypted: bool, skipped: &[String]) -> ChunkError {
-    ChunkError::Parse(if encrypted {
+///
+/// `None` for a document whose pages are all blank: nothing is wrong with it.
+pub(super) fn diagnose(
+    total_pages: usize,
+    encrypted: bool,
+    skipped: &[String],
+    drawn: content::Drawn,
+) -> Option<ChunkError> {
+    let blank = total_pages > 0 && drawn == content::Drawn::Nothing;
+    if blank && !encrypted && skipped.is_empty() {
+        return None;
+    }
+    Some(ChunkError::Parse(if encrypted {
         format!(
             "PDF is encrypted ({total_pages} page(s)); its text and images cannot be read without the password. This is not a scanned document — passing list_images will not help."
         )
@@ -257,11 +271,15 @@ pub(super) fn diagnose(total_pages: usize, encrypted: bool, skipped: &[String]) 
             skipped.len(),
             preview(skipped)
         )
+    } else if drawn == content::Drawn::Shapes {
+        format!(
+            "PDF contains no extractable text ({total_pages} page(s) with no text and no images, only drawn shapes, which may be letters saved as outlines). OCR is not enabled; pass list_images to get one rendered image per page."
+        )
     } else {
         format!(
             "PDF contains no extractable text ({total_pages} page(s) scanned or image-only). OCR is not enabled; pass list_images to get one rendered image per page."
         )
-    })
+    }))
 }
 
 fn read(file_path: &str) -> Result<Vec<u8>> {

@@ -23,7 +23,7 @@ use lopdf::{Document, ObjectId};
 use crate::formats::md::origins::{Assembled, BlockIds};
 
 use super::blocks::{self, Style};
-use super::content::{Extractor, PlacedImage};
+use super::content::{Drawn, Extractor, PlacedImage};
 use super::doc;
 use super::images;
 use super::lines::Line;
@@ -42,6 +42,7 @@ pub(crate) struct Parsed {
     /// pictures still renders `![](…)` references, so the markdown being
     /// non-empty is not the same question as the PDF having text.
     pub has_text: bool,
+    pub drawn: Drawn,
     /// Images present on a page but left out of `images`, with the reason.
     ///
     /// Read by the diagnosis in `mod.rs`: a text-less PDF whose images were all
@@ -57,6 +58,7 @@ pub(crate) struct Parsed {
 }
 
 struct PageLayout {
+    drawn: Drawn,
     regions: Vec<Vec<Line>>,
     images: Vec<PlacedImage>,
 }
@@ -97,6 +99,8 @@ pub(crate) struct Reader {
     names: HashMap<ObjectId, String>,
     skipped: Vec<String>,
     has_text: bool,
+    /// The most any page read so far draws.
+    drawn: Drawn,
 }
 
 impl Reader {
@@ -120,6 +124,7 @@ impl Reader {
                 let regions = regions::split(&page.content.glyphs);
                 sampled.push_back(PageLayout {
                     regions,
+                    drawn: page.content.drawn,
                     images: page.content.images,
                 });
             }
@@ -142,6 +147,7 @@ impl Reader {
             names: HashMap::new(),
             skipped: Vec::new(),
             has_text: false,
+            drawn: Drawn::Nothing,
         })
     }
 
@@ -156,6 +162,10 @@ impl Reader {
 
     pub fn has_text(&self) -> bool {
         self.has_text
+    }
+
+    pub fn drawn(&self) -> Drawn {
+        self.drawn
     }
 
     /// Pages rendered so far — what a streaming caller has actually paid for.
@@ -255,10 +265,12 @@ impl Reader {
                 let page = doc::read_page(&mut self.extractor, &self.document, id);
                 PageLayout {
                     regions: regions::split(&page.content.glyphs),
+                    drawn: page.content.drawn,
                     images: page.content.images,
                 }
             }
         };
+        self.drawn = self.drawn.max(layout.drawn);
         let page_number = self.next_to_render + 1;
         self.next_to_render += 1;
 
@@ -370,6 +382,7 @@ pub(crate) fn parse(
         images,
         total_pages,
         has_text: reader.has_text(),
+        drawn: reader.drawn(),
         encrypted: reader.is_encrypted(),
         skipped: reader.take_skipped(),
     })

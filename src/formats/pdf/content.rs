@@ -62,10 +62,22 @@ pub(crate) struct PlacedImage {
     pub height: f32,
 }
 
+/// What a page puts on the paper, the least first.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(crate) enum Drawn {
+    #[default]
+    Nothing,
+    /// Painted paths alone: rules, boxes, or letters drawn as outlines.
+    Shapes,
+    /// Text, an image, or something that could not be read.
+    Marks,
+}
+
 #[derive(Default)]
 pub(crate) struct PageContent {
     pub glyphs: Vec<Glyph>,
     pub images: Vec<PlacedImage>,
+    pub drawn: Drawn,
 }
 
 #[derive(Clone)]
@@ -137,10 +149,18 @@ impl Extractor {
         out: &mut PageContent,
         visited: &mut Vec<ObjectId>,
     ) {
-        let data = strip_inline_images(data);
+        let stripped = strip_inline_images(data);
+        if stripped.len() != data.len() {
+            out.drawn = Drawn::Marks;
+        }
+        let data = stripped;
         let Ok(content) = Content::decode(&data) else {
+            out.drawn = Drawn::Marks;
             return;
         };
+        if content.operations.is_empty() && !data.iter().all(u8::is_ascii_whitespace) {
+            out.drawn = Drawn::Marks;
+        }
         let mut ctm = base_ctm;
         let mut stack: Vec<Matrix> = Vec::new();
         let mut ts = TextState::default();
@@ -248,14 +268,32 @@ impl Extractor {
                         self.draw_xobject(doc, resources, name, ctm, out, visited);
                     }
                 }
-                _ => {}
+                "f" | "F" | "f*" | "S" | "s" | "B" | "B*" | "b" | "b*" | "sh" => {
+                    out.drawn = out.drawn.max(Drawn::Shapes);
+                }
+                // Operators that paint nothing by themselves.
+                "w" | "J" | "j" | "M" | "d" | "ri" | "i" | "gs" | "CS" | "cs" | "SC" | "SCN"
+                | "sc" | "scn" | "G" | "g" | "RG" | "rg" | "K" | "k" | "m" | "l" | "c" | "v"
+                | "y" | "h" | "re" | "n" | "W" | "W*" | "ET" | "Tr" | "MP" | "DP" | "BMC"
+                | "BDC" | "EMC" | "BX" | "EX" | "d0" | "d1" => {}
+                // Not an operator: the stream is damaged.
+                _ => out.drawn = Drawn::Marks,
             }
         }
     }
 
     fn show(&mut self, ts: &mut TextState, ctm: Matrix, bytes: &[u8], out: &mut PageContent) {
-        let Some(font) = ts.font.clone() else { return };
+        let Some(font) = ts.font.clone() else {
+            if !bytes.is_empty() {
+                out.drawn = Drawn::Marks;
+            }
+            return;
+        };
         for d in font.decode(bytes) {
+            // A glyph with no known character still shows on the paper.
+            if !d.is_space_code && (d.text.is_empty() || !d.text.trim().is_empty()) {
+                out.drawn = Drawn::Marks;
+            }
             let render = ts.tm.concat(ctm);
             let mut advance = d.width * ts.size + ts.char_spacing;
             if d.is_space_code {
@@ -293,6 +331,8 @@ impl Extractor {
         out: &mut PageContent,
         visited: &mut Vec<ObjectId>,
     ) {
+        // Whatever cannot be followed may have drawn something.
+        let drawn = std::mem::replace(&mut out.drawn, Drawn::Marks);
         let Ok(xobjects) = resources
             .get_deref(b"XObject", doc)
             .and_then(Object::as_dict)
@@ -358,6 +398,7 @@ impl Extractor {
             .cloned()
             .unwrap_or_else(|_| resources.clone());
 
+        out.drawn = drawn;
         visited.push(id);
         self.run_inner(doc, &data, &inner, form_ctm, out, visited);
         visited.pop();

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
-use super::content::{Extractor, Glyph, PageContent};
+use super::content::{Drawn, Extractor, Glyph, PageContent};
 use super::geom::{self, Matrix};
 
 /// US Letter, used when a page declares no `/MediaBox` anywhere up the tree.
@@ -55,7 +55,10 @@ pub(crate) fn read_page(extractor: &mut Extractor, doc: &Document, page_id: Obje
     let (base, width, height) = geom::page_transform(crop_box, rotate);
 
     let mut content = PageContent::default();
-    let data = page_content(doc, page_id);
+    let (data, unread) = page_content(doc, page_id);
+    if unread || annotated(doc, page_id) {
+        content.drawn = Drawn::Marks;
+    }
     if !data.is_empty() {
         let resources = resources_for(doc, page_id);
         extractor.run(doc, &data, &resources, base, &mut content);
@@ -84,19 +87,48 @@ pub(crate) fn read_page(extractor: &mut Extractor, doc: &Document, page_id: Obje
 
 /// A page's content streams as one, with white space between them as the spec
 /// requires: joined bare, one stream's last operator runs into the next's
-/// first token.
-fn page_content(doc: &Document, page_id: ObjectId) -> Vec<u8> {
+/// first token. The flag: some of the page's content could not be read.
+fn page_content(doc: &Document, page_id: ObjectId) -> (Vec<u8>, bool) {
     let mut data = Vec::new();
-    for id in doc.get_page_contents(page_id) {
+    let ids = doc.get_page_contents(page_id);
+    let mut unread = match doc.get_dictionary(page_id) {
+        Ok(page) => {
+            ids.is_empty()
+                && page
+                    .get(b"Contents")
+                    .is_ok_and(|c| c.as_array().map_or(true, |a| !a.is_empty()))
+        }
+        Err(_) => true,
+    };
+    for id in ids {
         if let Ok(stream) = doc.get_object(id).and_then(Object::as_stream) {
             match stream.decompressed_content() {
                 Ok(bytes) => data.extend(bytes),
-                Err(_) => data.extend(&stream.content),
+                Err(_) => {
+                    unread |= stream.dict.get(b"Filter").is_ok();
+                    data.extend(&stream.content);
+                }
             }
             data.push(b'\n');
+        } else {
+            unread = true;
         }
     }
-    data
+    (data, unread)
+}
+
+/// Whether a page shows an annotation of its own: a form field, a stamp, a note.
+fn annotated(doc: &Document, page_id: ObjectId) -> bool {
+    let annots = doc
+        .get_dictionary(page_id)
+        .and_then(|d| d.get_deref(b"Annots", doc))
+        .and_then(Object::as_array);
+    annots.is_ok_and(|all| {
+        all.iter().any(|a| {
+            let annot = doc.dereference(a).and_then(|(_, o)| o.as_dict());
+            annot.is_ok_and(|d| d.has(b"AP"))
+        })
+    })
 }
 
 /// A page's effective resource dictionary: its own entries, then any category

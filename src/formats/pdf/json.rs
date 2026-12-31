@@ -33,12 +33,18 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Result<Document, String> {
     // As `get_markdown`: a PDF whose pages render no text is an error, with
     // the same diagnosis, never an empty document.
     if !reader.has_text() || !rendered {
-        return Err(
-            match super::diagnose(total_pages, reader.is_encrypted(), &reader.take_skipped()) {
+        let problem = super::diagnose(
+            total_pages,
+            reader.is_encrypted(),
+            &reader.take_skipped(),
+            reader.drawn(),
+        );
+        if let Some(problem) = problem {
+            return Err(match problem {
                 crate::error::ChunkError::Parse(m) => m,
                 other => other.to_string(),
-            },
-        );
+            });
+        }
     }
     Ok(Document {
         schema: SCHEMA.into(),

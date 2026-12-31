@@ -315,3 +315,138 @@ fn many_alternates_in_a_header_read_in_linear_time() {
         assert!(started.elapsed().as_secs() < 10);
     }
 }
+
+/// A PDF of one page for each content stream; `""` is a blank page.
+fn pdf(pages: &[&str]) -> Vec<u8> {
+    let kids: String = (0..pages.len())
+        .map(|i| format!("{} 0 R ", 3 + 2 * i))
+        .collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {} >>", pages.len()),
+    ];
+    for (i, content) in pages.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {} 0 R >>",
+            4 + 2 * i
+        ));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ));
+    }
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut at = Vec::new();
+    for (i, o) in objects.iter().enumerate() {
+        at.push(out.len());
+        out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", at.len() + 1).bytes());
+    for a in at {
+        out.extend(format!("{a:010} 00000 n \n").bytes());
+    }
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .bytes(),
+    );
+    out
+}
+
+/// What each PDF entry point answers: `Ok(true)` for an empty result.
+fn every_entry_point(data: &[u8]) -> Vec<Result<bool, String>> {
+    let text = |e: chunks_rs::ChunkError| e.to_string();
+    let mut out = Vec::new();
+    for mode in MODES {
+        out.push(
+            chunks_rs::get_chunks_from_bytes(data, "x.pdf", mode, 3, 0, 50, 2000)
+                .map(|c| c.is_empty())
+                .map_err(text),
+        );
+        let path = std::env::temp_dir().join(format!(
+            "blank-{}-{}-{mode}.pdf",
+            std::process::id(),
+            data.len()
+        ));
+        std::fs::write(&path, data).unwrap();
+        let streamed: Result<Vec<_>, _> =
+            chunks_rs::formats::pdf::stream(path.to_str().unwrap(), mode, 3, 0, 50, 2000)
+                .and_then(|s| s.collect());
+        std::fs::remove_file(path).unwrap();
+        out.push(streamed.map(|c| c.is_empty()).map_err(text));
+    }
+    out.push(
+        chunks_rs::get_markdown_from_bytes(data, "x.pdf")
+            .map(|m| m.is_empty())
+            .map_err(text),
+    );
+    out.push(
+        chunks_rs::get_json_from_bytes(data, "x.pdf")
+            .map(|j| {
+                assert_eq!(chunks_rs::render_markdown(&j).unwrap(), "");
+                for mode in MODES {
+                    assert!(chunks_rs::chunk_document(&j, mode, 3, 0, 50, 2000)
+                        .unwrap()
+                        .is_empty());
+                }
+                true
+            })
+            .map_err(text),
+    );
+    out
+}
+
+#[test]
+fn a_blank_pdf_page_is_not_a_scan() {
+    // White space, and state with nothing painted.
+    for pages in [&[""][..], &["", " q 1 0 0 1 0 0 cm 0 0 10 10 re n Q "][..]] {
+        for answer in every_entry_point(&pdf(pages)) {
+            assert_eq!(answer, Ok(true), "{pages:?}");
+        }
+        let (chunks, images) = chunks_rs::get_chunks_with_images_from_bytes(
+            &pdf(pages),
+            "x.pdf",
+            "default",
+            3,
+            0,
+            50,
+            2000,
+        )
+        .unwrap();
+        assert!(chunks.is_empty() && images.is_empty());
+        let (md, images) =
+            chunks_rs::get_markdown_with_images_from_bytes(&pdf(pages), "x.pdf").unwrap();
+        assert!(md.is_empty() && images.is_empty());
+    }
+}
+
+#[test]
+fn a_page_of_shapes_is_an_error_that_says_so() {
+    for answer in every_entry_point(&pdf(&["", "0 0 100 100 re f"])) {
+        let message = answer.unwrap_err();
+        assert!(message.contains("only drawn shapes"), "{message}");
+        assert!(!message.contains("scanned"), "{message}");
+    }
+}
+
+#[test]
+fn a_page_with_an_image_or_damage_is_still_a_scan() {
+    let inline = "BI /W 1 /H 1 /IM true ID x EI";
+    for page in [
+        inline,
+        "BT (lost) Tj ET",
+        "/Missing Do",
+        "\u{1}\u{2}garbage",
+    ] {
+        for answer in every_entry_point(&pdf(&["", page])) {
+            let message = answer.expect_err(page);
+            assert!(
+                message.contains("scanned or image-only"),
+                "{page}: {message}"
+            );
+        }
+    }
+}
