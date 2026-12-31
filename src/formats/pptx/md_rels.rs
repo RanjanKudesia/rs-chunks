@@ -14,11 +14,7 @@ use super::common::read_zip_entry;
 pub(super) fn extract_presentation_title(
     archive: &mut ZipArchive<Cursor<Vec<u8>>>,
 ) -> Option<String> {
-    use std::io::Read;
-
-    let mut entry = archive.by_name("docProps/core.xml").ok()?;
-    let mut buf = Vec::new();
-    entry.read_to_end(&mut buf).ok()?;
+    let buf = read_zip_entry(archive, "docProps/core.xml").ok()?;
     let xml = std::str::from_utf8(&buf).ok()?;
 
     let mut reader = XmlReader::from_str(xml);

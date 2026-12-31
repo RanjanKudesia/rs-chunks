@@ -1,9 +1,10 @@
 //! Image placeholders, relationship parsing and image-chunk assembly.
 
 use std::collections::HashMap;
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 
 use crate::entities::read_event_folding_entities;
+use crate::text_encoding::read_xml;
 
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -60,12 +61,7 @@ pub(super) fn text_with_image_marker(text: String, has_drawing: bool, alt: Optio
 pub(super) fn resolve_main_part<R: std::io::Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
 ) -> Option<String> {
-    let mut xml = String::new();
-    archive
-        .by_name("_rels/.rels")
-        .ok()?
-        .read_to_string(&mut xml)
-        .ok()?;
+    let xml = read_xml(archive.by_name("_rels/.rels").ok()?).ok()?;
 
     let mut reader = Reader::from_str(&xml);
     let mut buf = Vec::new();
@@ -122,14 +118,10 @@ pub(super) fn parse_rels_targets<R: std::io::Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     rels_path: &str,
 ) -> HashMap<String, String> {
-    let mut xml = String::new();
-    if archive
-        .by_name(rels_path)
-        .map(|mut f| f.read_to_string(&mut xml))
-        .is_err()
-    {
+    let Ok(part) = archive.by_name(rels_path) else {
         return HashMap::new();
-    }
+    };
+    let xml = read_xml(part).unwrap_or_default();
     let mut out = HashMap::new();
     let mut reader = Reader::from_str(&xml);
     let mut buf = Vec::new();
@@ -208,8 +200,8 @@ pub(super) fn image_rids<R: std::io::Read + std::io::Seek>(
     let main = resolve_main_part(archive).unwrap_or_else(|| "word/document.xml".into());
     let (dir, rels) = rels_path(&main);
     let mut xml = String::new();
-    if let Ok(mut f) = archive.by_name(&rels) {
-        let _ = f.read_to_string(&mut xml);
+    if let Ok(f) = archive.by_name(&rels) {
+        xml = read_xml(f).unwrap_or_default();
     }
     parse_rels_xml_images(&xml, &dir)
 }
@@ -327,7 +319,7 @@ impl Parts {
         let (dir, rels) = rels_path(&main);
         let mut xml = String::new();
         if let Ok(f) = archive.by_name(&rels) {
-            let _ = std::io::Read::take(f, 10 << 20).read_to_string(&mut xml);
+            xml = read_xml(std::io::Read::take(f, 10 << 20)).unwrap_or_default();
         }
         let mut kinds = HashMap::new();
         let mut reader = Reader::from_str(&xml);

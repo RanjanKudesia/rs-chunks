@@ -13,6 +13,10 @@ use std::ops::Range;
 /// is written once freely; its copies come out of this.
 pub(crate) const MAX_REPEATED_BYTES: usize = 16 << 20;
 
+/// How deep tables in cells are read as tables; below that, as the text they
+/// hold. The JSON nests six levels a table and reads back at most 128.
+pub(crate) const MAX_NESTED_TABLES: usize = 16;
+
 /// Another copy of a cell's text, or `None` once the document's copies have
 /// used up [`MAX_REPEATED_BYTES`].
 pub(crate) fn repeated(text: &str, budget: &mut usize) -> Option<String> {

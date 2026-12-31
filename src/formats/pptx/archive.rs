@@ -25,7 +25,10 @@ pub fn read_zip_entry(archive: &mut PptxArchive, name: &str) -> Result<Vec<u8>, 
     entry
         .read_to_end(&mut buf)
         .map_err(|e| format!("Failed to read '{name}': {e}"))?;
-    Ok(buf)
+    Ok(match name.ends_with(".xml") || name.ends_with(".rels") {
+        true => crate::text_encoding::decode_xml(buf).into_bytes(),
+        false => buf,
+    })
 }
 
 /// (slide_number, zip_entry_name) pairs in presentation order: `p:sldIdLst`

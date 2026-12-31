@@ -2,6 +2,7 @@
 //! `content.xml`, `meta.xml`, and the `Pictures/` images. ODF text/presentation
 //! files are a zip of XML parts (same container family as `.ods`/`.epub`).
 
+use crate::text_encoding::decode_xml;
 use std::io::{Cursor, Read};
 
 use quick_xml::events::BytesStart;
@@ -44,11 +45,6 @@ fn read_entry<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>, name: &str) 
     Some(buf)
 }
 
-/// The bytes as text, copied only when they are not UTF-8.
-fn text(bytes: Vec<u8>) -> String {
-    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-}
-
 /// Load and validate an ODF file for the expected extension.
 pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
     let mut archive =
@@ -56,7 +52,7 @@ pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
 
     // Encryption: encrypted ODF declares per-part encryption in the manifest.
     if let Some(manifest) = read_entry(&mut archive, "META-INF/manifest.xml") {
-        let manifest = String::from_utf8_lossy(&manifest);
+        let manifest = decode_xml(manifest);
         if manifest.contains("manifest:encryption-data") {
             return Err("ODF file is encrypted (password-protected); cannot extract".to_string());
         }
@@ -64,7 +60,7 @@ pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
 
     let content_bytes = read_entry(&mut archive, "content.xml")
         .ok_or_else(|| "ODF file has no content.xml".to_string())?;
-    let content_xml = text(content_bytes);
+    let content_xml = decode_xml(content_bytes);
 
     // Verify the mimetype matches the expected kind when present (some files
     // omit the optional mimetype entry — fall back to the extension's expectation).
@@ -80,7 +76,7 @@ pub fn load(bytes: &[u8], expected: OdfKind) -> Result<OdfContainer, String> {
         }
     }
 
-    let meta_xml = read_entry(&mut archive, "meta.xml").map(text);
+    let meta_xml = read_entry(&mut archive, "meta.xml").map(decode_xml);
     let styles_xml = read_part(&mut archive, "styles.xml");
 
     // Collect Pictures/ images.

@@ -29,9 +29,7 @@ pub(crate) fn read_part<R: Read + Seek>(archive: &mut ZipArchive<R>, name: &str)
     if f.size() > MAX_PART {
         return None;
     }
-    let mut s = String::new();
-    f.take(MAX_PART).read_to_string(&mut s).ok()?;
-    Some(s)
+    crate::text_encoding::read_xml(f.take(MAX_PART)).ok()
 }
 
 pub(crate) fn local(name: &[u8]) -> String {

@@ -3,6 +3,7 @@
 /// Key feature vs plain-text formats: heading levels (1-6) are explicit in
 /// the HTML tag name (h1-h6), so `heading_level` is stored on every block
 /// without any heuristic detection.
+use crate::shared::MAX_NESTED_TABLES;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 
@@ -1341,11 +1342,6 @@ fn outside_cells(raw: &str) -> String {
     }
     out
 }
-
-/// How deep tables in cells are read as tables; below that, as the text they
-/// hold. Each level reads what is inside it again, so the time taken by a page of
-/// nothing but nested tables would grow with the square of its size.
-const MAX_NESTED_TABLES: usize = 32;
 
 /// Images outside a table's cells: before it and after it.
 type Outside = (Vec<HtmlImage>, Vec<HtmlImage>);

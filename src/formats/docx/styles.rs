@@ -214,8 +214,7 @@ impl Styles {
                     b"tblStylePr" => in_part = false,
                     b"style" => {
                         if let Some((id, mut def)) = cur.take() {
-                            // numId 0 is the spec's explicit "no numbering".
-                            def.numbering = num_id.filter(|n| *n != 0).map(|n| (n, ilvl));
+                            def.numbering = num_id.map(|n| (n, ilvl));
                             map.insert(id, def);
                         }
                         num_id = None;
@@ -311,7 +310,8 @@ impl Styles {
         def.vanish
     }
 
-    /// `(numId, ilvl)` a style applies through its chain, if any.
+    /// `(numId, ilvl)` a style applies through its chain, if any. numId 0 is
+    /// the spec's explicit "no numbering", which stops the search.
     pub(super) fn numbering(&self, id: &str) -> Option<(u32, u8)> {
         let mut cur = Some(id.to_string());
         for _ in 0..MAX_CHAIN {
@@ -334,10 +334,11 @@ pub(super) fn read<R: Read + Seek>(
     };
     const MAX: u64 = 10 * 1024 * 1024;
     // The listed size only saves regrowing, and never beyond the limit.
-    let mut xml = String::with_capacity(f.size().min(MAX) as usize);
-    if f.take(MAX).read_to_string(&mut xml).is_err() {
+    let mut xml = Vec::with_capacity(f.size().min(MAX) as usize);
+    if f.take(MAX).read_to_end(&mut xml).is_err() {
         return Styles::default();
     }
+    let xml = crate::text_encoding::decode_xml(xml);
     Styles::parse(&xml)
 }
 
@@ -461,6 +462,6 @@ mod tests {
                <w:style w:styleId="Off"><w:name w:val="Off"/><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr></w:style>"#,
         );
         assert_eq!(s.numbering("L2"), Some((3, 1)));
-        assert_eq!(s.numbering("Off"), None);
+        assert_eq!(s.numbering("Off"), Some((0, 0)));
     }
 }

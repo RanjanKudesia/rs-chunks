@@ -14,7 +14,7 @@ pub(super) const NOTE: char = '\u{FDEF}';
 
 /// One reference: where it sits (a byte offset in the paragraph's runs), and
 /// which note (`end`: an endnote).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct NoteRef {
     pub at: usize,
     pub end: bool,
@@ -176,8 +176,9 @@ impl TableState {
     }
 
     /// Take a nested table's references into the cell it is flattened into.
-    /// Called before its text is added.
-    pub(super) fn nested_references(&mut self, nested: &TableState) {
+    /// Called before its text is added. `raw_at`: where that text starts in
+    /// the cell's verbatim text, when the JSON has it there and not as a table.
+    pub(super) fn nested_references(&mut self, nested: &TableState, raw_at: Option<usize>) {
         if nested.marked.is_empty() {
             return;
         }
@@ -189,7 +190,7 @@ impl TableState {
             if let Some((end, id)) = refs.next() {
                 self.cell_refs.push(CellRef {
                     at: base + at - n * NOTE.len_utf8(),
-                    raw: None,
+                    raw: raw_at.map(|r| r + at - n * NOTE.len_utf8()),
                     end: *end,
                     id: id.clone(),
                 });

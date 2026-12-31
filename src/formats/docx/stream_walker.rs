@@ -10,7 +10,7 @@ use crate::entities::read_event_folding_entities;
 
 use crate::document::Revision;
 use crate::formats::omml;
-use crate::shared::{repeated, MAX_REPEATED_BYTES};
+use crate::shared::{repeated, MAX_NESTED_TABLES, MAX_REPEATED_BYTES};
 
 use super::block_model::{Chart, DocxBlock, DocxBlockKind};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
@@ -27,16 +27,10 @@ use super::xml_text::qname_eq;
 /// requiring `<w:numPr>`. Matches Word's built-in list styles (ListNumber,
 /// ListBullet, List, and their numbered variants like ListNumber2) as well as
 /// the common single-word aliases used by older or third-party templates.
+/// "List Paragraph" is only an indent: a list when numbering applies.
 fn is_list_style(style: &str) -> bool {
     let lower = style.to_ascii_lowercase();
-    // Exact or prefix matches: "listbullet", "listnumber", "list", "list2"…
-    let prefixes = ["listbullet", "listnumber", "listparagraph", "list"];
-    for prefix in &prefixes {
-        if lower == *prefix || lower.starts_with(prefix) {
-            return true;
-        }
-    }
-    false
+    lower.starts_with("list") && !lower.starts_with("listparagraph")
 }
 
 /// A body-level `<w:altChunk>` placeholder, resolved later in
@@ -125,6 +119,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
 
     let mut buf = Vec::new();
     let mut blocks: Vec<DocxBlock> = Vec::new();
+    // Whether `w:document` was read to its end.
+    let mut closed = false;
 
     let mut in_text = false;
     // One <w:t> can arrive as several events, because quick-xml reports each
@@ -137,6 +133,12 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     // Outer paragraphs suspended while a nested one (a text box's `<w:p>`)
     // is open. See para_state.rs for why this exists.
     let mut para_stack: Vec<ParaState> = Vec::new();
+    // The paragraph holding the open table: only a text box puts one there.
+    let mut around_table: Option<ParaState> = None;
+    // A drop cap waiting for the paragraph it starts: its block, to be taken
+    // back, with its runs and note references. And one in a table cell.
+    let mut drop_cap: Option<(usize, super::runs::Runs, Vec<super::notes::NoteRef>)> = None;
+    let mut cell_cap = false;
     // Rich-capture state for the JSON document (never read by chunking).
     let mut open_comments: Vec<String> = Vec::new();
     // What open comments and controls may copy onto the paragraphs in them.
@@ -303,6 +305,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 b"p" => {
                     hide.cell_style = None;
                     cell_number = (None, 0);
+                    cell_cap = false;
+                }
+                b"framePr" => {
+                    let kind = attr_named(e, b"dropCap");
+                    if matches!(kind.as_deref(), Some("drop" | "margin")) {
+                        ps.drop_cap |= in_paragraph;
+                        cell_cap |= !in_paragraph;
+                    }
                 }
                 b"pStyle" if !in_paragraph => hide.cell_style = attr_val(e),
                 b"numId" if !in_paragraph => {
@@ -379,6 +389,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 let empty = matches!(ev, Ok(Event::Empty(_)));
                 match e.local_name().as_ref() {
+                    b"document" => closed |= empty,
                     // Anywhere, table cells included: long tables span pages.
                     b"lastRenderedPageBreak" => pager.rendered(),
                     b"br" => {
@@ -447,6 +458,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             }
             Ok(Event::End(e)) => match e.local_name().as_ref() {
                 b"txbxContent" => txbx_depth = txbx_depth.saturating_sub(1),
+                b"document" => closed = true,
                 name => sections.end(name),
             },
             _ => {}
@@ -455,7 +467,12 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             Ok(Event::Start(e)) => {
                 let name = e.name();
                 if qname_eq(name, b"tbl") {
+                    drop_cap = None;
                     if table_stack.is_empty() {
+                        // The cells' paragraphs must not end the one around.
+                        if std::mem::take(&mut in_paragraph) {
+                            around_table = Some(std::mem::take(&mut ps));
+                        }
                         table_page = None;
                         hide.table = false;
                         table_pictures = 0;
@@ -464,6 +481,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         table_charts.clear();
                         table_objects.clear();
                         table_revisions.clear();
+                    }
+                    // A text box in a cell puts its table mid-line: the JSON
+                    // places a table only between lines.
+                    if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
+                        if !top.cell_raw.is_empty() && !top.cell_raw.ends_with('\n') {
+                            top.cell_raw.push('\n');
+                        }
                     }
                     table_stack.push(TableState::default());
                 } else if qname_eq(name, b"tr") {
@@ -587,6 +611,30 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.drawings = 0;
                         ps.ruby.clear();
                         ps.revisions.clear();
+                        ps.drop_cap = false;
+                        let boxed = txbx_depth > 0;
+                        let cap = drop_cap.take().filter(|c| c.0 + 1 == blocks.len());
+                        let cap = cap.and_then(|(_, runs, refs)| {
+                            blocks.last().filter(|b| b.in_text_box == boxed)?;
+                            let block = blocks.pop()?;
+                            Some((block, runs, refs))
+                        });
+                        if let Some((block, runs, refs)) = cap {
+                            (ps.runs, ps.note_refs) = (runs, refs);
+                            ps.page = block.page;
+                            ps.hidden = block.hidden;
+                            ps.page_break = block.page_break;
+                            ps.rendered_break = block.rendered_page_break;
+                            ps.footnote_refs = block.footnote_refs;
+                            ps.endnote_refs = block.endnote_refs;
+                            ps.hyperlinks = block.hyperlinks;
+                            if let Some(rich) = block.rich {
+                                ps.spans = rich.spans;
+                                ps.bookmarks = rich.bookmarks;
+                                ps.comments.extend(rich.comments);
+                                ps.revisions = rich.revisions;
+                            }
+                        }
                     }
                 } else if qname_eq(name, b"numPr") && in_paragraph {
                     ps.is_list = true;
@@ -1478,13 +1526,22 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         let rich_table = RichTable {
                             rows: std::mem::take(&mut state.rich_rows),
                         };
+                        let deep = table_stack.len() >= MAX_NESTED_TABLES;
                         if let Some(parent) = table_stack.last_mut() {
-                            table_nested += 1;
-                            parent.push_cell_block(CellBlock::Table(rich_table.clone()));
                             // Nested table: inline-flatten into the cell
-                            // currently being built in the parent.
-                            parent.nested_references(&state);
+                            // currently being built in the parent. Past the
+                            // depth limit that text is all the JSON has too.
                             let inline = render_table_inline(&state);
+                            let raw_at = if !deep {
+                                table_nested += 1;
+                                parent.push_cell_block(CellBlock::Table(rich_table));
+                                None
+                            } else if RICH {
+                                Some(parent.flatten_rich(rich_table, &inline))
+                            } else {
+                                None
+                            };
+                            parent.nested_references(&state, raw_at);
                             if !inline.is_empty() {
                                 if !parent.current_cell.is_empty()
                                     && !parent.current_cell.ends_with(' ')
@@ -1567,6 +1624,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     in_text_box: boxed,
                                     ..DocxBlock::empty(DocxBlockKind::Paragraph, table_page)
                                 });
+                            }
+                            if let Some(outer) = around_table.take() {
+                                ps = outer;
+                                in_paragraph = true;
                             }
                         }
                     }
@@ -1699,6 +1760,16 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.endnote_refs.clear();
                             ps.hyperlinks.clear();
                         }
+                        // Words only: anything else stays its own paragraph.
+                        if ps.drop_cap
+                            && blocks.len() == first_block + 1
+                            && pictures == 0
+                            && !ps.has_drawing
+                            && !ps.section_break
+                            && ps.charts.is_empty()
+                        {
+                            drop_cap = Some((first_block, ps.runs.clone(), ps.note_refs.clone()));
+                        }
                         super::notes::attach(
                             &mut blocks[first_block..],
                             &ps.runs,
@@ -1735,6 +1806,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         // Separate paragraphs within a table cell with a
                         // single space so multi-paragraph cells stay legible.
                         if top.in_cell
+                            && !cell_cap
                             && !top.current_cell.is_empty()
                             && !top.current_cell.ends_with(' ')
                         {
@@ -1742,6 +1814,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         }
                         if RICH
                             && top.in_cell
+                            && !cell_cap
                             && !top.cell_raw.is_empty()
                             && !top.cell_raw.ends_with('\n')
                         {
@@ -1771,6 +1844,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             _ => {}
         }
         buf.clear();
+    }
+
+    // Nothing at all from a part that does not read: not an empty document.
+    if blocks.is_empty() && !closed {
+        return Err("the main document part is broken: nothing in it can be read".into());
     }
 
     Ok((blocks, pager, sections.finish()))

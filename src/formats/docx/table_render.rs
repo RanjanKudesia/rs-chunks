@@ -77,6 +77,26 @@ impl TableState {
         self.cell_blocks.push((lines as u32, block));
     }
 
+    /// Take a table too deep to be one into the current cell: its text, and
+    /// its pictures as the cell's own. Returns where the text starts.
+    pub(super) fn flatten_rich(&mut self, table: super::rich::RichTable, inline: &str) -> usize {
+        for cell in table.rows.into_iter().flat_map(|r| r.cells) {
+            self.cell_hidden |= cell.hidden;
+            for (_, block) in cell.blocks {
+                self.push_cell_block(block);
+            }
+        }
+        if !self.cell_raw.is_empty() && !self.cell_raw.ends_with('\n') {
+            self.cell_raw.push('\n');
+        }
+        let at = self.cell_raw.len();
+        if !inline.is_empty() {
+            self.cell_raw.push_str(inline);
+            self.cell_raw.push('\n');
+        }
+        at
+    }
+
     /// The current cell's verbatim text and blocks. The text is trimmed, so
     /// leading blank lines no longer count before a block.
     pub(super) fn take_rich_cell(&mut self) -> (String, Vec<(u32, super::rich::CellBlock)>) {
@@ -143,9 +163,20 @@ pub(super) fn render_table_markdown(state: &TableState) -> String {
     out
 }
 
+/// A nested table as one line. A row with no text (and no note) writes nothing.
 pub(super) fn render_table_inline(state: &TableState) -> String {
     let mut rows: Vec<String> = Vec::with_capacity(state.rows.len());
-    for row in &state.rows {
+    let mut noted = state.marked.iter().map(|m| m.0).peekable();
+    for (i, row) in state.rows.iter().enumerate() {
+        let mut marked = false;
+        while noted
+            .next_if(|&n| n <= i)
+            .inspect(|&n| marked |= n == i)
+            .is_some()
+        {}
+        if !marked && row.iter().all(|c| c.trim().is_empty()) {
+            continue;
+        }
         let cells: Vec<String> = row.iter().map(|c| c.replace(['\n', '\r'], " ")).collect();
         rows.push(cells.join(" | "));
     }

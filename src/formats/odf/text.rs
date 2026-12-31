@@ -304,6 +304,7 @@ impl Walker {
         if let Some(parent) = self.tables.last_mut() {
             let inline = rows
                 .iter()
+                .filter(|r| r.iter().any(|c| !c.trim().is_empty()))
                 .map(|r| r.join(" | "))
                 .collect::<Vec<_>>()
                 .join("; ");
@@ -800,6 +801,9 @@ pub(super) fn walk(
                         "ODF content.xml ends with {depth} unclosed element(s) \
                          at byte {pos}: the document is truncated"
                     ));
+                }
+                if !crate::text_encoding::root_closes(content_xml.as_bytes()) {
+                    return Err("the main document part is broken: content.xml is not XML".into());
                 }
                 break;
             }

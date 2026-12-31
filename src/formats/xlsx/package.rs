@@ -1,22 +1,43 @@
 //! A workbook's bytes, opened and checked once for everything that reads them.
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::io::Cursor;
+use std::ops::Deref;
 use std::rc::Rc;
 
 use zip::ZipArchive;
 
 use super::common::{read_zip_entry, rels_targets, sheet_rids};
 use super::grid::{check_xls, workbook_stream, CFB_MAGIC};
+use super::repair::utf8_parts;
+use crate::formats::zip_limits::check_workbook;
+
+/// The file's bytes, or the UTF-8 copy made of them. Cheap to clone.
+#[derive(Clone)]
+pub(crate) struct Bytes<'a>(Rc<Cow<'a, [u8]>>);
+
+impl Deref for Bytes<'_> {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl AsRef<[u8]> for Bytes<'_> {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
 
 /// Cheap to clone: the directory is shared.
-pub(super) type Zip<'a> = ZipArchive<Cursor<&'a [u8]>>;
+pub(super) type Zip<'a> = ZipArchive<Cursor<Bytes<'a>>>;
 
 type Part = Option<Vec<u8>>;
 
 pub(crate) struct Package<'a> {
-    pub data: &'a [u8],
+    pub data: Bytes<'a>,
     pub ext: String,
     /// Read by calamine's `.xls` reader and no other.
     pub is_xls: bool,
@@ -30,16 +51,26 @@ pub(crate) struct Package<'a> {
 impl<'a> Package<'a> {
     /// Refuses a file too large to be read.
     pub fn new(data: &'a [u8], ext: &str) -> Result<Package<'a>, String> {
+        Self::of(Cow::Borrowed(data), ext)
+    }
+
+    fn of(data: Cow<'a, [u8]>, ext: &str) -> Result<Package<'a>, String> {
         let compound = data.starts_with(CFB_MAGIC);
-        let stream = compound.then(|| workbook_stream(data)).flatten();
+        let stream = compound.then(|| workbook_stream(&data)).flatten();
         // An `.xls` under another name is read as one too. An encrypted .xlsx
         // or .xlsb is a compound file as well, but has no workbook stream.
         let is_xls = compound && (stream.is_some() || ext == "xls");
         // An `.xls` is never unpacked, whatever zip it has inside.
-        let zip = match is_xls {
+        let mut data = Bytes(Rc::new(data));
+        let mut zip = match is_xls {
             true => None,
-            false => crate::formats::zip_limits::check_workbook(data)?,
+            false => check_workbook(data.clone())?,
         };
+        // No reader here takes UTF-16: such parts are rewritten for all of them.
+        if let Some(utf8) = zip.clone().and_then(|zip| utf8_parts(zip, false)) {
+            data = Bytes(Rc::new(Cow::Owned(utf8)));
+            zip = check_workbook(data.clone())?;
+        }
         if let Some(stream) = &stream {
             check_xls(stream)?;
         }
@@ -52,6 +83,13 @@ impl<'a> Package<'a> {
             workbook: OnceCell::new(),
             parts: OnceCell::new(),
         })
+    }
+
+    /// The workbook again with every XML part valid UTF-8; `None` when all
+    /// are already. For a reader that has failed: it reads every part.
+    pub fn lossy(&self) -> Option<Package<'static>> {
+        let utf8 = utf8_parts(self.zip()?, true)?;
+        Package::of(Cow::Owned(utf8), &self.ext).ok()
     }
 
     /// The zip file, its size already checked.
@@ -101,6 +139,11 @@ impl SheetParts {
             Some((name, target.to_string()))
         };
         SheetParts(sheet_rids(workbook).into_iter().filter_map(part).collect())
+    }
+
+    /// Every sheet's part.
+    pub fn all(&self) -> impl Iterator<Item = &String> {
+        self.0.values()
     }
 
     /// Without the `xl/` prefix; `None` when the workbook does not say.

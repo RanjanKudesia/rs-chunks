@@ -27,7 +27,9 @@ pub(crate) fn open<R: Read + Seek>(reader: R, invalid: &str) -> Result<ZipArchiv
 
 /// The workbook check for a file handed to calamine. Bytes that are not a zip
 /// file pass, as `None`: calamine says what is wrong with them.
-pub(crate) fn check_workbook(data: &[u8]) -> Result<Option<ZipArchive<Cursor<&[u8]>>>, String> {
+pub(crate) fn check_workbook<D: AsRef<[u8]>>(
+    data: D,
+) -> Result<Option<ZipArchive<Cursor<D>>>, String> {
     let Ok(mut archive) = ZipArchive::new(Cursor::new(data)) else {
         return Ok(None);
     };
