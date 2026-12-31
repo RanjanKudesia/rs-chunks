@@ -10,7 +10,7 @@ use crate::entities::read_event_folding_entities;
 
 use crate::document::Revision;
 use crate::formats::omml;
-use crate::shared::{repeated, MAX_REPEATED_BYTES};
+use crate::shared::{repeated, MAX_NESTED_TABLES, MAX_REPEATED_BYTES};
 
 use super::block_model::{Chart, DocxBlock, DocxBlockKind};
 use super::harvest::{harvest_blip_embed, harvest_image_alt, harvest_note_id};
@@ -1476,13 +1476,22 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         let rich_table = RichTable {
                             rows: std::mem::take(&mut state.rich_rows),
                         };
+                        let deep = table_stack.len() >= MAX_NESTED_TABLES;
                         if let Some(parent) = table_stack.last_mut() {
-                            table_nested += 1;
-                            parent.push_cell_block(CellBlock::Table(rich_table.clone()));
                             // Nested table: inline-flatten into the cell
-                            // currently being built in the parent.
-                            parent.nested_references(&state);
+                            // currently being built in the parent. Past the
+                            // depth limit that text is all the JSON has too.
                             let inline = render_table_inline(&state);
+                            let raw_at = if !deep {
+                                table_nested += 1;
+                                parent.push_cell_block(CellBlock::Table(rich_table));
+                                None
+                            } else if RICH {
+                                Some(parent.flatten_rich(rich_table, &inline))
+                            } else {
+                                None
+                            };
+                            parent.nested_references(&state, raw_at);
                             if !inline.is_empty() {
                                 if !parent.current_cell.is_empty()
                                     && !parent.current_cell.ends_with(' ')

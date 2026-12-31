@@ -77,6 +77,26 @@ impl TableState {
         self.cell_blocks.push((lines as u32, block));
     }
 
+    /// Take a table too deep to be one into the current cell: its text, and
+    /// its pictures as the cell's own. Returns where the text starts.
+    pub(super) fn flatten_rich(&mut self, table: super::rich::RichTable, inline: &str) -> usize {
+        for cell in table.rows.into_iter().flat_map(|r| r.cells) {
+            self.cell_hidden |= cell.hidden;
+            for (_, block) in cell.blocks {
+                self.push_cell_block(block);
+            }
+        }
+        if !self.cell_raw.is_empty() && !self.cell_raw.ends_with('\n') {
+            self.cell_raw.push('\n');
+        }
+        let at = self.cell_raw.len();
+        if !inline.is_empty() {
+            self.cell_raw.push_str(inline);
+            self.cell_raw.push('\n');
+        }
+        at
+    }
+
     /// The current cell's verbatim text and blocks. The text is trimmed, so
     /// leading blank lines no longer count before a block.
     pub(super) fn take_rich_cell(&mut self) -> (String, Vec<(u32, super::rich::CellBlock)>) {

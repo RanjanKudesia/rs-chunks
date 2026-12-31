@@ -1,0 +1,194 @@
+//! Word bodies that were read wrong: deep nesting, text boxes, encodings,
+//! numbering switched off, empty nested tables, List Paragraph, drop caps.
+
+use std::io::Write;
+
+use chunks_rs::{chunk_document, get_chunks_from_bytes, get_json_from_bytes};
+use chunks_rs::{get_markdown_from_bytes, render_markdown};
+
+const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006""#;
+const MODES: [&str; 7] = [
+    "default",
+    "structural",
+    "section",
+    "semantic",
+    "sentence",
+    "page_aware",
+    "sliding_window",
+];
+
+fn zip_of(parts: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, data) in parts {
+        out.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        out.write_all(data).unwrap();
+    }
+    out.finish().unwrap().into_inner()
+}
+
+fn document(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {NS}><w:body>{body}<w:sectPr/></w:body></w:document>"#
+    )
+}
+
+fn package(main: Vec<u8>, extra: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut parts = vec![("word/document.xml", main)];
+    parts.extend(extra.iter().cloned());
+    zip_of(&parts)
+}
+
+fn docx(body: &str) -> Vec<u8> {
+    package(document(body).into_bytes(), &[])
+}
+
+fn with(body: &str, extra: &[(&str, String)]) -> Vec<u8> {
+    let extra: Vec<_> = extra
+        .iter()
+        .map(|(n, x)| (*n, x.clone().into_bytes()))
+        .collect();
+    package(document(body).into_bytes(), &extra)
+}
+
+fn r(s: &str) -> String {
+    format!(r#"<w:r><w:t xml:space="preserve">{s}</w:t></w:r>"#)
+}
+fn p(inner: &str) -> String {
+    format!("<w:p>{inner}</w:p>")
+}
+fn pp(ppr: &str, inner: &str) -> String {
+    format!("<w:p><w:pPr>{ppr}</w:pPr>{inner}</w:p>")
+}
+fn cell(x: &str) -> String {
+    format!("<w:tc><w:tcPr/>{x}</w:tc>")
+}
+fn tbl(x: &str) -> String {
+    format!("<w:tbl><w:tblPr/><w:tblGrid><w:gridCol/></w:tblGrid><w:tr>{x}</w:tr></w:tbl>")
+}
+fn nest(mut x: String, depth: usize) -> String {
+    for _ in 0..depth {
+        x = tbl(&cell(&(x + "<w:p/>")));
+    }
+    x
+}
+
+/// Markdown and every mode's chunks, the same from the file and from its JSON.
+/// Returns the Markdown.
+fn agree(bytes: &[u8]) -> String {
+    let md = get_markdown_from_bytes(bytes, "a.docx").unwrap();
+    let json = get_json_from_bytes(bytes, "a.docx").unwrap();
+    assert_eq!(render_markdown(&json).unwrap(), md, "markdown from JSON");
+    for mode in MODES {
+        let of_file = get_chunks_from_bytes(bytes, "a.docx", mode, 3, 1, 3, 15).unwrap();
+        let of_json = chunk_document(&json, mode, 3, 1, 3, 15).unwrap();
+        let text = |c: &[chunks_rs::Chunk]| {
+            c.iter()
+                .map(|c| (c.content.clone(), c.metadata.to_string()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(text(&of_json), text(&of_file), "{mode}");
+    }
+    md
+}
+
+fn all_text(bytes: &[u8]) -> String {
+    let chunks = get_chunks_from_bytes(bytes, "a.docx", "default", 3, 1, 3, 15).unwrap();
+    let c: Vec<_> = chunks.iter().map(|c| c.content.as_str()).collect();
+    c.join("\n")
+}
+
+fn on_small_stack(f: impl FnOnce() + Send + 'static) {
+    let t = std::thread::Builder::new().stack_size(1024 * 1024);
+    t.spawn(f).unwrap().join().unwrap();
+}
+
+#[test]
+fn deeply_nested_tables_are_read_back_and_keep_their_text() {
+    on_small_stack(|| {
+        for depth in [1, 16, 17, 20, 40, 100, 20_000] {
+            let started = std::time::Instant::now();
+            let body = nest(p(&r("needle")), depth);
+            let md = agree(&docx(&body));
+            assert!(md.contains("needle"), "{depth}: {md}");
+            assert!(started.elapsed().as_secs() < 60, "{depth}");
+        }
+        // Text at every level, a note and a picture below the limit.
+        let mut body = p(&r("x0 |"));
+        for i in 1..40 {
+            body = tbl(&cell(&(p(&r(&format!("x{i}"))) + &body + &p(&r("after")))));
+        }
+        let bytes = docx(&body);
+        let md = agree(&bytes);
+        for i in 0..40 {
+            assert!(md.contains(&format!("x{i}")), "{i}: {md}");
+        }
+        assert!(all_text(&bytes).contains("x0"));
+    });
+}
+
+#[test]
+fn deeply_nested_tables_in_other_formats_read_back() {
+    on_small_stack(|| {
+        for depth in [20, 40, 100, 20_000] {
+            let mut html = "needle".to_string();
+            for _ in 0..depth {
+                html = format!("<table><tr><td>{html}</td></tr></table>");
+            }
+            let odt_body = "<table:table><table:table-row><table:table-cell>".repeat(depth)
+                + "<text:p>needle</text:p>"
+                + &"</table:table-cell></table:table-row></table:table>".repeat(depth);
+            let odt = zip_of(&[(
+                "content.xml",
+                format!(r#"<office:document-content xmlns:office="o" xmlns:table="t" xmlns:text="x"><office:body><office:text>{odt_body}</office:text></office:body></office:document-content>"#).into_bytes(),
+            )]);
+            let rtf = format!(
+                "{{\\rtf1 {}needle{}\\par}}",
+                "\\trowd\\intbl\\itap2 ".repeat(depth),
+                "\\nestcell\\nestrow ".repeat(depth)
+            );
+            for (name, bytes) in [
+                ("a.html", html.into_bytes()),
+                ("a.odt", odt),
+                ("a.rtf", rtf.into_bytes()),
+            ] {
+                let md = get_markdown_from_bytes(&bytes, name).unwrap();
+                let json = get_json_from_bytes(&bytes, name).unwrap();
+                assert_eq!(render_markdown(&json).unwrap(), md, "{name} {depth}");
+                assert!(md.contains("needle"), "{name} {depth}");
+            }
+        }
+    });
+}
+
+fn vml(content: &str) -> String {
+    format!(
+        "<w:r><w:pict><v:shape><v:textbox><w:txbxContent>{content}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>"
+    )
+}
+fn wps(content: &str) -> String {
+    format!(
+        r#"<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:inline><wp:docPr id="1" name="o"/><a:graphic><a:graphicData><wps:wsp><wps:txbx><w:txbxContent>{content}</w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></mc:Choice></mc:AlternateContent></w:r>"#
+    )
+}
+
+fn utf16(s: &str) -> Vec<u8> {
+    let s = s.replace("UTF-8", "UTF-16");
+    let mut out = vec![0xFF, 0xFE];
+    out.extend(s.encode_utf16().flat_map(u16::to_le_bytes));
+    out
+}
+
+fn numbering() -> String {
+    format!(
+        r#"<w:numbering {NS}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+    )
+}
+fn num(id: u32) -> String {
+    format!(r#"<w:numPr><w:ilvl w:val="0"/><w:numId w:val="{id}"/></w:numPr>"#)
+}
+fn style(id: &str, name: &str, based: &str, ppr: &str) -> String {
+    format!(
+        r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{name}"/><w:basedOn w:val="{based}"/><w:pPr>{ppr}</w:pPr></w:style>"#
+    )
+}
