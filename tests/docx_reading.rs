@@ -219,6 +219,33 @@ fn style(id: &str, name: &str, based: &str, ppr: &str) -> String {
 }
 
 #[test]
+fn num_id_zero_switches_numbering_off() {
+    let styles = format!(
+        "<w:styles {NS}>{}{}{}{}</w:styles>",
+        style("ListNumber", "List Number", "", &num(1)),
+        style("Off", "List Number Off", "ListNumber", &num(0)),
+        style("H", "heading 1", "", &num(1)),
+        style("HOff", "Head Off", "H", &num(0)),
+    );
+    let styled = |s: &str| format!(r#"<w:pStyle w:val="{s}"/>"#);
+    let body = pp(&styled("ListNumber"), &r("first"))
+        + &pp(&(styled("ListNumber") + &num(0)), &r("direct"))
+        + &pp(&num(0), &r("bare"))
+        + &pp(&styled("Off"), &r("style"))
+        + &tbl(&cell(&pp(&styled("Off"), &r("cell"))))
+        + &pp(&(styled("H") + &num(0)), &r("plainhead"))
+        + &pp(&styled("HOff"), &r("offhead"))
+        + &pp(&styled("ListNumber"), &r("second"));
+    let md = agree(&with(
+        &body,
+        &[("word/styles.xml", styles), ("word/numbering.xml", numbering())],
+    ));
+    for line in ["1. first", "\n\ndirect", "\n\nbare", "\n\nstyle", "# plainhead", "# offhead", "2. second"] {
+        assert!(md.contains(line), "{line:?} in {md:?}");
+    }
+}
+
+#[test]
 fn an_empty_nested_table_writes_nothing() {
     let empty = |rows: usize, cols: usize| {
         let row = format!("<w:tr>{}</w:tr>", cell("<w:p/>").repeat(cols));

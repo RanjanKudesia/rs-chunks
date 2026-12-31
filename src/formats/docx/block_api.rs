@@ -455,6 +455,12 @@ fn apply_styles(mut blocks: Vec<DocxBlock>, styles: &super::styles::Styles) -> V
             }
         }
     }
+    // numId 0, its own or its style's: no list and no number, whatever the
+    // style's name says.
+    for b in blocks.iter_mut().filter(|b| b.num_id == Some(0)) {
+        b.num_id = None;
+        b.is_list = false;
+    }
     // Likewise for numbering written on the paragraph itself (`w:numPr`): a
     // heading stays a heading, never a list item.
     for b in blocks.iter_mut().filter(|b| b.is_list) {
