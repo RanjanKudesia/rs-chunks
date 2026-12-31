@@ -172,6 +172,31 @@ fn wps(content: &str) -> String {
     )
 }
 
+#[test]
+fn text_around_a_box_holding_a_table_is_kept() {
+    let table = tbl(&cell(&p(&r("BOXCELL"))));
+    for boxed in [vml as fn(&str) -> String, wps] {
+        let one = boxed(&table);
+        let mixed = boxed(&(table.clone() + &p(&r("BOXPARA"))));
+        for body in [
+            p(&(r("BEFORE ") + &one + &r("AFTER"))),
+            p(&(r("BEFORE ") + &one + &r("MIDDLE ") + &mixed + &r("AFTER"))),
+            tbl(&cell(&p(&(r("BEFORE ") + &one + &r("AFTER"))))),
+            p(&(r("BEFORE ") + &boxed(&tbl(&cell(&p(&vml(&table))))) + &r("AFTER"))),
+        ] {
+            let md = agree(&docx(&body));
+            let text = all_text(&docx(&body));
+            for word in ["BEFORE", "AFTER", "BOXCELL"] {
+                assert_eq!(md.matches(word).count(), body.matches(word).count(), "{md}");
+                assert!(text.contains(word), "{word}: {text}");
+            }
+            if body.contains("MIDDLE") {
+                assert!(md.contains("MIDDLE") && md.contains("BOXPARA"), "{md}");
+            }
+        }
+    }
+}
+
 fn utf16(s: &str) -> Vec<u8> {
     let s = s.replace("UTF-8", "UTF-16");
     let mut out = vec![0xFF, 0xFE];

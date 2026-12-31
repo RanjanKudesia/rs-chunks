@@ -137,6 +137,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     // Outer paragraphs suspended while a nested one (a text box's `<w:p>`)
     // is open. See para_state.rs for why this exists.
     let mut para_stack: Vec<ParaState> = Vec::new();
+    // The paragraph holding the open table: only a text box puts one there.
+    let mut around_table: Option<ParaState> = None;
     // Rich-capture state for the JSON document (never read by chunking).
     let mut open_comments: Vec<String> = Vec::new();
     // What open comments and controls may copy onto the paragraphs in them.
@@ -454,6 +456,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                 let name = e.name();
                 if qname_eq(name, b"tbl") {
                     if table_stack.is_empty() {
+                        // The cells' paragraphs must not end the one around.
+                        if std::mem::take(&mut in_paragraph) {
+                            around_table = Some(std::mem::take(&mut ps));
+                        }
                         table_page = None;
                         hide.table = false;
                         table_pictures = 0;
@@ -462,6 +468,13 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         table_charts.clear();
                         table_objects.clear();
                         table_revisions.clear();
+                    }
+                    // A text box in a cell puts its table mid-line: the JSON
+                    // places a table only between lines.
+                    if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
+                        if !top.cell_raw.is_empty() && !top.cell_raw.ends_with('\n') {
+                            top.cell_raw.push('\n');
+                        }
                     }
                     table_stack.push(TableState::default());
                 } else if qname_eq(name, b"tr") {
@@ -1574,6 +1587,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     in_text_box: boxed,
                                     ..DocxBlock::empty(DocxBlockKind::Paragraph, table_page)
                                 });
+                            }
+                            if let Some(outer) = around_table.take() {
+                                ps = outer;
+                                in_paragraph = true;
                             }
                         }
                     }
