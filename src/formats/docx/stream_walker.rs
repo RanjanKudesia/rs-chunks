@@ -119,6 +119,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
 
     let mut buf = Vec::new();
     let mut blocks: Vec<DocxBlock> = Vec::new();
+    // Whether `w:document` was read to its end.
+    let mut closed = false;
 
     let mut in_text = false;
     // One <w:t> can arrive as several events, because quick-xml reports each
@@ -387,6 +389,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             Ok(Event::Start(e)) | Ok(Event::Empty(e)) => {
                 let empty = matches!(ev, Ok(Event::Empty(_)));
                 match e.local_name().as_ref() {
+                    b"document" => closed |= empty,
                     // Anywhere, table cells included: long tables span pages.
                     b"lastRenderedPageBreak" => pager.rendered(),
                     b"br" => {
@@ -453,6 +456,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             }
             Ok(Event::End(e)) => match e.local_name().as_ref() {
                 b"txbxContent" => txbx_depth = txbx_depth.saturating_sub(1),
+                b"document" => closed = true,
                 name => sections.end(name),
             },
             _ => {}
@@ -1838,6 +1842,11 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
             _ => {}
         }
         buf.clear();
+    }
+
+    // Nothing at all from a part that does not read: not an empty document.
+    if blocks.is_empty() && !closed {
+        return Err("the main document part is broken: nothing in it can be read".into());
     }
 
     Ok((blocks, pager, sections.finish()))

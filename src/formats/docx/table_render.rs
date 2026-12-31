@@ -169,7 +169,11 @@ pub(super) fn render_table_inline(state: &TableState) -> String {
     let mut noted = state.marked.iter().map(|m| m.0).peekable();
     for (i, row) in state.rows.iter().enumerate() {
         let mut marked = false;
-        while noted.next_if(|&n| n <= i).inspect(|&n| marked |= n == i).is_some() {}
+        while noted
+            .next_if(|&n| n <= i)
+            .inspect(|&n| marked |= n == i)
+            .is_some()
+        {}
         if !marked && row.iter().all(|c| c.trim().is_empty()) {
             continue;
         }

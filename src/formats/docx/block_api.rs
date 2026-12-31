@@ -322,9 +322,11 @@ pub(super) fn blocks_from_archive<R: std::io::Read + std::io::Seek>(
         }
         false => Default::default(),
     };
-    let mut document_xml_file = archive
+    let part = archive
         .by_name(main_part)
         .map_err(|_| format!("main document part '{main_part}' not found in DOCX"))?;
+    let mut document_xml_file = crate::text_encoding::Utf8Xml::new(part)
+        .map_err(|e| format!("Failed to read {main_part}: {e}"))?;
 
     let (blocks, pager, sections) = if rich {
         parse_document_xml_blocks_streaming::<_, true>(&mut document_xml_file, &styles, &links)?
@@ -536,7 +538,8 @@ fn resolve_charts<R: std::io::Read + std::io::Seek>(
         let (title, rows) = read.entry(c.rid.clone()).or_insert_with(|| {
             let data = rels.get(&c.rid).and_then(|target| {
                 let path = crate::formats::pptx::common::resolve_relative_path(&dir, target);
-                read_capped(archive, &path, MAX_CHART_BYTES)
+                let bytes = read_capped(archive, &path, MAX_CHART_BYTES)?;
+                Some(crate::text_encoding::decode_xml(bytes).into_bytes())
             });
             let Some(data) = data else {
                 return (None, Vec::new());

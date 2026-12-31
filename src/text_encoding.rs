@@ -26,7 +26,9 @@
 //! Latin-1 everywhere except 0x80–0x9F — where Latin-1 has unused control codes
 //! and cp1252 has the punctuation people actually type.
 
-use encoding_rs::{UTF_16BE, UTF_16LE};
+use std::io::Read;
+
+use encoding_rs::{CoderResult, Decoder, Encoding, UTF_16BE, UTF_16LE, UTF_8};
 
 /// How many leading bytes the UTF-16 sniff looks at.
 pub(crate) const SNIFF_BYTES: usize = 4096;
@@ -163,6 +165,107 @@ fn sniff_ebcdic(bytes: &[u8]) -> Option<bool> {
 pub fn decode_text(bytes: &[u8]) -> (String, DetectedEncoding) {
     let (text, encoding) = decode_raw(bytes);
     (normalize_newlines(text), encoding)
+}
+
+/// An XML part's encoding: its byte-order mark, UTF-16 by its first `<`, else
+/// what its declaration names, else UTF-8.
+fn xml_encoding(head: &[u8]) -> &'static Encoding {
+    if let Some((encoding, _)) = Encoding::for_bom(head) {
+        return encoding;
+    }
+    match head {
+        [b'<', 0, ..] => return UTF_16LE,
+        [0, b'<', ..] => return UTF_16BE,
+        _ => {}
+    }
+    let declared = || {
+        let declaration = head.strip_prefix(b"<?xml")?;
+        let declaration = &declaration[..memchr::memmem::find(declaration, b"?>")?];
+        let at = memchr::memmem::find(declaration, b"encoding")? + "encoding".len();
+        let value = declaration[at..].trim_ascii_start().strip_prefix(b"=")?;
+        let (quote, value) = value.trim_ascii_start().split_first()?;
+        Encoding::for_label(value.split(|c| c == quote).next()?)
+    };
+    // A declaration read byte by byte is not in UTF-16, whatever it says.
+    declared()
+        .filter(|&e| e != UTF_16LE && e != UTF_16BE)
+        .unwrap_or(UTF_8)
+}
+
+/// Read an XML part as text; what its encoding cannot say becomes U+FFFD.
+pub(crate) fn read_xml(mut part: impl Read) -> std::io::Result<String> {
+    let mut bytes = Vec::new();
+    part.read_to_end(&mut bytes)?;
+    Ok(decode_xml(bytes))
+}
+
+pub(crate) fn decode_xml(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
+        Ok(text) if xml_encoding(text.as_bytes()) == UTF_8 => text,
+        Ok(text) => xml_encoding(text.as_bytes())
+            .decode(text.as_bytes())
+            .0
+            .into_owned(),
+        Err(e) => xml_encoding(e.as_bytes())
+            .decode(e.as_bytes())
+            .0
+            .into_owned(),
+    }
+}
+
+/// [`decode_xml`] for a part read as a stream: its bytes as UTF-8.
+pub(crate) struct Utf8Xml<R> {
+    part: R,
+    decoder: Option<Decoder>,
+    held: Box<[u8; 8192]>,
+    from: usize,
+    to: usize,
+    end: bool,
+}
+
+impl<R: Read> Utf8Xml<R> {
+    pub(crate) fn new(part: R) -> std::io::Result<Self> {
+        let mut xml = Utf8Xml {
+            part,
+            decoder: None,
+            held: Box::new([0; 8192]),
+            from: 0,
+            to: 0,
+            end: false,
+        };
+        // Enough for the declaration.
+        while !xml.end && xml.to < 256 {
+            let n = xml.part.read(&mut xml.held[xml.to..])?;
+            (xml.to, xml.end) = (xml.to + n, n == 0);
+        }
+        xml.decoder = Some(xml_encoding(&xml.held[..xml.to]).new_decoder_with_bom_removal());
+        Ok(xml)
+    }
+}
+
+impl<R: Read> Read for Utf8Xml<R> {
+    /// `out` holds at least four bytes (a `BufReader`'s does).
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            if self.from == self.to && !self.end {
+                (self.from, self.to) = (0, self.part.read(&mut self.held[..])?);
+                self.end = self.to == 0;
+            }
+            let Some(decoder) = self.decoder.as_mut() else {
+                return Ok(0);
+            };
+            let held = &self.held[self.from..self.to];
+            let (result, read, written, _) = decoder.decode_to_utf8(held, out, self.end);
+            self.from += read;
+            // A decoder that has taken the last bytes may not be used again.
+            if self.end && result == CoderResult::InputEmpty {
+                self.decoder = None;
+            }
+            if written > 0 || self.decoder.is_none() {
+                return Ok(written);
+            }
+        }
+    }
 }
 
 /// Turn every line terminator into `\n`.

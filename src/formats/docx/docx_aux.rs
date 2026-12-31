@@ -362,8 +362,7 @@ pub(super) fn read_zip_entry<R: Read + std::io::Seek>(
                     size, max_bytes
                 ));
             }
-            let mut content = String::new();
-            file.read_to_string(&mut content)
+            let content = crate::text_encoding::read_xml(&mut file)
                 .map_err(|e| format!("Failed to read {name}: {e}"))?;
             Ok(Some(content))
         }

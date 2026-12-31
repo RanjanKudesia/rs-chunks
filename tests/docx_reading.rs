@@ -204,6 +204,84 @@ fn utf16(s: &str) -> Vec<u8> {
     out
 }
 
+#[test]
+fn a_utf16_or_damaged_package_is_read() {
+    let body = document(&pp(
+        r#"<w:pStyle w:val="H"/>"#,
+        &(r("HELLO é 中") + r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#),
+    ));
+    let styles = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:styles {NS}><w:style w:styleId="H"><w:name w:val="heading 1"/></w:style></w:styles>"#
+    );
+    let notes = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:footnotes {NS}><w:footnote w:id="1">{}</w:footnote></w:footnotes>"#,
+        p(&r("NOTE ü"))
+    );
+    let rels = r#"<?xml version="1.0" encoding="UTF-8"?><Relationships><Relationship Id="f" Type="x/footnotes" Target="footnotes.xml"/><Relationship Id="s" Type="x/styles" Target="styles.xml"/></Relationships>"#;
+    let be = |s: &str| -> Vec<u8> {
+        let mut out = vec![0xFE, 0xFF];
+        out.extend(s.encode_utf16().flat_map(u16::to_be_bytes));
+        out
+    };
+    let bytes = package(
+        utf16(&body),
+        &[
+            ("word/styles.xml", utf16(&styles)),
+            ("word/footnotes.xml", be(&notes)),
+            ("word/_rels/document.xml.rels", utf16(rels)),
+        ],
+    );
+    let md = agree(&bytes);
+    assert!(md.contains("# HELLO é 中"), "{md}");
+    assert!(md.contains("NOTE ü"), "{md}");
+
+    // One bad byte costs that byte.
+    let mut bad = document(&(p(&r("one")) + &p(&r("tw@o")) + &p(&r("three")))).into_bytes();
+    let at = bad.iter().position(|&b| b == b'@').unwrap();
+    bad[at] = 0xFF;
+    let md = agree(&package(bad, &[]));
+    for word in ["one", "tw\u{fffd}o", "three"] {
+        assert!(md.contains(word), "{md}");
+    }
+
+    // A declared 8-bit encoding.
+    let latin = document(&p(&r("caf@"))).replace("UTF-8", "windows-1252");
+    let mut latin = latin.into_bytes();
+    let at = latin.iter().position(|&b| b == b'@').unwrap();
+    latin[at] = 0xE9;
+    assert!(agree(&package(latin, &[])).contains("café"));
+}
+
+#[test]
+fn xml_nothing_could_be_read_of_is_an_error() {
+    let whole = document(&p(&r("text")));
+    for broken in [
+        "".to_string(),
+        "not xml at all".to_string(),
+        "\u{0}\u{1}\u{2}garbage".to_string(),
+        whole[..whole.find("<w:p>").unwrap() + 8].to_string(),
+    ] {
+        let bytes = package(broken.clone().into_bytes(), &[]);
+        let e = get_chunks_from_bytes(&bytes, "a.docx", "default", 3, 1, 3, 15);
+        assert!(e.is_err(), "{broken:?}");
+        assert!(
+            get_markdown_from_bytes(&bytes, "a.docx").is_err(),
+            "{broken:?}"
+        );
+        assert!(get_json_from_bytes(&bytes, "a.docx").is_err(), "{broken:?}");
+    }
+    // Really empty.
+    for empty in [
+        document(""),
+        format!("<w:document {NS}><w:body/></w:document>"),
+    ] {
+        assert_eq!(agree(&package(empty.into_bytes(), &[])), "");
+    }
+    // Read in part: cut after a whole paragraph.
+    let cut = &whole[..whole.find("<w:sectPr").unwrap()];
+    assert_eq!(agree(&package(cut.as_bytes().to_vec(), &[])), "text");
+}
+
 fn numbering() -> String {
     format!(
         r#"<w:numbering {NS}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
@@ -238,9 +316,20 @@ fn num_id_zero_switches_numbering_off() {
         + &pp(&styled("ListNumber"), &r("second"));
     let md = agree(&with(
         &body,
-        &[("word/styles.xml", styles), ("word/numbering.xml", numbering())],
+        &[
+            ("word/styles.xml", styles),
+            ("word/numbering.xml", numbering()),
+        ],
     ));
-    for line in ["1. first", "\n\ndirect", "\n\nbare", "\n\nstyle", "# plainhead", "# offhead", "2. second"] {
+    for line in [
+        "1. first",
+        "\n\ndirect",
+        "\n\nbare",
+        "\n\nstyle",
+        "# plainhead",
+        "# offhead",
+        "2. second",
+    ] {
         assert!(md.contains(line), "{line:?} in {md:?}");
     }
 }
@@ -249,9 +338,19 @@ fn num_id_zero_switches_numbering_off() {
 fn list_paragraph_without_numbering_is_no_list() {
     let styles = format!(
         "<w:styles {NS}>{}{}{}</w:styles>",
-        style("ListParagraph", "List Paragraph", "", r#"<w:ind w:left="720"/>"#),
+        style(
+            "ListParagraph",
+            "List Paragraph",
+            "",
+            r#"<w:ind w:left="720"/>"#
+        ),
         style("ListBullet", "List Bullet", "", ""),
-        style("Numbered", "List Paragraph Numbered", "ListParagraph", &num(1)),
+        style(
+            "Numbered",
+            "List Paragraph Numbered",
+            "ListParagraph",
+            &num(1)
+        ),
     );
     let styled = |s: &str| format!(r#"<w:pStyle w:val="{s}"/>"#);
     let body = pp(&styled("ListParagraph"), &r("indented"))
@@ -260,7 +359,10 @@ fn list_paragraph_without_numbering_is_no_list() {
         + &pp(&styled("Numbered"), &r("through"));
     let md = agree(&with(
         &body,
-        &[("word/styles.xml", styles), ("word/numbering.xml", numbering())],
+        &[
+            ("word/styles.xml", styles),
+            ("word/numbering.xml", numbering()),
+        ],
     ));
     assert!(md.trim_start().starts_with("indented\n"), "{md:?}");
     for line in ["- bullet", "1. direct", "2. through"] {
@@ -278,7 +380,9 @@ fn an_empty_nested_table_writes_nothing() {
     let md = agree(&docx(&outer(&empty(2, 3))));
     assert!(md.trim_start().starts_with("| a | b |"), "{md:?}");
     let deeper = tbl(&cell(&(empty(2, 2) + "<w:p/>")));
-    assert!(agree(&docx(&outer(&deeper))).trim_start().starts_with("| a | b |"));
+    assert!(agree(&docx(&outer(&deeper)))
+        .trim_start()
+        .starts_with("| a | b |"));
     let some = format!(
         "<w:tbl><w:tr>{}{}</w:tr><w:tr>{}{}</w:tr></w:tbl>",
         cell(&p(&r("x"))),
@@ -290,9 +394,12 @@ fn an_empty_nested_table_writes_nothing() {
     assert!(md.trim_start().starts_with("| a x \\| | b |"), "{md:?}");
 
     let odt_cell = |x: &str| format!("<table:table-cell>{x}</table:table-cell>");
-    let odt_table = |x: &str| format!("<table:table><table:table-row>{x}</table:table-row></table:table>");
+    let odt_table =
+        |x: &str| format!("<table:table><table:table-row>{x}</table:table-row></table:table>");
     let inner = odt_table(&(odt_cell("<text:p/>") + &odt_cell("<text:p/>")));
-    let body = odt_table(&(odt_cell(&("<text:p>a</text:p>".to_string() + &inner)) + &odt_cell("<text:p>b</text:p>")));
+    let body = odt_table(
+        &(odt_cell(&("<text:p>a</text:p>".to_string() + &inner)) + &odt_cell("<text:p>b</text:p>")),
+    );
     let odt = zip_of(&[(
         "content.xml",
         format!(r#"<office:document-content xmlns:office="o" xmlns:table="t" xmlns:text="x"><office:body><office:text>{body}</office:text></office:body></office:document-content>"#).into_bytes(),
@@ -300,14 +407,21 @@ fn an_empty_nested_table_writes_nothing() {
     let md = get_markdown_from_bytes(&odt, "a.odt").unwrap();
     assert!(md.trim_start().starts_with("| a | b |"), "odt: {md:?}");
 
-    let html = b"<table><tr><td>a<table><tr><td></td><td></td></tr></table></td><td>b</td></tr></table>";
-    assert_eq!(get_markdown_from_bytes(html, "a.html").unwrap().trim(), "| a | b |\n| --- | --- |");
+    let html =
+        b"<table><tr><td>a<table><tr><td></td><td></td></tr></table></td><td>b</td></tr></table>";
+    assert_eq!(
+        get_markdown_from_bytes(html, "a.html").unwrap().trim(),
+        "| a | b |\n| --- | --- |"
+    );
 }
 
 #[test]
 fn a_drop_cap_is_joined_to_its_paragraph() {
     let cap = |kind: &str, s: &str| {
-        pp(&format!(r#"<w:framePr w:dropCap="{kind}" w:lines="3"/>"#), s)
+        pp(
+            &format!(r#"<w:framePr w:dropCap="{kind}" w:lines="3"/>"#),
+            s,
+        )
     };
     let bold = |s: &str| format!("<w:r><w:rPr><w:b/></w:rPr><w:t>{s}</w:t></w:r>");
     for kind in ["drop", "margin"] {
@@ -315,13 +429,22 @@ fn a_drop_cap_is_joined_to_its_paragraph() {
         assert_eq!(agree(&docx(&body)), "Lorem ipsum");
         let head = cap(kind, &bold("L")) + &pp(r#"<w:outlineLvl w:val="0"/>"#, &bold("orem"));
         assert_eq!(agree(&docx(&head)), "# **Lorem**");
-        assert_eq!(agree(&docx(&tbl(&cell(&body)))), agree(&docx(&tbl(&cell(&p(&r("Lorem ipsum")))))));
+        assert_eq!(
+            agree(&docx(&tbl(&cell(&body)))),
+            agree(&docx(&tbl(&cell(&p(&r("Lorem ipsum"))))))
+        );
         // No next paragraph: its own.
         let end = p(&r("a")) + &cap(kind, &r("L"));
         assert_eq!(agree(&docx(&end)), "a\n\nL");
         let table = cap(kind, &r("L")) + &tbl(&cell(&p(&r("c")))) + &p(&r("orem"));
         let md = agree(&docx(&table));
-        assert!(md.trim_start().starts_with("L\n\n|") && md.ends_with("orem"), "{md:?}");
+        assert!(
+            md.trim_start().starts_with("L\n\n|") && md.ends_with("orem"),
+            "{md:?}"
+        );
     }
-    assert_eq!(agree(&docx(&(cap("none", &r("L")) + &p(&r("orem"))))), "L\n\norem");
+    assert_eq!(
+        agree(&docx(&(cap("none", &r("L")) + &p(&r("orem"))))),
+        "L\n\norem"
+    );
 }

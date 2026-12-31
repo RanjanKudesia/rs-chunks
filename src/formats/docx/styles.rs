@@ -334,10 +334,11 @@ pub(super) fn read<R: Read + Seek>(
     };
     const MAX: u64 = 10 * 1024 * 1024;
     // The listed size only saves regrowing, and never beyond the limit.
-    let mut xml = String::with_capacity(f.size().min(MAX) as usize);
-    if f.take(MAX).read_to_string(&mut xml).is_err() {
+    let mut xml = Vec::with_capacity(f.size().min(MAX) as usize);
+    if f.take(MAX).read_to_end(&mut xml).is_err() {
         return Styles::default();
     }
+    let xml = crate::text_encoding::decode_xml(xml);
     Styles::parse(&xml)
 }
 
