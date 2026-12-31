@@ -2,7 +2,7 @@ use crate::entities::read_event_folding_entities;
 use crate::formats::md::common::fenced;
 use std::collections::HashMap;
 
-use super::notes::{Noted, NOTE};
+use super::notes::{Noted, LINK_CLOSE, LINK_OPEN, NOTE};
 use super::source::{Aux, Needs, Source};
 use crate::formats::md::inline::escape_block_start;
 use std::io::Cursor;
@@ -80,11 +80,19 @@ fn list_line(md: &mut crate::formats::md::list::MdList, block: &DocxBlock, text:
     }
     let ordered = block.number.as_ref().is_some_and(|n| n.numbered());
     let value = block.number.as_ref().and_then(|n| n.value);
+    // One count for all lists: the number is the item's own, and the JSON,
+    // which this has to agree with, does not say which list an item is of.
     md.line(
-        block.num_id.unwrap_or(0),
+        0,
         block.list_level,
         ordered,
         value,
+        // A bullet's glyph is no number.
+        block
+            .number
+            .as_ref()
+            .filter(|_| value.is_some())
+            .and_then(|n| n.marker.as_deref()),
         text,
     )
 }
@@ -101,10 +109,34 @@ struct Notes {
 }
 
 impl Notes {
+    /// A paragraph block's text with its links and note marks.
+    fn written(&mut self, block: &DocxBlock, aux: &Aux) -> String {
+        let noted = block.notes.as_deref();
+        match noted.and_then(|n| n.marked.as_deref()) {
+            Some(marked) => self.write(marked.trim(), noted, aux),
+            None => block.text.trim().to_string(),
+        }
+    }
+
     fn write(&mut self, marked: &str, noted: Option<&Noted>, aux: &Aux) -> String {
         let mut refs = noted.into_iter().flat_map(|n| &n.refs);
+        let mut links = noted.into_iter().flat_map(|n| &n.links);
+        let mut url = None;
         let mut out = String::with_capacity(marked.len());
         for c in marked.chars() {
+            if c == LINK_OPEN {
+                url = links.next().and_then(|key| aux.hyperlinks.get(key));
+                if url.is_some() {
+                    out.push('[');
+                }
+                continue;
+            }
+            if c == LINK_CLOSE {
+                if let Some(url) = url.take() {
+                    out.push_str(&format!("]({url})"));
+                }
+                continue;
+            }
             if c != NOTE {
                 out.push(c);
                 continue;
@@ -133,6 +165,11 @@ impl Notes {
     }
 }
 
+/// The lines of one paragraph, apart but not paragraphs.
+fn hard_breaks(text: &str) -> String {
+    text.replace('\n', "  \n")
+}
+
 /// `picture` writes one image slot: its relationship id and alt text.
 fn blocks_to_markdown(
     blocks: &[DocxBlock],
@@ -145,7 +182,8 @@ fn blocks_to_markdown(
     let mut list_counters = crate::formats::md::list::MdList::default();
     let mut prev_was_list = false;
 
-    for block in blocks {
+    let mut rest = blocks.iter().peekable();
+    while let Some(block) = rest.next() {
         match block.kind {
             DocxBlockKind::Table => {
                 if !block.text.trim().is_empty() {
@@ -169,42 +207,31 @@ fn blocks_to_markdown(
                 prev_was_list = false;
             }
             DocxBlockKind::Paragraph => {
-                let raw = block.text.trim();
-
+                let mut raw_text = block.text.trim().to_string();
+                let mut raw = notes.written(block, aux);
+                // A heading with no words of its own is none.
+                let heading_level =
+                    docx_heading_level(block.heading_style.as_deref(), block.outline_level)
+                        .filter(|_| !block.text.trim().is_empty());
                 if raw.is_empty() && !block.has_drawing {
                     continue;
                 }
-
-                let raw_text = raw;
-                // Each reference becomes its mark, `[^1]` / `[^e1]`.
-                let noted = block.notes.as_deref();
-                let raw = noted
-                    .and_then(|n| n.marked.as_deref())
-                    .map_or(raw.to_string(), |m| notes.write(m.trim(), noted, aux));
-
-                // Apply hyperlink substitutions: replace anchor text with [text](url)
-                let text = if !block.hyperlinks.is_empty() {
-                    let mut t = raw.clone();
-                    for (anchor, rid) in &block.hyperlinks {
-                        if let Some(url) = aux.hyperlinks.get(rid) {
-                            let a = anchor.trim();
-                            if !a.is_empty() {
-                                t = t.replacen(a, &format!("[{}]({})", a, url), 1);
-                            }
-                        }
+                // The lines after a line break are more of this paragraph (a
+                // heading's are joined already, a list item keeps them apart).
+                if !block.is_list && heading_level.is_none() {
+                    while let Some(line) = rest.next_if(|b| {
+                        b.kind == DocxBlockKind::Paragraph && b.continuation && !b.is_list
+                    }) {
+                        raw_text = format!("{raw_text}\n{}", line.text.trim());
+                        raw = format!("{raw}\n{}", notes.written(line, aux));
                     }
-                    t
-                } else {
-                    raw
-                };
+                }
 
-                let heading_level =
-                    docx_heading_level(block.heading_style.as_deref(), block.outline_level);
                 // Outside a heading, text that would open a block is escaped.
                 let text = match heading_level {
-                    Some(_) if text.is_empty() => text,
-                    Some(_) => crate::list_number::line(block.shown_number(), &text),
-                    None => escape_block_start(&text).into_owned(),
+                    Some(_) if raw.is_empty() => raw,
+                    Some(_) => crate::list_number::line(block.shown_number(), &raw),
+                    None => escape_block_start(&raw).into_owned(),
                 };
 
                 // A heading with no text is only its pictures, rendered below.
@@ -212,13 +239,31 @@ fn blocks_to_markdown(
                     if prev_was_list {
                         out.push('\n');
                     }
-                    list_counters.clear();
+                    // Nothing after a heading is under an item before it.
+                    list_counters = Default::default();
                     let hashes = "#".repeat((level as usize).min(6));
                     out.push_str(&format!("{} {}\n\n", hashes, text));
                     for (rid, alt) in super::image_list::image_slots(block) {
                         out.push_str(&picture(rid.as_deref(), alt.as_deref()));
                     }
                     prev_was_list = false;
+                } else if block.is_list {
+                    // A list item stays one with pictures: they follow as its
+                    // further paragraphs, or stand on its line where it has
+                    // no words.
+                    let mut pictures = super::image_list::image_slots(block)
+                        .into_iter()
+                        .map(|(rid, alt)| picture(rid.as_deref(), alt.as_deref()));
+                    let mut text = text;
+                    if text.is_empty() {
+                        text = pictures.next().unwrap_or_default().trim_end().to_string();
+                    }
+                    out.push_str(&list_line(&mut list_counters, block, &text));
+                    for p in pictures {
+                        let level = block.list_level;
+                        out.push_str(&list_counters.paragraph(level, p.trim_end()));
+                    }
+                    prev_was_list = true;
                 } else if block.has_drawing {
                     if prev_was_list {
                         out.push('\n');
@@ -230,15 +275,12 @@ fn blocks_to_markdown(
                     // marker, so the two paths disagreed about the same
                     // paragraph and each lost something.
                     if !text.is_empty() {
-                        out.push_str(&format!("{}\n\n", text));
+                        out.push_str(&format!("{}\n\n", hard_breaks(&text)));
                     }
                     for (rid, alt) in super::image_list::image_slots(block) {
                         out.push_str(&picture(rid.as_deref(), alt.as_deref()));
                     }
                     prev_was_list = false;
-                } else if block.is_list {
-                    out.push_str(&list_line(&mut list_counters, block, &text));
-                    prev_was_list = true;
                 } else {
                     if prev_was_list {
                         out.push('\n');
@@ -258,7 +300,7 @@ fn blocks_to_markdown(
                         if block.page_break || block.section_break {
                             out.push_str("---\n\n");
                         }
-                        out.push_str(&text);
+                        out.push_str(&hard_breaks(&text));
                         out.push_str("\n\n");
                     }
                     prev_was_list = false;

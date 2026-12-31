@@ -81,6 +81,7 @@ pub(crate) fn document_from_bytes(bytes: &[u8]) -> Document {
                     .into_iter()
                     .zip(numbers(&source))
                     .map(|((level, lines), marker)| ListItem {
+                        number: None,
                         level,
                         text: lines.join(" "),
                         marker,

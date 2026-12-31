@@ -64,7 +64,14 @@ pub(crate) fn render_paragraphs_markdown(paragraphs: Vec<DocParagraph>) -> Strin
                 let number = p.number.as_deref();
                 let value = number.and_then(|n| values.read(level, n));
                 let text = escape_block_start(content);
-                let line = list.line(0, level, number.is_some(), value.filter(writable), &text);
+                let line = list.line(
+                    0,
+                    level,
+                    number.is_some(),
+                    value.filter(writable),
+                    number,
+                    &text,
+                );
                 rendered.push(line.trim_end().to_string());
             }
             ParagraphType::Table => {

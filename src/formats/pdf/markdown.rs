@@ -128,6 +128,8 @@ fn list_line(marker: &str, text: &str, chunk: bool) -> String {
         (true, true) => format!("* {marker} {text}"),
         (true, false) => format!("- {marker} {text}"),
         (false, true) => format!("{body}. {text}"),
+        // `10.48.` is no Markdown number: a bullet that says it.
+        (false, false) if crate::list_number::multilevel(marker) => format!("- {marker} {text}"),
         (false, false) => format!("- {text}"),
     }
 }

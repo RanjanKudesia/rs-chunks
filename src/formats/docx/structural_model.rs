@@ -281,6 +281,10 @@ pub(crate) fn cut_running(mut text: String) -> (String, bool) {
 fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
     let mut out: Vec<DocumentElement> = Vec::with_capacity(raw.len());
     let mut current_page: usize = 1;
+    // Notes referred to where there is no text go with the text before them,
+    // or else the text after.
+    let mut last_text: Option<usize> = None;
+    let mut before_text: [Vec<String>; 2] = Default::default();
 
     for block in raw {
         current_page = block.page.map_or(current_page, |p| p as usize);
@@ -391,9 +395,29 @@ fn lower_blocks_to_elements(raw: Vec<DocxBlock>) -> Vec<DocumentElement> {
                             },
                         });
                     }
+                } else if let Some(e) = last_text.and_then(|i| out.get_mut(i)) {
+                    e.footnote_refs.extend(block.footnote_refs);
+                    e.endnote_refs.extend(block.endnote_refs);
+                } else {
+                    before_text[0].extend(block.footnote_refs);
+                    before_text[1].extend(block.endnote_refs);
                 }
             }
         }
+        let text = |e: &DocumentElement| !matches!(e.content_type, ContentType::Image);
+        let from = last_text.map_or(0, |i| i + 1);
+        if let Some(i) = out.iter().skip(from).rposition(text) {
+            last_text = Some(from + i);
+        }
+    }
+
+    let [footnotes, endnotes] = before_text;
+    let at = out
+        .iter()
+        .position(|e| !matches!(e.content_type, ContentType::Image));
+    if let Some(e) = out.get_mut(at.unwrap_or(0)) {
+        e.footnote_refs.splice(0..0, footnotes);
+        e.endnote_refs.splice(0..0, endnotes);
     }
 
     out

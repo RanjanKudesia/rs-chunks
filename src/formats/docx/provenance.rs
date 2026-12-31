@@ -103,7 +103,7 @@ pub(super) fn assign_ids(blocks: &mut [DocxBlock], mut ordered: impl FnMut(&Docx
             // A table reserves an id for everything it could nest.
             next += 1 + (b.pictures + b.nested_tables) as usize;
             *list = None;
-        } else if !b.text.trim().is_empty() {
+        } else if !b.text.trim().is_empty() || b.kept_bare() {
             if b.is_list
                 && docx_heading_level(b.heading_style.as_deref(), b.outline_level).is_none()
             {

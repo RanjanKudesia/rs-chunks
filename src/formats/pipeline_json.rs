@@ -64,7 +64,7 @@ pub(crate) fn document(format: &str, loaded: &Loaded, messages: &[MboxMessageInf
 /// sources and texts are as the markdown has them.
 pub(crate) fn unmark(doc: &mut Document) {
     let drop = |s: &mut String| {
-        if let std::borrow::Cow::Owned(without) = crate::list_number::unnumbered(s) {
+        if let std::borrow::Cow::Owned(without) = crate::list_number::in_markdown(s) {
             *s = without;
         }
     };

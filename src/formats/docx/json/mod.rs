@@ -8,6 +8,7 @@ mod annotations;
 pub(super) use annotations::read_comments;
 mod assemble;
 mod table;
+pub(super) use table::covered;
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read};

@@ -13,7 +13,7 @@ use crate::formats::md::list::MarkerValues;
 
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
 use super::lower_table::{chart_text, drawing_lines, grid, table_images};
-use super::notes::{mark_cells, ordered, NoteRef, Noted};
+use super::notes::{mark_cells, ordered, Link, NoteRef, Noted};
 use super::runs::Runs;
 use super::source::{comment_lines, header_line, running, running_hidden, Aux, Source};
 use super::table_render::render_table_markdown;
@@ -122,35 +122,36 @@ fn runs_of(text: &str, spans: &[Span]) -> Runs {
 /// differs (one link, several runs). When it is identical they are two: the
 /// walker merges equal runs of ONE link into one span, so equal neighbours
 /// can only be two links to the same place (poi_02_45690: `[5][6]`).
-fn hyperlinks(spans: &[Span], links: &mut HashMap<String, String>) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
+fn hyperlinks(spans: &[Span], links: &mut HashMap<String, String>) -> Vec<Link> {
+    let mut out: Vec<Link> = Vec::new();
     let mut prev: Option<&Span> = None;
+    let mut at = 0;
     for s in spans {
         let url = s
             .link
             .as_deref()
             .filter(|u| !u.starts_with('#') && s.field.as_deref() != Some("HYPERLINK"));
         let continues = prev.is_some_and(|p| p.link.as_deref() == url && !same_format(p, s));
+        let end = at + s.text.len();
         match (url, out.last_mut()) {
-            (Some(_), Some((anchor, _))) if continues => anchor.push_str(&s.text),
+            (Some(_), Some(link)) if continues => link.1 = end,
             (Some(u), _) => {
                 links.insert(u.to_string(), u.to_string());
-                out.push((s.text.clone(), u.to_string()));
+                out.push((at, end, u.to_string()));
             }
             (None, _) => {}
         }
+        at = end;
         prev = url.map(|_| s);
     }
-    out.iter_mut().for_each(|(a, _)| *a = a.trim().to_string());
-    out.retain(|(a, _)| !a.is_empty());
     out
 }
 
-/// Hidden text does not split a link.
+/// Whether the walker would have made one span of the two, were they of one
+/// link.
 fn same_format(a: &Span, b: &Span) -> bool {
     let bare = |s: &Span| Span {
         text: String::new(),
-        hidden: false,
         ..s.clone()
     };
     bare(a) == bare(b)
@@ -220,6 +221,7 @@ impl Lower<'_> {
                 .filter_map(|&i| refs.get(i))
                 .map(|r| (r.0, r.1.clone()))
                 .collect(),
+            links: Vec::new(),
             at: Vec::new(),
         }));
     }
@@ -236,7 +238,12 @@ impl Lower<'_> {
         self.ids.insert(c.id, self.out.len());
         let runs = runs_of(text, spans);
         let first = self.out.len();
-        for (i, seg) in runs.segments().into_iter().enumerate() {
+        let mut segments = runs.segments();
+        // An item with no words still holds its place (see `bare_item`).
+        if segments.is_empty() {
+            segments.push(String::new());
+        }
+        for (i, seg) in segments.into_iter().enumerate() {
             let mut b = DocxBlock::empty(DocxBlockKind::Paragraph, page);
             b.text = seg;
             b.json_id = self.top;
@@ -246,14 +253,13 @@ impl Lower<'_> {
             if i == 0 {
                 b.footnote_refs = c.footnotes.clone();
                 b.endnote_refs = c.endnotes.clone();
-                b.hyperlinks = links.clone();
             } else {
                 b.number = None;
             }
             self.out.push(b);
         }
         let refs = self.note_refs(c, runs.text());
-        super::notes::attach(&mut self.out[first..], &runs, refs);
+        super::notes::attach(&mut self.out[first..], &runs, refs, links);
     }
 
     /// The paragraph a picture or break sits in: the one its `paragraph`
@@ -277,7 +283,12 @@ impl Lower<'_> {
             }
         };
         self.ids.insert(c.id, i);
-        &mut self.out[i]
+        let b = &mut self.out[i];
+        // An empty heading with a note: its picture still says it is one.
+        if let Some(level) = c.heading_level.filter(|_| b.text.is_empty()) {
+            (b.heading_style, b.outline_level) = heading_style(c, level);
+        }
+        b
     }
 
     fn block(&mut self, b: &Block) {
@@ -315,10 +326,9 @@ impl Lower<'_> {
                 for it in items {
                     let style = non_heading_style(&it.common);
                     // Markdown writes the value: it has decimal numbers only.
-                    let value = it
-                        .marker
-                        .as_deref()
-                        .and_then(|m| self.values.read(it.level as u8, m));
+                    let value = self
+                        .values
+                        .of(it.level as u8, it.marker.as_deref(), it.number);
                     let number = ListNumber {
                         value,
                         marker: it.marker.clone(),
@@ -469,9 +479,17 @@ fn non_heading_style(c: &Common) -> Option<String> {
 /// finds `level`: the style alone when it says so, else the outline level.
 fn heading_style(c: &Common, level: u32) -> (Option<String>, Option<u32>) {
     let id = style_id(c);
-    match docx_heading_level(id.as_deref(), None) {
+    // Section mode reads a "heading…" id by its number alone and takes one
+    // without a number for no heading. A name with more after the number
+    // ("heading 1 off") cannot stand for Word's id.
+    let odd = id.as_deref().is_some_and(|s| {
+        let s = s.to_ascii_lowercase();
+        s.strip_prefix("heading")
+            .is_some_and(|n| n.contains(|c: char| c.is_ascii_digit()) && n.parse::<u32>().is_err())
+    });
+    match docx_heading_level(id.as_deref().filter(|_| !odd), None) {
         Some(l) if l == level => (id, None),
         Some(_) => (None, Some(level.saturating_sub(1))),
-        None => (id, Some(level.saturating_sub(1))),
+        None => (id.filter(|_| !odd), Some(level.saturating_sub(1))),
     }
 }

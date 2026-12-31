@@ -348,6 +348,7 @@ impl Builder {
     ) -> Vec<usize> {
         let mut own = Vec::with_capacity(paras.len());
         let mut open_list = false;
+        let mut values = crate::formats::md::list::MarkerValues::default();
         for p in paras {
             let text = p.plain();
             let spans = spans_of(p);
@@ -372,6 +373,7 @@ impl Builder {
                     ordered,
                     items: Vec::new(),
                 });
+                values = Default::default();
             }
             open_list = true;
             own.extend(self.out.last().map(|l| l.common().id));
@@ -380,6 +382,11 @@ impl Builder {
                 items.push(ListItem {
                     level: p.level as u32,
                     text,
+                    number: values.said(
+                        p.level,
+                        p.marker.as_deref().filter(|_| ordered),
+                        p.number.filter(|_| ordered),
+                    ),
                     marker: p.marker.clone(),
                     spans,
                     common,

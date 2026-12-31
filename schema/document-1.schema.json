@@ -305,6 +305,14 @@
           "type": "string",
           "description": "The marker the source displays: 1., a), a bullet glyph."
         },
+        "number": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "Only where marker alone reads as another number: the item's own, or null where it has none."
+        },
         "spans": {
           "type": "array",
           "items": {

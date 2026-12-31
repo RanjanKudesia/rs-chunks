@@ -92,6 +92,15 @@ impl Hide {
     }
 }
 
+/// A drop cap waiting for its paragraph: its block's index, text, notes and
+/// links.
+type Cap = (
+    usize,
+    super::runs::Runs,
+    Vec<super::notes::NoteRef>,
+    Vec<super::notes::Link>,
+);
+
 /// `RICH`: capture the structure the JSON document needs (spans, the cell
 /// grid, comment/bookmark anchors, content controls). Chunking passes false —
 /// measured, capturing it unconditionally cost 11% on every DOCX chunk
@@ -137,7 +146,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
     let mut around_table: Option<ParaState> = None;
     // A drop cap waiting for the paragraph it starts: its block, to be taken
     // back, with its runs and note references. And one in a table cell.
-    let mut drop_cap: Option<(usize, super::runs::Runs, Vec<super::notes::NoteRef>)> = None;
+    let mut drop_cap: Option<Cap> = None;
     let mut cell_cap = false;
     // Rich-capture state for the JSON document (never read by chunking).
     let mut open_comments: Vec<String> = Vec::new();
@@ -482,12 +491,8 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         table_objects.clear();
                         table_revisions.clear();
                     }
-                    // A text box in a cell puts its table mid-line: the JSON
-                    // places a table only between lines.
-                    if let Some(top) = table_stack.last_mut().filter(|_| RICH) {
-                        if !top.cell_raw.is_empty() && !top.cell_raw.ends_with('\n') {
-                            top.cell_raw.push('\n');
-                        }
+                    if let Some(top) = table_stack.last_mut() {
+                        top.before_nested(RICH);
                     }
                     table_stack.push(TableState::default());
                 } else if qname_eq(name, b"tr") {
@@ -599,8 +604,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.num_id = None;
                         ps.in_hyperlink = false;
                         ps.hyperlink_rid.clear();
-                        ps.hyperlink_text.clear();
-                        ps.hyperlinks.clear();
+                        ps.links.clear();
                         ps.drawing_depth = 0;
                         ps.in_run = false;
                         ps.in_rpr = false;
@@ -614,20 +618,19 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.drop_cap = false;
                         let boxed = txbx_depth > 0;
                         let cap = drop_cap.take().filter(|c| c.0 + 1 == blocks.len());
-                        let cap = cap.and_then(|(_, runs, refs)| {
+                        let cap = cap.and_then(|(_, runs, refs, links)| {
                             blocks.last().filter(|b| b.in_text_box == boxed)?;
                             let block = blocks.pop()?;
-                            Some((block, runs, refs))
+                            Some((block, runs, refs, links))
                         });
-                        if let Some((block, runs, refs)) = cap {
-                            (ps.runs, ps.note_refs) = (runs, refs);
+                        if let Some((block, runs, refs, links)) = cap {
+                            (ps.runs, ps.note_refs, ps.links) = (runs, refs, links);
                             ps.page = block.page;
                             ps.hidden = block.hidden;
                             ps.page_break = block.page_break;
                             ps.rendered_break = block.rendered_page_break;
                             ps.footnote_refs = block.footnote_refs;
                             ps.endnote_refs = block.endnote_refs;
-                            ps.hyperlinks = block.hyperlinks;
                             if let Some(rich) = block.rich {
                                 ps.spans = rich.spans;
                                 ps.bookmarks = rich.bookmarks;
@@ -767,7 +770,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     ps.in_hyperlink = true;
                     ps.link_from = ps.spans.len();
                     ps.link_runs = 0;
-                    ps.hyperlink_text.clear();
+                    ps.link_at = ps.runs.text().len();
                     ps.link_anchor = e.attributes().flatten().find_map(|a| {
                         qname_eq(a.key, b"anchor").then(|| crate::entities::decode_attr(&a))
                     });
@@ -973,9 +976,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                         }
                                     } else {
                                         ps.runs.close(false, false);
-                                    }
-                                    if ps.in_hyperlink {
-                                        ps.hyperlink_text.push_str(&text);
                                     }
                                 }
                             }
@@ -1305,7 +1305,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             }
                         }
                         if ps.in_hyperlink {
-                            ps.hyperlink_text.push_str(&txt);
                             // An equation is a run of the link too.
                             ps.link_runs += usize::from(!ps.in_run);
                         }
@@ -1351,7 +1350,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         table_pending_alt = None;
                     }
                 } else if qname_eq(name, b"hyperlink") && in_paragraph {
-                    let anchor = ps.hyperlink_text.trim().to_string();
                     // Every run of the link gets its target: past the budget
                     // the runs keep their text and there is no link.
                     let copies = ps.link_runs.max(1);
@@ -1364,12 +1362,12 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         }
                         ps.hyperlink_rid.clear();
                     }
-                    if !anchor.is_empty() && !ps.hyperlink_rid.is_empty() {
-                        ps.hyperlinks.push((anchor, ps.hyperlink_rid.clone()));
+                    if !ps.hyperlink_rid.is_empty() {
+                        let at = (ps.link_at, ps.runs.text().len());
+                        ps.links.push((at.0, at.1, ps.hyperlink_rid.clone()));
                     }
                     ps.in_hyperlink = false;
                     ps.hyperlink_rid.clear();
-                    ps.hyperlink_text.clear();
                     ps.link_anchor = None;
                 } else if qname_eq(name, b"rPr") {
                     ps.in_rpr = false;
@@ -1585,7 +1583,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     endnote_refs,
                                     notes: notes.map(Box::new),
                                     num_id: None,
-                                    hyperlinks: Vec::new(),
                                     alt_chunk_rid: None,
                                     continuation: false,
                                     number: None,
@@ -1676,7 +1673,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                 endnote_refs: std::mem::take(&mut ps.endnote_refs),
                                 notes: None,
                                 num_id: ps.num_id,
-                                hyperlinks: std::mem::take(&mut ps.hyperlinks),
                                 alt_chunk_rid: None,
                                 continuation: false,
                                 number: None,
@@ -1729,11 +1725,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                                     },
                                     notes: None,
                                     num_id: ps.num_id,
-                                    hyperlinks: if i == 0 {
-                                        ps.hyperlinks.clone()
-                                    } else {
-                                        Vec::new()
-                                    },
                                     alt_chunk_rid: None,
                                     continuation: i > 0,
                                     number: None,
@@ -1758,7 +1749,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             ps.image_alt = None;
                             ps.footnote_refs.clear();
                             ps.endnote_refs.clear();
-                            ps.hyperlinks.clear();
                         }
                         // Words only: anything else stays its own paragraph.
                         if ps.drop_cap
@@ -1768,12 +1758,14 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             && !ps.section_break
                             && ps.charts.is_empty()
                         {
-                            drop_cap = Some((first_block, ps.runs.clone(), ps.note_refs.clone()));
+                            let marks = (ps.note_refs.clone(), ps.links.clone());
+                            drop_cap = Some((first_block, ps.runs.clone(), marks.0, marks.1));
                         }
                         super::notes::attach(
                             &mut blocks[first_block..],
                             &ps.runs,
                             std::mem::take(&mut ps.note_refs),
+                            std::mem::take(&mut ps.links),
                         );
                         ps.runs.clear();
 
@@ -1787,7 +1779,6 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         ps.num_id = None;
                         ps.in_hyperlink = false;
                         ps.hyperlink_rid.clear();
-                        ps.hyperlink_text.clear();
                         ps.has_drawing = false;
                         ps.page_break = false;
                         ps.section_break = false;
@@ -1808,7 +1799,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         if top.in_cell
                             && !cell_cap
                             && !top.current_cell.is_empty()
-                            && !top.current_cell.ends_with(' ')
+                            && (!top.current_cell.ends_with(' ') || top.noted_at_end())
                         {
                             top.current_cell.push(' ');
                         }
@@ -1816,7 +1807,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                             && top.in_cell
                             && !cell_cap
                             && !top.cell_raw.is_empty()
-                            && !top.cell_raw.ends_with('\n')
+                            && (!top.cell_raw.ends_with('\n') || top.noted_at_raw_end())
                         {
                             top.cell_raw.push('\n');
                         }

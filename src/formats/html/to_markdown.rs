@@ -52,7 +52,7 @@ pub(crate) fn blocks_to_markdown(blocks: &[super::common::HtmlBlock]) -> String 
                         } else {
                             block.is_ordered
                         };
-                        out.push_str(&list.line(0, level, ordered, number, &guarded(text)));
+                        out.push_str(&list.line(0, level, ordered, number, marker, &guarded(text)));
                     }
                 }
                 out.trim_end().to_string()

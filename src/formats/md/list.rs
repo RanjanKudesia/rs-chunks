@@ -6,7 +6,11 @@
 //! numbered sub-list into siblings, so the indent is taken from the marker
 //! actually written for the parent.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+
+use super::inline::literal;
+use crate::list_number::{is_marked, multilevel};
 
 #[derive(Default)]
 pub(crate) struct MdList {
@@ -14,32 +18,54 @@ pub(crate) struct MdList {
     counters: HashMap<(u32, u8), u32>,
     /// Open ancestors: `(ilvl, content column)`, shallowest first.
     open: Vec<(u8, usize)>,
+    /// The same of the list a paragraph or other content broke off.
+    above: Vec<(u8, usize)>,
 }
 
 impl MdList {
-    /// A non-list block ends the list: numbering and nesting restart.
+    /// A non-list block ends the list: numbering restarts, and so does the
+    /// nesting, but for an item that was under another before the block.
     pub(crate) fn clear(&mut self) {
         self.counters.clear();
-        self.open.clear();
+        if let Some(&(first, _)) = self.open.first() {
+            self.above.retain(|&(l, _)| l < first);
+            self.above.append(&mut self.open);
+        }
     }
 
     /// `number`: Word's counter value for the item when its numbering is
     /// known; otherwise a local count is used (and restarts with the list).
+    /// `marker`: what the document prints, where that is a number.
     pub(crate) fn line(
         &mut self,
         num_id: u32,
         level: u8,
         ordered: bool,
         number: Option<u32>,
+        marker: Option<&str>,
         text: &str,
     ) -> String {
+        // `10.48.` is no Markdown number: a bullet that says it.
+        let said = marker.filter(|m| multilevel(m));
+        let ordered = ordered && said.is_none();
+        let text = match said {
+            // A copy for chunking marks the number itself.
+            Some(m) if !is_marked(text) => format!("{} {text}", literal(m)).into(),
+            _ => Cow::Borrowed(text),
+        };
         // The parent is the nearest open item at a SHALLOWER level. A level
         // with none above it (a list that opens at "List Bullet 2") is a
         // top-level item: markdown has no way to nest under nothing.
         while self.open.last().is_some_and(|&(l, _)| l >= level) {
             self.open.pop();
         }
-        let indent = self.open.last().map_or(0, |&(_, col)| col);
+        // Under an item on the far side of what broke the list off: at most 3
+        // spaces, as 4 would make a code block.
+        self.above.retain(|&(l, _)| l < level);
+        let indent = match self.open.last() {
+            Some(&(_, col)) => col,
+            None => self.above.last().map_or(0, |&(_, col)| col.min(3)),
+        };
         if number.is_none() {
             // Counted here: a new item starts any list under it afresh, and a
             // bullet ends the numbering at its own level.
@@ -79,6 +105,29 @@ impl MdList {
 pub(crate) struct MarkerValues([Option<u32>; 9]);
 
 impl MarkerValues {
+    /// The number of an item of a JSON document.
+    pub(crate) fn of(
+        &mut self,
+        level: u8,
+        marker: Option<&str>,
+        number: Option<Option<u32>>,
+    ) -> Option<u32> {
+        let read = marker.and_then(|m| self.read(level, m));
+        number.unwrap_or(read)
+    }
+
+    /// What the JSON must say of an item numbered `number`, so that [`Self::of`]
+    /// finds it: nothing where its marker reads so.
+    pub(crate) fn said(
+        &mut self,
+        level: u8,
+        marker: Option<&str>,
+        number: Option<u32>,
+    ) -> Option<Option<u32>> {
+        let read = marker.and_then(|m| self.read(level, m));
+        (read != number).then_some(number)
+    }
+
     /// `None` where the marker holds no number.
     pub(crate) fn read(&mut self, level: u8, marker: &str) -> Option<u32> {
         let last = &mut self.0[usize::from(level).min(8)];
@@ -172,48 +221,49 @@ mod tests {
     #[test]
     fn numbered_children_indent_to_the_parent_content_column() {
         let mut l = MdList::default();
-        assert_eq!(l.line(1, 0, true, None, "a"), "1. a\n");
-        assert_eq!(l.line(2, 1, true, None, "b"), "   1. b\n");
-        assert_eq!(l.line(2, 2, false, None, "c"), "      - c\n");
-        assert_eq!(l.line(1, 0, true, None, "d"), "2. d\n");
+        assert_eq!(l.line(1, 0, true, None, None, "a"), "1. a\n");
+        assert_eq!(l.line(2, 1, true, None, None, "b"), "   1. b\n");
+        assert_eq!(l.line(2, 2, false, None, None, "c"), "      - c\n");
+        assert_eq!(l.line(1, 0, true, None, None, "d"), "2. d\n");
         // A sub-list under the next item is a new one, as in Word.
-        assert_eq!(l.line(2, 1, true, None, "e"), "   1. e\n");
+        assert_eq!(l.line(2, 1, true, None, None, "e"), "   1. e\n");
     }
 
     #[test]
     fn word_numbers_win_and_continuation_lines_stay_in_the_item() {
         let mut l = MdList::default();
         // lists.docx: the numbered list resumes after a heading at 9.
-        assert_eq!(l.line(5, 0, true, Some(9), "Prepare"), "9. Prepare\n");
+        assert_eq!(l.line(5, 0, true, Some(9), None, "Prepare"), "9. Prepare\n");
         assert_eq!(l.continuation("second line"), "   second line\n");
-        assert_eq!(l.line(5, 0, true, Some(10), "Load"), "10. Load\n");
+        assert_eq!(l.line(5, 0, true, Some(10), None, "Load"), "10. Load\n");
         // No numbering known (a list by style name only): local count.
         let mut l = MdList::default();
-        assert_eq!(l.line(0, 0, true, None, "a"), "1. a\n");
-        assert_eq!(l.line(0, 0, true, None, "b"), "2. b\n");
+        assert_eq!(l.line(0, 0, true, None, None, "a"), "1. a\n");
+        assert_eq!(l.line(0, 0, true, None, None, "b"), "2. b\n");
     }
 
     #[test]
     fn wide_markers_and_bullets() {
         let mut l = MdList::default();
         for _ in 0..9 {
-            l.line(1, 0, true, None, "x");
+            l.line(1, 0, true, None, None, "x");
         }
-        assert_eq!(l.line(1, 0, true, None, "ten"), "10. ten\n");
-        assert_eq!(l.line(0, 1, false, None, "kid"), "    - kid\n");
+        assert_eq!(l.line(1, 0, true, None, None, "ten"), "10. ten\n");
+        assert_eq!(l.line(0, 1, false, None, None, "kid"), "    - kid\n");
         let mut b = MdList::default();
-        assert_eq!(b.line(0, 0, false, None, "a"), "- a\n");
-        assert_eq!(b.line(0, 1, false, None, "b"), "  - b\n");
+        assert_eq!(b.line(0, 0, false, None, None, "a"), "- a\n");
+        assert_eq!(b.line(0, 1, false, None, None, "b"), "  - b\n");
     }
 
     #[test]
     fn orphan_levels_do_not_invent_indentation() {
         let mut l = MdList::default();
         // Opens at level 1: nothing to nest under, so it is a top-level item.
-        assert_eq!(l.line(0, 1, false, None, "a"), "- a\n");
-        assert_eq!(l.line(0, 2, false, None, "b"), "  - b\n");
-        assert_eq!(l.line(0, 1, false, None, "c"), "- c\n");
+        assert_eq!(l.line(0, 1, false, None, None, "a"), "- a\n");
+        assert_eq!(l.line(0, 2, false, None, None, "b"), "  - b\n");
+        assert_eq!(l.line(0, 1, false, None, None, "c"), "- c\n");
+        // Broken off, and deeper than the top: still under it.
         l.clear();
-        assert_eq!(l.line(0, 3, false, None, "d"), "- d\n");
+        assert_eq!(l.line(0, 3, false, None, None, "d"), "  - d\n");
     }
 }

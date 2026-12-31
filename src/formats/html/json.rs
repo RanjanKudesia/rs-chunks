@@ -92,6 +92,7 @@ impl Builder {
                         .map(list_item)
                         .enumerate()
                         .map(|(i, (level, t))| ListItem {
+                            number: None,
                             level: level as u32,
                             text: t.to_string(),
                             marker: b.markers.get(i).cloned().flatten(),

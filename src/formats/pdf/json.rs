@@ -205,6 +205,7 @@ impl Builder {
                 let common = self.common(own, page);
                 if let Some(Block::List { items, .. }) = self.out.last_mut() {
                     items.push(ListItem {
+                        number: None,
                         level: 0,
                         text,
                         marker: Some(marker),

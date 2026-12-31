@@ -42,11 +42,12 @@ pub(super) struct ParaState {
     pub num_id: Option<u32>,
     pub in_hyperlink: bool,
     pub hyperlink_rid: String,
-    pub hyperlink_text: String,
     /// Where the open hyperlink's spans start, and its runs so far.
     pub link_from: usize,
     pub link_runs: usize,
-    pub hyperlinks: Vec<(String, String)>,
+    /// Where the open hyperlink starts in `runs`.
+    pub link_at: usize,
+    pub links: Vec<super::notes::Link>,
     /// Depth inside `<w:drawing>`, so alt text is only harvested from a real
     /// drawing (the same local names occur in shape XML elsewhere).
     pub drawing_depth: u32,

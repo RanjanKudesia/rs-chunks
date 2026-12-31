@@ -7,6 +7,7 @@ use super::inline::{escape_block_start, literal};
 use super::origins::{Assembled, Origin};
 use crate::document::Block;
 use crate::formats::docx::lower_table::merged_rows;
+use crate::list_number::multilevel;
 
 pub(crate) fn body(blocks: &[Block]) -> String {
     assemble(blocks, false).0
@@ -86,8 +87,8 @@ fn render_as(b: &Block, chunks: bool) -> String {
                 let first = lines.next().unwrap_or("");
                 let level = it.level.min(u8::MAX.into()) as u8;
                 let marker = it.marker.as_deref();
-                let number = marker
-                    .and_then(|m| values.read(level, m))
+                let number = values
+                    .of(level, marker, it.number)
                     .filter(super::list::writable);
                 // Without any marker (an older document) the list's own flag
                 // decides, in Markdown only.
@@ -96,8 +97,11 @@ fn render_as(b: &Block, chunks: bool) -> String {
                 } else {
                     *ordered
                 };
-                let mut line = list.line(0, level, ordered, number, first);
-                if chunks && number.is_some() && marker.is_some_and(|m| m.ends_with(')')) {
+                let mut line = list.line(0, level, ordered, number, marker, first);
+                if chunks
+                    && number.is_some()
+                    && marker.is_some_and(|m| m.ends_with(')') && !multilevel(m))
+                {
                     line = line.replacen(". ", ") ", 1);
                 }
                 out.push_str(&line);

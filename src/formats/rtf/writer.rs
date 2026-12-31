@@ -12,7 +12,7 @@ use crate::formats::md::common::is_list_item_line;
 use crate::formats::md::inline::{escape_block_start, mark, settle};
 use crate::formats::md::origins::ink;
 use crate::list_number::{
-    mark as mark_number, mark_item, own_line, show_headings, split_mark, unnumbered,
+    in_markdown, mark as mark_number, mark_item, own_line, show_headings, split_mark,
 };
 
 /// Character formatting carried by a run.
@@ -228,12 +228,12 @@ impl Out {
             .breaks
             .iter()
             .map(|&at| {
-                inked += ink(&settle(&unnumbered(&show_headings(&self.text[from..at]))));
+                inked += ink(&settle(&in_markdown(&show_headings(&self.text[from..at]))));
                 from = at;
                 inked
             })
             .collect();
-        let text = normalize(&settle(&unnumbered(&show_headings(&self.text))));
+        let text = normalize(&settle(&in_markdown(&show_headings(&self.text))));
         if split_mark(&self.text).is_none() {
             return (text, None, breaks);
         }

@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use crate::document::{Block, Cell, Common, Row};
 
-use super::super::rich::{CellBlock, RichTable, VMerge};
+use super::super::rich::{CellBlock, RichCell, RichTable, VMerge};
 
 /// `header` is reported only where the source says so (`<w:tblHeader/>`), and
 /// only for the leading run of such rows: the spec defines repeating headers
@@ -33,8 +33,7 @@ pub(super) fn build(
         leading &= row.header;
         let mut cells = Vec::with_capacity(row.cells.len());
         for c in &row.cells {
-            let continuation = c.vmerge == VMerge::Continue && has_restart_above(t, r, c.col);
-            if continuation {
+            if covered(t, r, c) {
                 continue; // covered by the restart cell's rowspan
             }
             let rowspan = if c.vmerge == VMerge::Restart {
@@ -92,6 +91,11 @@ pub(super) fn build(
     }
 }
 
+/// Whether the JSON leaves this cell out, for the one merged down onto it.
+pub(in crate::formats::docx) fn covered(t: &RichTable, r: usize, c: &RichCell) -> bool {
+    c.vmerge == VMerge::Continue && has_restart_above(t, r, c.col)
+}
+
 fn cell_at(t: &RichTable, r: usize, col: u32) -> Option<VMerge> {
     t.rows
         .get(r)?
@@ -119,7 +123,7 @@ fn has_restart_above(t: &RichTable, r: usize, col: u32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::rich::{RichCell, RichRow};
+    use super::super::super::rich::RichRow;
     use super::*;
 
     fn cell(text: &str, col: u32, colspan: u32, vmerge: VMerge) -> RichCell {

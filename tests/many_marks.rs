@@ -182,6 +182,20 @@ fn runs() -> String {
 }
 
 #[test]
+fn many_links_in_one_paragraph_of_a_docx() {
+    let link = "<w:hyperlink r:id=\"l\"><w:r><w:t>a</w:t></w:r></w:hyperlink><w:r><w:rPr><w:b/></w:rPr><w:t>b </w:t></w:r>";
+    let rels = rels("hyperlink", "http://a/");
+    let data = docx_of(
+        &format!("<w:p>{}</w:p>", link.repeat(50_000)),
+        ("word/_rels/document.xml.rels", &rels),
+    );
+    let t = Instant::now();
+    let md = chunks_rs::get_markdown_from_bytes(&data, "a.docx").unwrap();
+    in_time("docx links", t);
+    assert_eq!(md.matches("[a](http://a/)").count(), 50_000);
+}
+
+#[test]
 fn a_long_link_target_over_many_runs_in_a_docx() {
     let url = format!("http://a/{}", "x".repeat(LONG));
     let paragraph = format!(

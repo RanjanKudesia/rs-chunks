@@ -64,6 +64,20 @@ pub(crate) fn line(number: Option<&str>, text: &str) -> String {
     }
 }
 
+/// `10.48.`, `2.1`, `Article 3.a`: a marker that shows more than one level,
+/// which no Markdown list number says.
+pub(crate) fn multilevel(marker: &str) -> bool {
+    marker.split_whitespace().any(|w| {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .contains(|c: char| !c.is_alphanumeric())
+    })
+}
+
+/// Whether `text` starts with a marked number (see [`mark`]).
+pub(crate) fn is_marked(text: &str) -> bool {
+    text.starts_with(OPEN)
+}
+
 /// `t` when it reads as a number: `1.` `1.1` `(iv)` `viii.` `aa)`. A letter
 /// needs its punctuation, as `o` alone is a bullet.
 pub(crate) fn printed(t: &str) -> Option<&str> {
@@ -147,6 +161,15 @@ pub(crate) fn unnumbered(text: &str) -> Cow<'_, str> {
     marks(text, |_, after| after.to_string())
 }
 
+/// `text` as markdown has it: a number is in the list marker, but for one that
+/// no marker says (see [`multilevel`]), which is written out.
+pub(crate) fn in_markdown(text: &str) -> Cow<'_, str> {
+    marks(text, |number, after| {
+        let written = crate::formats::md::inline::literal(number);
+        line(multilevel(number).then_some(written.as_str()), after)
+    })
+}
+
 /// A markdown list line with its number marked after the list marker, which
 /// stays as it is. `None` for a line that is not a list item.
 pub(crate) fn mark_item(item: &str, number: &str) -> Option<String> {
@@ -159,7 +182,12 @@ pub(crate) fn mark_item(item: &str, number: &str) -> Option<String> {
         return None;
     }
     let at = item.len() - text.len();
-    Some(format!("{}{}", &item[..at], mark(number, &item[at..])))
+    // Written out in the line already (`MdList::line`): marked, not doubled.
+    let text = Some(multilevel(number))
+        .filter(|&written| written)
+        .and_then(|_| text.strip_prefix(&crate::formats::md::inline::literal(number)))
+        .map_or(text, str::trim_start);
+    Some(format!("{}{}", &item[..at], mark(number, text)))
 }
 
 /// A numbered heading's markdown line with its number marked, for the JSON to

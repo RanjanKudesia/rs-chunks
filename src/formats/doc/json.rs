@@ -92,6 +92,7 @@ pub(crate) fn document(
                     });
                 }
                 let item = ListItem {
+                    number: None,
                     level,
                     text: p.content.clone(),
                     marker: p.number.clone(),

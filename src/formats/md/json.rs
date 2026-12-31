@@ -253,6 +253,7 @@ impl Builder {
                 let items = list_items(b.content.lines())
                     .into_iter()
                     .map(|(level, lines)| ListItem {
+                        number: None,
                         level,
                         text: lines
                             .into_iter()

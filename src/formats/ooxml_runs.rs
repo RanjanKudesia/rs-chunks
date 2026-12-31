@@ -26,6 +26,17 @@ pub(super) struct Runs {
     marks: Vec<(usize, u8)>,
 }
 
+/// Whose emphasis a character put into [`Runs`] takes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Stands {
+    /// The run that ends there, or goes on past it.
+    RunBefore,
+    /// The run that holds what follows.
+    RunAfter,
+    /// None: it is a run of its own.
+    Alone,
+}
+
 impl Runs {
     pub fn clear(&mut self) {
         self.text.clear();
@@ -44,13 +55,75 @@ impl Runs {
         &self.text
     }
 
-    /// Put `c` at byte `at` (a char boundary), in the run that ends or holds
-    /// that position.
-    pub fn insert(&mut self, at: usize, c: char) {
-        self.text.insert(at, c);
-        for m in self.marks.iter_mut().filter(|m| m.0 >= at && m.0 > 0) {
-            m.0 += c.len_utf8();
+    /// A copy with each `(at, c, stands)` of `marks`, sorted by place, put at
+    /// byte `at` (a char boundary).
+    pub fn with(&self, mut marks: Vec<(usize, char, Stands)>) -> Runs {
+        // Beside a mark that stands alone, a mark does too.
+        for i in 1..marks.len() {
+            if marks[i - 1].0 == marks[i].0
+                && (marks[i - 1].2, marks[i].2) == (Stands::Alone, Stands::RunBefore)
+            {
+                marks[i].2 = Stands::Alone;
+            }
         }
+        for i in (1..marks.len()).rev() {
+            if marks[i - 1].0 == marks[i].0
+                && (marks[i - 1].2, marks[i].2) == (Stands::RunAfter, Stands::Alone)
+            {
+                marks[i - 1].2 = Stands::Alone;
+            }
+        }
+        let mut out = Runs::default();
+        let mut ends = self.marks.iter().copied().peekable();
+        let mut done = 0;
+        for (at, c, stands) in marks {
+            while let Some((end, bits)) =
+                ends.next_if(|m| m.0 < at || m.0 == at && stands != Stands::RunBefore)
+            {
+                out.text.push_str(&self.text[done..end]);
+                out.marks.push((out.text.len(), bits));
+                done = end;
+            }
+            out.text.push_str(&self.text[done..at]);
+            done = at;
+            if stands == Stands::Alone {
+                // The run around it goes on after it.
+                if out.text.len() > start_of_tail(&out.marks) {
+                    let bits = ends.peek().map_or(0, |m| m.1);
+                    out.marks.push((out.text.len(), bits));
+                }
+                out.text.push(c);
+                out.marks.push((out.text.len(), 0));
+            } else {
+                out.text.push(c);
+            }
+        }
+        for (end, bits) in ends {
+            out.text.push_str(&self.text[done..end]);
+            out.marks.push((out.text.len(), bits));
+            done = end;
+        }
+        out.text.push_str(&self.text[done..]);
+        out
+    }
+
+    /// Whether the words between `from` and `to` all have the same emphasis.
+    pub fn uniform(&self, from: usize, to: usize) -> bool {
+        let first = self.marks.partition_point(|m| m.0 <= from);
+        let mut start = from;
+        let mut seen = None;
+        let tail = (self.text.len(), 0);
+        for &(end, bits) in self.marks[first..].iter().chain([&tail]) {
+            if start >= to {
+                break;
+            }
+            let end = end.min(to);
+            if !self.text[start..end].trim().is_empty() && *seen.get_or_insert(bits) != bits {
+                return false;
+            }
+            start = end;
+        }
+        true
     }
 
     /// End the current run: everything pushed since the previous close has

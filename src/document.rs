@@ -331,10 +331,23 @@ pub struct ListItem {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marker: Option<String>,
+    /// Given only where `marker` alone reads as another number: the item's
+    /// own, or `null` where it has none.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub number: Option<Option<u32>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub spans: Vec<Span>,
     #[serde(flatten)]
     pub common: Common,
+}
+
+/// A field that is there, `null` included.
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<u32>>, D::Error> {
+    Option::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

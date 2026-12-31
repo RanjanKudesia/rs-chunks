@@ -329,7 +329,7 @@ fn rtf_keeps_the_printed_number() {
     for line in [
         "3. Three",
         "4) Four",
-        "- Sub",
+        "- 1.1. Sub",
         "- Eight",
         "- Aye",
         "(1) Bracketed",

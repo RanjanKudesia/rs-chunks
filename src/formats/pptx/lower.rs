@@ -187,7 +187,8 @@ fn slide(number: usize, blocks: &[&Block]) -> Slide {
                 for it in items {
                     let marker = it.marker.clone().filter(|_| *ordered);
                     let level = it.level.min(u8::MAX as u32) as u8;
-                    let number = marker.as_deref().and_then(|m| values.read(level, m));
+                    let said = it.number.filter(|_| *ordered);
+                    let number = values.of(level, marker.as_deref(), said);
                     let p = Para {
                         marker,
                         number,
