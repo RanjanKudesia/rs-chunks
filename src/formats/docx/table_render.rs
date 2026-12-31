@@ -163,9 +163,16 @@ pub(super) fn render_table_markdown(state: &TableState) -> String {
     out
 }
 
+/// A nested table as one line. A row with no text (and no note) writes nothing.
 pub(super) fn render_table_inline(state: &TableState) -> String {
     let mut rows: Vec<String> = Vec::with_capacity(state.rows.len());
-    for row in &state.rows {
+    let mut noted = state.marked.iter().map(|m| m.0).peekable();
+    for (i, row) in state.rows.iter().enumerate() {
+        let mut marked = false;
+        while noted.next_if(|&n| n <= i).inspect(|&n| marked |= n == i).is_some() {}
+        if !marked && row.iter().all(|c| c.trim().is_empty()) {
+            continue;
+        }
         let cells: Vec<String> = row.iter().map(|c| c.replace(['\n', '\r'], " ")).collect();
         rows.push(cells.join(" | "));
     }

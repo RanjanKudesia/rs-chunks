@@ -304,6 +304,7 @@ impl Walker {
         if let Some(parent) = self.tables.last_mut() {
             let inline = rows
                 .iter()
+                .filter(|r| r.iter().any(|c| !c.trim().is_empty()))
                 .map(|r| r.join(" | "))
                 .collect::<Vec<_>>()
                 .join("; ");

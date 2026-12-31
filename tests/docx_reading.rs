@@ -217,3 +217,39 @@ fn style(id: &str, name: &str, based: &str, ppr: &str) -> String {
         r#"<w:style w:type="paragraph" w:styleId="{id}"><w:name w:val="{name}"/><w:basedOn w:val="{based}"/><w:pPr>{ppr}</w:pPr></w:style>"#
     )
 }
+
+#[test]
+fn an_empty_nested_table_writes_nothing() {
+    let empty = |rows: usize, cols: usize| {
+        let row = format!("<w:tr>{}</w:tr>", cell("<w:p/>").repeat(cols));
+        format!("<w:tbl>{}</w:tbl>", row.repeat(rows))
+    };
+    let outer = |x: &str| tbl(&(cell(&(p(&r("a")) + x + "<w:p/>")) + &cell(&p(&r("b")))));
+    let md = agree(&docx(&outer(&empty(2, 3))));
+    assert!(md.trim_start().starts_with("| a | b |"), "{md:?}");
+    let deeper = tbl(&cell(&(empty(2, 2) + "<w:p/>")));
+    assert!(agree(&docx(&outer(&deeper))).trim_start().starts_with("| a | b |"));
+    let some = format!(
+        "<w:tbl><w:tr>{}{}</w:tr><w:tr>{}{}</w:tr></w:tbl>",
+        cell(&p(&r("x"))),
+        cell("<w:p/>"),
+        cell("<w:p/>"),
+        cell("<w:p/>")
+    );
+    let md = agree(&docx(&outer(&some)));
+    assert!(md.trim_start().starts_with("| a x \\| | b |"), "{md:?}");
+
+    let odt_cell = |x: &str| format!("<table:table-cell>{x}</table:table-cell>");
+    let odt_table = |x: &str| format!("<table:table><table:table-row>{x}</table:table-row></table:table>");
+    let inner = odt_table(&(odt_cell("<text:p/>") + &odt_cell("<text:p/>")));
+    let body = odt_table(&(odt_cell(&("<text:p>a</text:p>".to_string() + &inner)) + &odt_cell("<text:p>b</text:p>")));
+    let odt = zip_of(&[(
+        "content.xml",
+        format!(r#"<office:document-content xmlns:office="o" xmlns:table="t" xmlns:text="x"><office:body><office:text>{body}</office:text></office:body></office:document-content>"#).into_bytes(),
+    )]);
+    let md = get_markdown_from_bytes(&odt, "a.odt").unwrap();
+    assert!(md.trim_start().starts_with("| a | b |"), "odt: {md:?}");
+
+    let html = b"<table><tr><td>a<table><tr><td></td><td></td></tr></table></td><td>b</td></tr></table>";
+    assert_eq!(get_markdown_from_bytes(html, "a.html").unwrap().trim(), "| a | b |\n| --- | --- |");
+}
