@@ -262,8 +262,10 @@ pub(super) struct DocxBlock {
     pub hidden: bool,
 }
 
-/// A chart referenced by a `<c:chart r:id>`; `block_api::resolve_charts` fills
-/// `title` and `rows` from its part, or drops the block when it has no data.
+/// A chart (`<c:chart r:id>`) or SmartArt (`<dgm:relIds r:dm>`);
+/// `block_api::resolve_charts` fills `texts` and `rows` from its part, or drops
+/// the block when it holds neither. With rows the block is the chart's table;
+/// without, `texts` are paragraphs, one block each.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Chart {
     pub rid: String,
@@ -272,7 +274,10 @@ pub(super) struct Chart {
     /// That paragraph also ends its section.
     pub ends_section: bool,
     pub alt: Option<String>,
-    pub title: Option<String>,
+    /// Titles of a chart, or the text of a diagram.
+    pub texts: Vec<String>,
+    /// A later paragraph of the drawing the block before started.
+    pub follows: bool,
     pub rows: Vec<crate::document::Row>,
 }
 

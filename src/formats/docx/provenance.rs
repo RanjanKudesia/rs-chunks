@@ -92,8 +92,12 @@ pub(super) fn assign_ids(blocks: &mut [DocxBlock], mut ordered: impl FnMut(&Docx
         let paragraph = b.kind == DocxBlockKind::Paragraph;
         let mut own = first;
         if let Some(c) = &b.chart {
-            // The drawing, its title paragraph and its table.
-            next += 2 + c.title.is_some() as usize;
+            if c.follows {
+                blocks[i].json_id = last;
+                continue;
+            }
+            // The drawing, its paragraphs and its table.
+            next += 1 + c.texts.len() + usize::from(!c.rows.is_empty());
             *list = None;
         } else if !paragraph {
             // A table reserves an id for everything it could nest.

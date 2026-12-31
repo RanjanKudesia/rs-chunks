@@ -33,13 +33,21 @@ pub(super) fn table_images(rows: &[Row], out: &mut Vec<(String, Option<String>)>
     count
 }
 
-/// A chart as text: its alt text and title, then its data as a pipe table.
-/// The walker path and the JSON path both write it here.
-pub(super) fn chart_text(alt: Option<&str>, title: Option<&str>, rows: &[Row]) -> String {
+/// A drawing's lines: its alt text, unless it says one of them again, then its
+/// titles or diagram text. The walker path and the JSON path both write them
+/// here.
+pub(super) fn drawing_lines(alt: Option<&str>, texts: &[String]) -> Vec<String> {
     let alt = alt
         .map(str::trim)
-        .filter(|a| !a.is_empty() && Some(*a) != title);
-    let head: Vec<&str> = alt.into_iter().chain(title).collect();
+        .filter(|a| !a.is_empty() && !texts.iter().any(|t| t == a));
+    let lines = alt.into_iter().chain(texts.iter().map(String::as_str));
+    // Held as text typed in Word is.
+    lines.flat_map(|l| super::lower::segments(l, &[])).collect()
+}
+
+/// A chart as text: [`drawing_lines`], then its data as a pipe table.
+pub(super) fn chart_text(alt: Option<&str>, texts: &[String], rows: &[Row]) -> String {
+    let head = drawing_lines(alt, texts);
     let table = render_table_markdown(&grid(rows, &mut { MAX_REPEATED_BYTES }));
     if head.is_empty() {
         table

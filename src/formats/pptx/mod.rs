@@ -6,7 +6,7 @@ pub(crate) mod autonum;
 pub(crate) mod chart;
 mod classify;
 pub mod common;
-mod diagram;
+pub(crate) mod diagram;
 mod json;
 mod lower;
 mod md_blocks;

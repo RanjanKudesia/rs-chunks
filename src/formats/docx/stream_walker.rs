@@ -398,8 +398,10 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                     }
                     // `cx:chart` comes here too: its part holds no `c:ser`, so
                     // it keeps the drawing's placeholder.
-                    b"chart" => {
-                        if let Some(rid) = attr_named(e, b"id") {
+                    // SmartArt's data part is read the same way.
+                    name @ (b"chart" | b"relIds") => {
+                        let key: &[u8] = if name == b"chart" { b"id" } else { b"dm" };
+                        if let Some(rid) = attr_named(e, key) {
                             if table_drawing_depth > 0 {
                                 table_charts.push((rid, table_pending_alt.clone()));
                             } else if in_paragraph && ps.drawing_depth > 0 {
@@ -409,7 +411,7 @@ pub(super) fn parse_document_xml_blocks_streaming<R: Read, const RICH: bool>(
                         }
                     }
                     // A picture (embedded or linked), SmartArt or ink.
-                    b"blip" | b"relIds" | b"contentPart" if ps.drawing_depth > 0 => {
+                    b"blip" | b"contentPart" if ps.drawing_depth > 0 => {
                         ps.drawing_shows = true;
                     }
                     b"object" if !table_stack.is_empty() => {

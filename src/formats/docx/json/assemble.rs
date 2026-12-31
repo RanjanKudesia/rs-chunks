@@ -157,8 +157,11 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
         let page = b.page;
         let target = if in_box { &mut boxed } else { &mut out };
 
+        if b.chart.as_ref().is_some_and(|c| c.follows) {
+            continue;
+        }
         match b.kind {
-            DocxBlockKind::Table => {
+            _ if b.chart.is_some() => {
                 if let Some(c) = &b.chart {
                     // After a section-ending paragraph, but of its section.
                     let section = section - u32::from(c.ends_section && !in_box);
@@ -170,17 +173,19 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                     let drawing = place(id(), section, page, &path, ctx);
                     anchors.insert(idx, drawing.id);
                     let mut inner = Vec::new();
-                    if let Some(title) = &c.title {
+                    for text in &c.texts {
                         inner.push(Block::Paragraph {
                             common: place(id(), section, page, &path, ctx),
-                            text: title.clone(),
+                            text: text.clone(),
                             spans: Vec::new(),
                         });
                     }
-                    inner.push(Block::Table {
-                        common: place(id(), section, page, &path, ctx),
-                        rows: c.rows.clone(),
-                    });
+                    if !c.rows.is_empty() {
+                        inner.push(Block::Table {
+                            common: place(id(), section, page, &path, ctx),
+                            rows: c.rows.clone(),
+                        });
+                    }
                     target.push(Block::Drawing {
                         common: drawing,
                         alt: c.alt.clone().filter(|a| !a.trim().is_empty()),
@@ -188,7 +193,10 @@ pub(super) fn build(blocks: &[DocxBlock], ctx: &Ctx) -> (Vec<Block>, Anchors) {
                         blocks: inner,
                         shape: false,
                     });
-                } else if let Some(t) = rich.and_then(|r| r.table.as_ref()) {
+                }
+            }
+            DocxBlockKind::Table => {
+                if let Some(t) = rich.and_then(|r| r.table.as_ref()) {
                     anchors.insert(idx, next_id);
                     // Ids for everything it could nest, used or not (a cell
                     // covered by a merge nests nothing here), so the chunk

@@ -2,6 +2,16 @@
 
 use std::io::Write;
 
+const MODES: [&str; 7] = [
+    "default",
+    "structural",
+    "section",
+    "semantic",
+    "sentence",
+    "page_aware",
+    "sliding_window",
+];
+
 const NS: &str = concat!(
     r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
     r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
@@ -61,8 +71,91 @@ fn docx(body: &str, doc_rels: &[(&str, &str, &str)], extra: &[(&str, String)]) -
     zip_of(&parts)
 }
 
+fn diagram(texts: &[&str]) -> String {
+    let pts: String = texts
+        .iter()
+        .map(|t| format!("<dgm:pt><dgm:t><a:p><a:r><a:t>{t}</a:t></a:r></a:p></dgm:t></dgm:pt>"))
+        .collect();
+    format!("<dgm:dataModel {NS}><dgm:ptLst>{pts}</dgm:ptLst></dgm:dataModel>")
+}
+
 fn count(hay: &str, needle: &str) -> usize {
     hay.matches(needle).count()
+}
+
+/// Each word once in JSON, Markdown and every chunk mode, in this order, and
+/// the JSON reads back to the same Markdown and chunks.
+fn everywhere(data: &[u8], name: &str, words: &[&str]) {
+    let json = chunks_rs::get_json_from_bytes(data, name).unwrap();
+    let md = chunks_rs::get_markdown_from_bytes(data, name).unwrap();
+    assert_eq!(chunks_rs::render_markdown(&json).unwrap(), md);
+    let check = |out: &str, what: &str| {
+        let mut at = 0;
+        for w in words {
+            assert_eq!(count(out, w), 1, "{what}: {w}\n{out}");
+            let found = out.find(w).unwrap();
+            assert!(found >= at, "{what}: order of {w}\n{out}");
+            at = found;
+        }
+    };
+    check(&md, "markdown");
+    check(&json, "json");
+    for mode in MODES {
+        let chunks = chunks_rs::get_chunks_from_bytes(data, name, mode, 3, 0, 50, 2000).unwrap();
+        let text: String = chunks
+            .iter()
+            .map(|c| c.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        check(&text, mode);
+        let again = chunks_rs::chunk_document(&json, mode, 3, 0, 50, 2000).unwrap();
+        assert_eq!(
+            serde_json::to_string(&again).unwrap(),
+            serde_json::to_string(&chunks).unwrap(),
+            "{mode}"
+        );
+    }
+}
+
+#[test]
+fn smartart_text_is_read_where_the_diagram_stands() {
+    let dm = |id| drawing(&format!(r#"<dgm:relIds r:dm="{id}"/>"#));
+    // Once beside an mc:Fallback copy, once in a table cell.
+    let body = format!(
+        "{}<w:p><mc:AlternateContent><mc:Choice Requires=\"dgm\">{}</mc:Choice><mc:Fallback>{}</mc:Fallback></mc:AlternateContent></w:p>\
+         <w:tbl><w:tr><w:tc><w:p><w:r><w:t>cellword</w:t></w:r>{}</w:p></w:tc></w:tr></w:tbl>{}",
+        p("before the diagram"),
+        dm("d1"),
+        dm("d1"),
+        dm("d2"),
+        p("after the diagram")
+    );
+    let data = docx(
+        &body,
+        &[
+            ("d1", "diagramData", "diagrams/data1.xml"),
+            ("d2", "diagramData", "diagrams/data2.xml"),
+        ],
+        &[
+            (
+                "word/diagrams/data1.xml",
+                diagram(&["Alpha step", "Beta step"]),
+            ),
+            ("word/diagrams/data2.xml", diagram(&["Gamma step"])),
+        ],
+    );
+    everywhere(
+        &data,
+        "x.docx",
+        &[
+            "before the diagram",
+            "Alpha step",
+            "Beta step",
+            "cellword",
+            "Gamma step",
+            "after the diagram",
+        ],
+    );
 }
 
 #[test]

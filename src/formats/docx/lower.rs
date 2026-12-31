@@ -12,7 +12,7 @@ use crate::document::{Block, Common, Document, Note, Row, Span};
 use crate::formats::md::list::MarkerValues;
 
 use super::block_model::{docx_heading_level, DocxBlock, DocxBlockKind, ListNumber};
-use super::lower_table::{chart_text, grid, table_images};
+use super::lower_table::{chart_text, drawing_lines, grid, table_images};
 use super::notes::{mark_cells, ordered, NoteRef, Noted};
 use super::runs::Runs;
 use super::source::{comment_lines, header_line, running, running_hidden, Aux, Source};
@@ -371,18 +371,31 @@ impl Lower<'_> {
                     self.holder(common);
                     return;
                 }
+                let texts: Vec<String> = blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        Block::Paragraph { text, .. } => Some(text.clone()),
+                        _ => None,
+                    })
+                    .collect();
                 if let Some(rows) = blocks.iter().find_map(|b| match b {
                     Block::Table { rows, .. } => Some(rows),
                     _ => None,
                 }) {
-                    let title = blocks.iter().find_map(|b| match b {
-                        Block::Paragraph { text, .. } => Some(text.as_str()),
-                        _ => None,
-                    });
                     let mut t = DocxBlock::empty(DocxBlockKind::Table, common.location.page);
                     t.json_id = self.top;
-                    t.text = chart_text(alt.as_deref(), title, rows);
+                    t.text = chart_text(alt.as_deref(), &texts, rows);
                     self.out.push(t);
+                    return;
+                }
+                if !texts.is_empty() {
+                    for line in drawing_lines(alt.as_deref(), &texts) {
+                        let mut p =
+                            DocxBlock::empty(DocxBlockKind::Paragraph, common.location.page);
+                        p.json_id = self.top;
+                        p.text = line;
+                        self.out.push(p);
+                    }
                     return;
                 }
                 let top = self.top;

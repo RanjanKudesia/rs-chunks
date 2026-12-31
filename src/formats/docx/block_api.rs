@@ -501,16 +501,17 @@ fn part_rels<R: std::io::Read + std::io::Seek>(
 /// document can point at one large chart any number of times.
 const MAX_CHART_BYTES: u64 = 10 * 1024 * 1024;
 
-/// Fill each chart block from its `word/charts/chartN.xml`. A chart with no
-/// readable cached data is dropped, leaving its paragraph the placeholder every
-/// drawing without a picture gets; a chart that is read replaces that one.
+/// Fill each chart block from its `word/charts/chartN.xml`, each SmartArt one
+/// from its `word/diagrams/dataN.xml`. One with no text and no cached data is
+/// dropped, leaving its paragraph the placeholder every drawing without a
+/// picture gets; one that is read replaces that one.
 fn resolve_charts<R: std::io::Read + std::io::Seek>(
     archive: &mut ZipArchive<R>,
     main_part: &str,
     blocks: Vec<DocxBlock>,
 ) -> Vec<DocxBlock> {
     use crate::document::{Cell, Row};
-    use crate::formats::pptx::chart;
+    use crate::formats::pptx::{chart, diagram};
     if !blocks.iter().any(|b| b.chart.is_some()) {
         return blocks;
     }
@@ -527,13 +528,13 @@ fn resolve_charts<R: std::io::Read + std::io::Seek>(
             out.push(block);
             continue;
         };
-        let (title, rows) = read.entry(c.rid.clone()).or_insert_with(|| {
+        let (texts, rows) = read.entry(c.rid.clone()).or_insert_with(|| {
             let data = rels.get(&c.rid).and_then(|target| {
                 let path = crate::formats::pptx::common::resolve_relative_path(&dir, target);
                 read_capped(archive, &path, MAX_CHART_BYTES)
             });
             let Some(data) = data else {
-                return (None, Vec::new());
+                return (Vec::new(), Vec::new());
             };
             let rows: Vec<Row> = chart::parse_chart_xml(&data)
                 .into_iter()
@@ -555,17 +556,27 @@ fn resolve_charts<R: std::io::Read + std::io::Seek>(
                     header: r == 0,
                 })
                 .collect();
-            (chart::parse_chart_title(&data), rows)
+            // A part is one or the other: each parser finds nothing in the
+            // other's.
+            let mut texts: Vec<String> = chart::parse_chart_title(&data).into_iter().collect();
+            texts.extend(diagram::parse_diagram_xml(&data));
+            (texts, rows)
         });
-        if rows.is_empty() {
+        if texts.is_empty() && rows.is_empty() {
             continue;
         }
-        let text = super::lower_table::chart_text(c.alt.as_deref(), title.as_deref(), rows);
-        let Some(left) = budget.checked_sub(text.len()) else {
+        let (mut text, mut lines) = (String::new(), Vec::new());
+        if rows.is_empty() {
+            lines = super::lower_table::drawing_lines(c.alt.as_deref(), texts);
+        } else {
+            text = super::lower_table::chart_text(c.alt.as_deref(), texts, rows);
+        }
+        let size = text.len() + lines.iter().map(|l| l.len() + 1).sum::<usize>();
+        let Some(left) = budget.checked_sub(size) else {
             continue;
         };
         budget = left;
-        c.title = title.clone();
+        c.texts = texts.clone();
         c.rows = rows.clone();
         if c.in_paragraph {
             if let Some(p) = out.get_mut(paragraph) {
@@ -576,8 +587,24 @@ fn resolve_charts<R: std::io::Read + std::io::Seek>(
                 }
             }
         }
-        block.text = text;
-        out.push(block);
+        if rows.is_empty() {
+            block.kind = DocxBlockKind::Paragraph;
+            let mut follower = block.clone();
+            if let Some(c) = follower.chart.as_mut() {
+                **c = super::block_model::Chart {
+                    follows: true,
+                    ..Default::default()
+                };
+            }
+            for (i, line) in lines.into_iter().enumerate() {
+                let mut b = if i == 0 { &block } else { &follower }.clone();
+                b.text = line;
+                out.push(b);
+            }
+        } else {
+            block.text = text;
+            out.push(block);
+        }
     }
     out
 }
