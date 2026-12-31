@@ -267,11 +267,9 @@ fn a_text_box_in_a_header_or_note_is_read_once() {
     let nested = format!(
         "<mc:AlternateContent><mc:Choice Requires=\"wps\"><w:txbxContent>{inner}</w:txbxContent></mc:Choice><mc:Fallback><w:txbxContent>{inner}</w:txbxContent></mc:Fallback></mc:AlternateContent>"
     );
-    let body = format!(
-        "<w:p><w:r><w:t>body</w:t></w:r><w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p><w:sectPr><w:headerReference w:type=\"default\" r:id=\"h\"/></w:sectPr>"
-    );
+    let body = "<w:p><w:r><w:t>body</w:t></w:r><w:r><w:footnoteReference w:id=\"1\"/></w:r></w:p><w:sectPr><w:headerReference w:type=\"default\" r:id=\"h\"/></w:sectPr>";
     let data = docx(
-        &body,
+        body,
         &[("h", "header", "header1.xml")],
         &[
             (
